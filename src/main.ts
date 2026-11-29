@@ -4,6 +4,7 @@ import { Editor, type Tool } from './editor/editor';
 import type { BondTool } from './editor/sketch';
 import { ferrocene, SMILES_EXAMPLES, zeise } from './examples';
 import { hotkeysHtml } from './hotkeys';
+import { isElementSymbol } from './model/elements';
 import { parseCsz, serializeCsz } from './io/csz';
 import { toMolfileV3000 } from './io/molfile';
 import { Molecule } from './model/molecule';
@@ -58,7 +59,9 @@ function activate(selector: string, btn: Element): void {
 }
 
 function clearTemplates(): void {
-  document.querySelectorAll('[data-ring].active, [data-el].active').forEach((b) => b.classList.remove('active'));
+  document.querySelectorAll('[data-ring].active, #element-buttons button.active').forEach((b) => b.classList.remove('active'));
+  const other = document.querySelector('#element-buttons button:last-child');
+  if (other && !(other as HTMLElement).dataset.el) other.textContent = '…';
 }
 
 document.querySelectorAll<HTMLButtonElement>('[data-tool]').forEach((btn) =>
@@ -89,7 +92,8 @@ document.querySelectorAll<HTMLButtonElement>('[data-ring]').forEach((btn) =>
   }),
 );
 
-const ELEMENTS = ['C', 'H', 'N', 'O', 'S', 'P', 'F', 'Cl', 'Br', 'I', 'B', 'Si', 'Li', 'Mg', 'Fe', 'Co', 'Ni', 'Cu', 'Ru', 'Rh', 'Pd', 'Ir', 'Pt', 'Au'];
+// Kept short on purpose: the ten most used elements. Everything else: hover + key, or "Other…".
+const ELEMENTS = ['H', 'C', 'N', 'O', 'S', 'P', 'F', 'Cl', 'Br', 'I'];
 const elementBox = $('#element-buttons');
 for (const el of ELEMENTS) {
   const b = document.createElement('button');
@@ -109,6 +113,38 @@ for (const el of ELEMENTS) {
   });
   elementBox.appendChild(b);
 }
+
+// "Other…": any element by symbol, without cluttering the toolbar.
+const otherBtn = document.createElement('button');
+otherBtn.textContent = '…';
+otherBtn.title = 'Other element (or hover an atom and type its symbol)';
+elementBox.appendChild(otherBtn);
+const otherInput = $<HTMLInputElement>('#other-element');
+otherBtn.addEventListener('click', () => {
+  otherInput.hidden = !otherInput.hidden;
+  if (!otherInput.hidden) otherInput.focus();
+});
+otherInput.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    otherInput.hidden = true;
+    return;
+  }
+  if (e.key !== 'Enter') return;
+  const raw = otherInput.value.trim();
+  const el = raw.charAt(0).toUpperCase() + raw.slice(1).toLowerCase();
+  if (!isElementSymbol(el)) {
+    statusEl.textContent = `"${raw}" is not an element symbol.`;
+    return;
+  }
+  editor.template = { kind: 'element', el };
+  clearTemplates();
+  otherBtn.classList.add('active');
+  otherBtn.textContent = el;
+  otherInput.value = '';
+  otherInput.hidden = true;
+  statusEl.textContent = `Click atoms to make them ${el}.`;
+  selectDraw();
+});
 
 function selectDraw(): void {
   const btn = document.querySelector('[data-tool=draw]')!;

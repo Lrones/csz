@@ -541,3 +541,10 @@ section.collapsed > :not(h3) {
   stroke: currentColor;
   stroke-width: 1.3;
 }
+
+/* Pen and touch: a drag from a held tile onto the half-wheel must not become a scroll gesture
+   (the browser would cancel the pointer and close the wheel). */
+.periodic .tile {
+  touch-action: none;
+  -webkit-touch-callout: none;
+}

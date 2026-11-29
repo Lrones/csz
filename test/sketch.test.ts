@@ -95,3 +95,39 @@ describe('freehand strokes', () => {
     expect(Math.round(ang)).toBe(30);
   });
 });
+
+describe('standard bond angles in freehand strokes', () => {
+  const angleAt = (m: Molecule, center: number, a: number, b: number) => {
+    const c = m.atom(center);
+    const pa = m.atom(a);
+    const pb = m.atom(b);
+    const d = Math.atan2(pa.y - c.y, pa.x - c.x) - Math.atan2(pb.y - c.y, pb.x - c.x);
+    return Math.round(Math.abs((Math.atan2(Math.sin(d), Math.cos(d)) * 180) / Math.PI));
+  };
+  it('a sloppy zigzag gets 120° bond angles everywhere', () => {
+    const m = new Molecule();
+    // Corners drawn at roughly 95°, 140° and 105°.
+    const pts = [{ x: 0, y: 0 }, { x: 0.8, y: -0.6 }, { x: 1.4, y: 0.15 }, { x: 2.5, y: -0.25 }, { x: 2.9, y: 0.7 }];
+    applyStroke(m, stroke(pts, 0.02));
+    const ids = [...m.atoms.keys()];
+    expect(ids).toHaveLength(5);
+    for (let i = 1; i < 4; i++) expect(angleAt(m, ids[i], ids[i - 1], ids[i + 1])).toBe(120);
+  });
+  it('a bond drawn off an existing chain end leaves at 120°', () => {
+    const m = new Molecule();
+    applyStroke(m, stroke([{ x: 0, y: 0 }, { x: 1, y: 0 }]));
+    const [a, b] = [...m.atoms.keys()];
+    // Drawn at about 75° to the existing bond.
+    applyStroke(m, stroke([{ x: 1, y: 0 }, { x: 1.25, y: -0.95 }]));
+    const c = [...m.atoms.keys()][2];
+    expect(angleAt(m, b, a, c)).toBe(120);
+  });
+  it('a nearly straight stroke stays linear (180°)', () => {
+    const m = new Molecule();
+    applyStroke(m, stroke([{ x: 0, y: 0 }, { x: 1, y: 0 }]));
+    const [a, b] = [...m.atoms.keys()];
+    applyStroke(m, stroke([{ x: 1, y: 0 }, { x: 2, y: 0.05 }]));
+    const c = [...m.atoms.keys()][2];
+    expect(angleAt(m, b, a, c)).toBe(180);
+  });
+});

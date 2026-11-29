@@ -3,6 +3,7 @@ import { smilesToMolecule } from './chem/rdkit';
 import { Editor, type Tool } from './editor/editor';
 import type { BondTool } from './editor/sketch';
 import { ferrocene, SMILES_EXAMPLES, zeise } from './examples';
+import { hotkeysHtml } from './hotkeys';
 import { parseCsz, serializeCsz } from './io/csz';
 import { toMolfileV3000 } from './io/molfile';
 import { Molecule } from './model/molecule';
@@ -218,6 +219,33 @@ window.addEventListener('keydown', (e) => {
     e.preventDefault();
     commands.open();
   }
+});
+
+// ---------------------------------------------------------------- tabs (Structure / Hotkeys)
+
+$('#hotkeys-pane').innerHTML = hotkeysHtml();
+
+function showTab(name: string): void {
+  document.querySelectorAll<HTMLButtonElement>('[data-tab]').forEach((b) => {
+    const on = b.dataset.tab === name;
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-selected', String(on));
+  });
+  document.querySelectorAll<HTMLElement>('[data-pane]').forEach((p) => (p.hidden = p.dataset.pane !== name));
+}
+
+document.querySelectorAll<HTMLButtonElement>('[data-tab]').forEach((b) => b.addEventListener('click', () => showTab(b.dataset.tab!)));
+document.querySelectorAll<HTMLElement>('[data-open-tab]').forEach((a) =>
+  a.addEventListener('click', (e) => {
+    e.preventDefault();
+    showTab(a.dataset.openTab!);
+  }),
+);
+window.addEventListener('keydown', (e) => {
+  if (e.key !== '?' || (e.target as HTMLElement).closest('input, select, textarea')) return;
+  e.preventDefault();
+  const open = !$('#hotkeys-pane').hidden;
+  showTab(open ? 'structure' : 'hotkeys');
 });
 
 // Start with a small demo so the canvas is not empty.

@@ -87,6 +87,11 @@
       </div>
 
       <aside class="panel">
+        <nav class="tabs" role="tablist">
+          <button role="tab" data-tab="structure" class="active" aria-selected="true">Structure</button>
+          <button role="tab" data-tab="hotkeys" aria-selected="false" title="All keyboard shortcuts (?)">Hotkeys</button>
+        </nav>
+        <div class="tab-pane" data-pane="structure">
         <section>
           <h3>Properties</h3>
           <dl class="props">
@@ -107,7 +112,7 @@
         <section class="help">
           <h3>How to draw</h3>
           <ul>
-            <li><b>Drag</b> = bond (30° steps). <b>Sketch</b> a zigzag = chain, a closed shape = ring.</li>
+            <li><b>Drag</b> = bond at a standard angle. <b>Sketch</b> a zigzag = chain (120°), a closed shape = ring.</li>
             <li>Sketch over a bond = higher order; a small circle inside a ring = aromatic.</li>
             <li>Line from a metal into a ring = η bond (e.g. ferrocene).</li>
             <li><b>Click</b> atom = new bond, click bond = cycle order.</li>
@@ -115,8 +120,11 @@
             <li>Hover atom: <kbd>+</kbd>/<kbd>-</kbd> charge. Hover bond: <kbd>1</kbd>–<kbd>3</kbd> order, <kbd>W</kbd> wedge, <kbd>H</kbd> hash, <kbd>D</kbd> dative (again = flip).</li>
             <li><kbd>Del</kbd> deletes, right-click for more, <kbd>Ctrl</kbd>+<kbd>Z</kbd>/<kbd>Y</kbd> undo/redo, wheel zooms.</li>
           </ul>
+          <p class="note">All shortcuts: <a href="#" data-open-tab="hotkeys">Hotkeys</a> tab or <kbd>?</kbd>.</p>
           <p class="note">Everything runs locally in this browser. Nothing is uploaded.</p>
         </section>
+        </div>
+        <div class="tab-pane" data-pane="hotkeys" id="hotkeys-pane" hidden></div>
       </aside>
     </main>
     <script type="module" src="/src/main.ts"></script>

@@ -33,13 +33,14 @@ formula/mass calculation with RDKit's for organic and organometallic molecules).
 
 ## What the prototype does
 
-- **Drawing** (one tool, no mode switching): drag = bond with 30° snapping and standard length; a sketched
-  zigzag = chain; a closed shape = regular ring (fused automatically when drawn on an existing bond);
+- **Drawing** (one tool, no mode switching): drag = bond with standard length and angle (120° to existing bonds, 30° grid when free); a sketched
+  zigzag = chain with 120° bond angles (only a nearly straight stroke stays linear); a closed shape = regular ring (fused automatically when drawn on an existing bond);
   sketching over a bond raises its order; a small circle inside a ring makes it aromatic (Kekulé);
   a line from a metal into a ring = η^n bond.
 - **Hover + key**: element symbols (`N`, `O`, `C` `l`, `F` `e`, `Z` `n`…), `+`/`-` charge; on bonds `1`–`3`,
   `W` wedge, `H` hash, `D` dative (pressing again flips the direction).
 - **Right-click menu** on atoms: element, charge, partial charge δ+/δ−, isotope, explicit H count.
+- **Hotkeys tab**: complete overview of all shortcuts (also with `?`), generated from one list in `src/hotkeys.ts`.
 - **Optional classic toolbar**: tools, bond types, ring templates, element buttons, examples.
 - **Metal complexes**: dative arrows (can be switched to plain lines), η bonds drawn to the ring centroid with
   a delocalisation circle, coordination centres tidied to linear / trigonal / square-planar / octahedral layouts.

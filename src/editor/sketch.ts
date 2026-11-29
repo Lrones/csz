@@ -295,27 +295,71 @@ export function applyStroke(mol: Molecule, raw: Point[], tool: BondTool = 'singl
     }
   }
 
-  // Chain (or single bond): one bond per segment, angles snapped to 30°, standard length.
+  // Chain (or single bond): one bond per segment, standard length and standard angles:
+  // - the first bond leaves an existing atom at 120° to its bonds (or the widest gap),
+  // - every following bond turns by ±60° (120° bond angle); only an almost straight
+  //   stroke stays linear (180°, e.g. alkynes),
+  // - a free-standing start snaps to the 30° grid.
   let prev = startAtom ?? mol.addAtom('C', start.x, start.y);
   const touched = [prev.id];
+  let prevDir: number | null = null;
   for (let i = 1; i < c.length; i++) {
     const isLast = i === c.length - 1;
-    const target = isLast && endAtom ? endAtom : nearestAtom(mol, c[i], 0.4, new Set([prev.id]));
+    const raw = Math.atan2(c[i].y - c[i - 1].y, c[i].x - c[i - 1].x);
+    const ang = prevDir === null ? preferredDirection(mol, prev, raw) : standardTurn(prevDir, raw);
+    const p = { x: prev.x + Math.cos(ang), y: prev.y + Math.sin(ang) };
     let next: Atom;
-    if (target) next = target;
-    else {
-      const ang = snapAngle(Math.atan2(c[i].y - prev.y, c[i].x - prev.x));
-      const p = { x: prev.x + Math.cos(ang), y: prev.y + Math.sin(ang) };
-      next = nearestAtom(mol, p, 0.3, new Set([prev.id])) ?? mol.addAtom('C', p.x, p.y);
-    }
+    if (isLast && endAtom) next = endAtom;
+    else next = nearestAtom(mol, p, 0.35, new Set([prev.id])) ?? mol.addAtom('C', p.x, p.y);
     if (next.id !== prev.id) {
       const b = mol.addBond(prev.id, next.id);
       if (c.length === 2) applyBondTool(b, tool);
     }
     touched.push(next.id);
+    prevDir = Math.atan2(next.y - prev.y, next.x - prev.x);
     prev = next;
   }
   return { kind: c.length === 2 ? 'bond' : 'chain', atoms: touched };
+}
+
+const norm = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
+
+/** Next chain direction: previous direction turned by ±60°, or straight on for a nearly straight stroke. */
+export function standardTurn(prevDir: number, raw: number): number {
+  const turn = norm(raw - prevDir);
+  if (Math.abs(turn) < (15 * Math.PI) / 180) return prevDir;
+  return prevDir + Math.sign(turn) * (Math.PI / 3);
+}
+
+/**
+ * Direction for a new bond on an existing atom, close to the drawn direction but at a
+ * standard angle: 120° to a single neighbour (either side), the gap bisectors for two or
+ * more neighbours. Free-standing atoms use the 30° grid.
+ */
+export function preferredDirection(mol: Molecule, atom: Atom, raw: number): number {
+  const nb = mol.neighbors(atom.id);
+  if (nb.length === 0) return snapAngle(raw);
+  const angles = nb.map((n) => Math.atan2(n.y - atom.y, n.x - atom.x)).sort((p, q) => p - q);
+  const cands: number[] = [];
+  if (nb.length === 1) cands.push(angles[0] + (2 * Math.PI) / 3, angles[0] - (2 * Math.PI) / 3, angles[0] + Math.PI);
+  else {
+    for (let i = 0; i < angles.length; i++) {
+      const a = angles[i];
+      const b = i + 1 < angles.length ? angles[i + 1] : angles[0] + 2 * Math.PI;
+      if (b - a > Math.PI / 3 + 1e-6) cands.push(a + (b - a) / 2);
+    }
+  }
+  // Linear continuation (180°) only when the stroke is really straight on.
+  let best = cands[0];
+  let bestD = Infinity;
+  for (const [k, a] of cands.entries()) {
+    const d = Math.abs(norm(a - raw)) + (nb.length === 1 && k === 2 ? (35 * Math.PI) / 180 : 0);
+    if (d < bestD) {
+      bestD = d;
+      best = a;
+    }
+  }
+  return Math.abs(norm(best - raw)) < Math.PI / 2 ? best : snapAngle(raw);
 }
 
 /** Best free direction (radians) for a new bond on an atom: 120° zigzag or widest gap. */

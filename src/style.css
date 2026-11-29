@@ -253,3 +253,43 @@ kbd {
 .context-menu button {
   padding: 2px 8px;
 }
+
+.tabs {
+  display: flex;
+  gap: 4px;
+  border-bottom: 1px solid var(--border);
+  margin: 0 -10px 4px;
+  padding: 0 10px;
+}
+
+.tabs button {
+  border: none;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: none;
+  padding: 6px 8px;
+  color: var(--muted);
+}
+
+.tabs button.active {
+  color: var(--text);
+  border-bottom-color: var(--accent);
+  background: none;
+}
+
+table.hotkeys {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+table.hotkeys td {
+  padding: 3px 0;
+  vertical-align: top;
+  border-bottom: 1px solid #f0f1f3;
+}
+
+table.hotkeys td:first-child {
+  width: 44%;
+  padding-right: 10px;
+}

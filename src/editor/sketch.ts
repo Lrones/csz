@@ -94,6 +94,13 @@ export function applyBondTool(bond: Bond, tool: BondTool): void {
   bond.kind = tool === 'dative' ? 'dative' : 'covalent';
   bond.stereo = tool === 'wedge' ? 'wedge' : tool === 'hash' ? 'hash' : 'none';
   bond.order = (tool === 'double' ? 2 : tool === 'triple' ? 3 : 1) as BondOrder;
+  bond.position = undefined;
+}
+
+/** Double-bond tool on a double bond: one side -> centred -> other side -> ... */
+export function cycleDoubleBondPosition(bond: Bond, current: number): void {
+  const next: Record<number, -1 | 0 | 1> = { 1: 0, 0: -1, [-1]: 1 };
+  bond.position = next[current];
 }
 
 function ringContaining(mol: Molecule, p: Point): number[] | undefined {
@@ -278,6 +285,7 @@ export function applyStroke(mol: Molecule, raw: Point[], tool: BondTool = 'singl
         const along = (dist(start, pa) < 0.45 && dist(end, pb) < 0.45) || (dist(start, pb) < 0.45 && dist(end, pa) < 0.45);
         if (along) {
           b.order = (b.order % 3 + 1) as BondOrder;
+          b.position = undefined;
           b.stereo = 'none';
           return { kind: 'order', atoms: [b.a, b.b] };
         }
@@ -287,6 +295,7 @@ export function applyStroke(mol: Molecule, raw: Point[], tool: BondTool = 'singl
       const existing = mol.bondBetween(startAtom.id, endAtom.id);
       if (existing) {
         existing.order = (existing.order % 3 + 1) as BondOrder;
+        existing.position = undefined;
         return { kind: 'order', atoms: [startAtom.id, endAtom.id] };
       }
       const b = mol.addBond(startAtom.id, endAtom.id);

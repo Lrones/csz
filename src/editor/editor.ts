@@ -3,13 +3,14 @@ import { parseCsz, serializeCsz } from '../io/csz';
 import { formula, implicitHydrogens } from '../model/chemistry';
 import { isElementSymbol } from '../model/elements';
 import { Molecule, dist, distToSegment, type Atom, type BondOrder, type Point } from '../model/molecule';
-import { renderBody } from '../render/render';
+import { doubleBondPlacement, renderBody } from '../render/render';
 import { styleById, type DrawingStyle } from '../render/style';
 import { eraseAlong, eraseAt, removeBondTidy } from './erase';
 import { ElementKeys } from './keys';
 import {
   addRing,
   applyBondTool,
+  cycleDoubleBondPosition,
   applyStroke,
   freeDirection,
   nearestAtom,
@@ -572,6 +573,9 @@ export class Editor {
         b.stereo = 'none';
         b.kind = 'covalent';
         b.order = ((b.order % 3) + 1) as BondOrder;
+        b.position = undefined;
+      } else if (this.bondTool === 'double' && b.order === 2 && b.kind === 'covalent' && b.stereo === 'none') {
+        cycleDoubleBondPosition(b, doubleBondPlacement(this.mol, b));
       } else this.applyBondKey(h.id, this.bondTool);
     } else if (h?.type === 'haptic') {
       return;
@@ -645,6 +649,7 @@ export class Editor {
       const k = e.key.toLowerCase();
       if (k === '1' || k === '2' || k === '3') {
         b.order = Number(k) as BondOrder;
+        b.position = undefined;
         b.kind = 'covalent';
         b.stereo = 'none';
       } else if (k === 'w') this.applyBondKey(h.id, 'wedge');

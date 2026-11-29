@@ -42,6 +42,8 @@ formula/mass calculation with RDKit's for organic and organometallic molecules).
 - **Hover + key**: element symbols (`N`, `O`, `C` `l`, `F` `e`, `Z` `n`…), `+`/`-` charge; on bonds `1`–`3`,
   `W` wedge, `H` hash, `D` dative (pressing again flips the direction).
 - **Right-click menu** on atoms: element, charge, partial charge δ+/δ−, isotope, explicit H count.
+- **Double bond placement**: clicking a double bond with the double-bond tool cycles the second line
+  through one side, centred and the other side (stored in `.csz`; default is automatic).
 - **Hotkeys tab**: complete overview of all shortcuts (also with `?`), generated from one list in `src/hotkeys.ts`.
 - **Optional classic toolbar**: tools, bond types, ring templates, examples. Elements: H C N O S P fixed,
   four slots that adapt to the user's usage (start F Cl Br I; decayed counts of element symbols only,

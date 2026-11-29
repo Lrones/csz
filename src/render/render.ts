@@ -105,6 +105,7 @@ function ringFor(ctx: Ctx, bond: Bond): number[] | undefined {
 
 /** +1 / -1: which side (relative to a->b normal) a double bond's second line goes; 0 = centred. */
 function doubleBondSide(ctx: Ctx, bond: Bond): number {
+  if (bond.position !== undefined) return bond.position;
   const { mol } = ctx;
   const a = mol.atom(bond.a);
   const b = mol.atom(bond.b);
@@ -393,4 +394,10 @@ export function renderSvgDocument(mol: Molecule, o: RenderOptions, metadata?: st
     '</svg>',
     '',
   ].join('\n');
+}
+
+/** Effective placement of a double bond's second line (1, 0 or -1, see Bond.position). */
+export function doubleBondPlacement(mol: Molecule, bond: Bond): number {
+  const ctx: Ctx = { mol, o: {} as RenderOptions, pos: (a) => ({ x: a.x, y: a.y }), boxes: new Map(), out: [], rings: mol.rings() };
+  return doubleBondSide(ctx, bond);
 }

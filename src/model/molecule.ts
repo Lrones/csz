@@ -30,6 +30,11 @@ export interface Bond {
   kind: BondKind;
   /** Stereo bond; narrow end at atom a. */
   stereo: BondStereo;
+  /**
+   * Placement of the second line of a double bond: 1 = left of a->b (screen), 0 = centred,
+   * -1 = right. Undefined = automatic (inside the ring / towards the substituents).
+   */
+  position?: -1 | 0 | 1;
 }
 
 /** Multicentre η^n bond from a metal to a π system (e.g. Cp in ferrocene). */

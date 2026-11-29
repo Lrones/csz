@@ -31,7 +31,9 @@ function atomOut(a: Atom): Atom {
 }
 
 function bondOut(b: Bond): Bond {
-  return { id: b.id, a: b.a, b: b.b, order: b.order ?? 1, kind: b.kind ?? 'covalent', stereo: b.stereo ?? 'none' };
+  const out: Bond = { id: b.id, a: b.a, b: b.b, order: b.order ?? 1, kind: b.kind ?? 'covalent', stereo: b.stereo ?? 'none' };
+  if (b.position !== undefined && out.order === 2) out.position = b.position;
+  return out;
 }
 
 export function toCsz(mol: Molecule, settings?: Record<string, unknown>): CszDocument {

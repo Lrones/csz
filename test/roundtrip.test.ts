@@ -72,3 +72,27 @@ describe('SVG export with embedded CSZ', () => {
     expect(extractCszFromSvg('<svg></svg>')).toBeNull();
   });
 });
+
+import { cycleDoubleBondPosition } from '../src/editor/sketch';
+import { doubleBondPlacement } from '../src/render/render';
+
+describe('double bond placement', () => {
+  it('cycles one side -> centred -> other side and survives .csz round-trips', () => {
+    const m = new Molecule();
+    const ring = addRing(m, 6, { center: { x: 0, y: 0 } });
+    const b = m.bondBetween(ring[0].id, ring[1].id)!;
+    b.order = 2;
+    const auto = doubleBondPlacement(m, b);
+    expect(Math.abs(auto)).toBe(1); // inside the ring by default
+    const seen = [auto];
+    for (let i = 0; i < 3; i++) {
+      cycleDoubleBondPosition(b, doubleBondPlacement(m, b));
+      seen.push(doubleBondPlacement(m, b));
+    }
+    expect(new Set(seen.slice(0, 3))).toEqual(new Set([1, 0, -1]));
+    expect(seen[3]).toBe(seen[0]);
+    cycleDoubleBondPosition(b, doubleBondPlacement(m, b)); // -> centred (or other side)
+    const back = parseCsz(serializeCsz(m)).molecule;
+    expect(back.bonds.get(b.id)!.position).toBe(b.position);
+  });
+});

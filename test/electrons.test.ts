@@ -4,7 +4,7 @@ import { fromMolfileV3000, toMolfileV3000 } from '../src/io/molfile';
 import { addRing } from '../src/editor/sketch';
 import { formula, implicitHydrogens, lonePairCount } from '../src/model/chemistry';
 import { Molecule } from '../src/model/molecule';
-import { aromaticRings, renderBody } from '../src/render/render';
+import { aromaticRings, electronAngles, renderBody } from '../src/render/render';
 import { STYLES } from '../src/render/style';
 
 const style = STYLES[0];
@@ -84,5 +84,22 @@ describe('aromatic circles', () => {
     const off = render(benzene(), { aromaticCircles: false });
     expect(off).not.toMatch(/<circle/);
     expect(off.match(/<line/g)).toHaveLength(9);
+  });
+});
+
+describe('lone pair placement', () => {
+  const deg = (a: number[]) => a.map((x) => Math.round(((((x * 180) / Math.PI) % 360) + 360) % 360));
+  it('places the two pairs of a carbonyl O at 120° to the bond', () => {
+    expect(deg(electronAngles([Math.PI / 2], 2))).toEqual([210, 330]);
+  });
+  it('spreads three pairs of a terminal halogen at 90° steps', () => {
+    expect(deg(electronAngles([0], 3))).toEqual([90, 180, 270]);
+  });
+  it('puts both pairs of an ether O into the big gap, evenly', () => {
+    const a = deg(electronAngles([(150 * Math.PI) / 180, (30 * Math.PI) / 180], 2));
+    expect(a).toEqual([230, 310]);
+  });
+  it('spreads pairs evenly around a free ion', () => {
+    expect(deg(electronAngles([], 4))).toEqual([270, 0, 90, 180]);
   });
 });

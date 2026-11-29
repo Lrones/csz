@@ -491,6 +491,33 @@ function drawLabel(ctx: Ctx, atom: Atom): void {
  * Lone pairs and unpaired electrons around an atom, placed in the free directions: away from
  * bonds, from the H of the label and from the charge at the upper right.
  */
+/**
+ * Symmetric directions for n electron items around an atom: the items go into
+ * the free gaps between the taken directions, each gap split evenly, so that
+ * e.g. the two lone pairs of a carbonyl O sit at 120° to the bond.
+ */
+export function electronAngles(taken: number[], n: number): number[] {
+  if (n === 0) return [];
+  const TAU = Math.PI * 2;
+  if (!taken.length) return Array.from({ length: n }, (_, i) => -Math.PI / 2 + (i * TAU) / n);
+  const norm = (a: number) => ((a % TAU) + TAU) % TAU;
+  const t = taken.map(norm).sort((a, b) => a - b);
+  const gaps = t.map((a, i) => ({ start: a, size: i + 1 < t.length ? t[i + 1] - a : t[0] + TAU - a, count: 0 }));
+  for (let k = 0; k < n; k++) {
+    let best = gaps[0];
+    for (const g of gaps) {
+      const d = g.size / (g.count + 1) - best.size / (best.count + 1);
+      // Near ties go to the larger gap, so pairs stay together on the open side.
+      const tie = 0.25;
+      if (g.size > best.size + 1e-6 ? d > -tie : d > tie) best = g;
+    }
+    best.count++;
+  }
+  const out: number[] = [];
+  for (const g of gaps) for (let k = 1; k <= g.count; k++) out.push(g.start + (g.size * k) / (g.count + 1));
+  return out;
+}
+
 function drawElectrons(ctx: Ctx, atom: Atom): void {
   const { mol, o } = ctx;
   const s = o.style;
@@ -513,24 +540,12 @@ function drawElectrons(ctx: Ctx, atom: Atom): void {
     const mx = mol.neighbors(atom.id).reduce((acc, n) => acc + (n.x - atom.x), 0);
     taken.push(mx > 0.01 ? Math.PI : 0);
   }
-  if (atom.charge) taken.push(-Math.PI / 4);
-  const diff = (x: number, y: number) => Math.abs(Math.atan2(Math.sin(x - y), Math.cos(x - y)));
+  // The charge sits upper right; with no bonds the even layout already leaves that free.
+  if (atom.charge && taken.length) taken.push(-Math.PI / 4);
   const items: ('pair' | 'single')[] = [...Array(singles).fill('single'), ...Array(pairs).fill('pair')];
-  const placed: number[] = [];
-  for (const item of items) {
-    // Best of 24 candidate directions; ties go to top, then right, bottom, left.
-    let best = -Math.PI / 2;
-    let bestScore = -1;
-    for (let i = 0; i < 24; i++) {
-      const ang = -Math.PI / 2 + (i * Math.PI) / 12;
-      const all = [...taken, ...placed];
-      const score = all.length ? Math.min(...all.map((t) => diff(ang, t))) : Math.PI;
-      if (score > bestScore + 1e-6) {
-        bestScore = score;
-        best = ang;
-      }
-    }
-    placed.push(best);
+  const angles = electronAngles(taken, items.length);
+  items.forEach((item, idx) => {
+    const best = angles[idx];
     const ux = Math.cos(best);
     const uy = Math.sin(best);
     // Outside the symbol box (wider than high), or close to a bare vertex.
@@ -549,7 +564,7 @@ function drawElectrons(ctx: Ctx, atom: Atom): void {
         `<line x1="${fmt(c.x - uy * half)}" y1="${fmt(c.y + ux * half)}" x2="${fmt(c.x + uy * half)}" y2="${fmt(c.y - ux * half)}" stroke="#000" stroke-width="${fmt(s.lineWidth)}" stroke-linecap="round"/>`,
       );
     }
-  }
+  });
 }
 
 function drawAnnotations(ctx: Ctx): void {
@@ -631,9 +646,11 @@ function boldEnd(ctx: Ctx, at: Atom, to: Atom, p: Point, bondId: number | null, 
   // The outer corner can lie beyond where the neighbouring line ends; the outline then runs
   // along that line's outer edge from the atom to the corner (extra point).
   let extraPoint: Point | null = null;
+  let ownSides = 0;
   const corner = (side: 1 | -1): Point => {
     const own = closest(dirs.filter((x) => Math.sign(cross(u, x)) === Math.sign(cross(u, n)) * side));
     const d = own ?? closest(dirs);
+    if (own) ownSides++;
     let t = 0;
     if (d) {
       const h = d.half;
@@ -647,6 +664,9 @@ function boldEnd(ctx: Ctx, at: Atom, to: Atom, p: Point, bondId: number | null, 
   };
   const left = corner(1);
   const right = corner(-1);
+  // Neighbours on both sides: the end reaches back to the atom centre, so the space between the
+  // neighbouring lines is filled instead of leaving a white gap at the atom.
+  if (ownSides === 2) extraPoint = { x: p.x, y: p.y };
   return [left, right, extraPoint];
 }
 

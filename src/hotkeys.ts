@@ -42,7 +42,9 @@ export const HOTKEYS: HotkeyGroup[] = [
   {
     title: 'Drawing (Draw tool)',
     items: [
-      { keys: ['Drag'], action: 'Bond at a standard angle' },
+      { keys: ['Short drag'], action: 'One bond in the drawn direction (gentle snapping)' },
+      { keys: ['Drag ≈ 2 bonds'], action: 'Two bonds in a straight line (180°)' },
+      { keys: ['Drag ≥ 3 bonds'], action: 'Zigzag carbon chain of matching length' },
       { keys: ['Sketch zigzag'], action: 'Chain with 120° angles' },
       { keys: ['Sketch closed shape'], action: 'Ring (fused when drawn on a bond)' },
       { keys: ['Sketch over bond'], action: 'Raise bond order' },

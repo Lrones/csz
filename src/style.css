@@ -426,3 +426,16 @@ table.hotkeys td:first-child {
 #element-buttons button.adaptive {
   border-style: dashed;
 }
+
+.stroke-badge {
+  position: absolute;
+  z-index: 5;
+  pointer-events: none;
+  background: var(--accent);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 10px;
+  white-space: nowrap;
+}

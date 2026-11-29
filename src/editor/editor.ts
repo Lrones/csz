@@ -59,6 +59,8 @@ export class Editor {
     | { mode: 'drag'; atoms: number[]; last: Point; moved: boolean }
     | { mode: 'pan'; last: { x: number; y: number } }
     | null = null;
+  private preview: { mol: Molecule; bonds: number[] } | null = null;
+  private badge: HTMLDivElement;
   private atomCip = new Map<number, string>();
   private bondCip = new Map<number, string>();
   private smiles = '';
@@ -77,6 +79,10 @@ export class Editor {
     this.underLayer = this.layer();
     this.bodyLayer = this.layer();
     this.overlayLayer = this.layer();
+    this.badge = document.createElement('div');
+    this.badge.className = 'stroke-badge';
+    this.badge.hidden = true;
+    svg.parentElement!.appendChild(this.badge);
     svg.addEventListener('pointerdown', (e) => this.onPointerDown(e));
     svg.addEventListener('pointermove', (e) => this.onPointerMove(e));
     svg.addEventListener('pointerup', (e) => this.onPointerUp(e));
@@ -247,9 +253,18 @@ export class Editor {
     }
     this.underLayer.innerHTML = under;
     let over = '';
+    if (this.gesture?.mode === 'stroke' && this.preview) {
+      const pm = this.preview.mol;
+      for (const id of this.preview.bonds) {
+        const b = pm.bonds.get(id)!;
+        const p = pm.atom(b.a);
+        const q = pm.atom(b.b);
+        over += `<line x1="${p.x * bl}" y1="${p.y * bl}" x2="${q.x * bl}" y2="${q.y * bl}" stroke="#2563eb" stroke-opacity="0.35" stroke-width="${lw * 1.6}" stroke-linecap="round"/>`;
+      }
+    }
     if (this.gesture?.mode === 'stroke' && this.gesture.points.length > 1) {
       const pts = this.gesture.points.map((p) => `${p.x * bl},${p.y * bl}`).join(' ');
-      over = `<polyline points="${pts}" fill="none" stroke="#2563eb" stroke-opacity="0.55" stroke-width="${lw * 2.2}" stroke-linecap="round" stroke-linejoin="round"/>`;
+      over += `<polyline points="${pts}" fill="none" stroke="#2563eb" stroke-opacity="0.55" stroke-width="${lw * 2.2}" stroke-linecap="round" stroke-linejoin="round"/>`;
     }
     this.overlayLayer.innerHTML = over;
   }
@@ -407,13 +422,49 @@ export class Editor {
       this.render();
     } else {
       g.points.push(p);
+      this.updateStrokePreview(e);
       this.renderOverlay();
     }
+  }
+
+  /**
+   * Live preview while sketching: the stroke is applied to a copy of the drawing, the new bonds
+   * are shown as a faint ghost, and a badge next to the cursor says how many atoms would be added.
+   */
+  private updateStrokePreview(e: PointerEvent): void {
+    const g = this.gesture;
+    if (g?.mode !== 'stroke' || this.tool !== 'draw') return;
+    const pts = g.points;
+    const length = pts.reduce((s, q, i) => (i ? s + dist(pts[i - 1], q) : 0), 0);
+    if (length < 0.3) {
+      this.preview = null;
+      this.badge.hidden = true;
+      return;
+    }
+    const copy = this.mol.clone();
+    const firstNewId = copy.newId();
+    const res = applyStroke(copy, pts, this.bondTool);
+    const added = copy.atoms.size - this.mol.atoms.size;
+    const newBonds = [...copy.bonds.values()].filter((b) => b.id > firstNewId);
+    this.preview = { mol: copy, bonds: newBonds.map((b) => b.id) };
+    let text: string;
+    if (res.kind === 'order') text = 'bond order +1';
+    else if (res.kind === 'aromatic') text = 'aromatic ring';
+    else if (res.kind === 'haptic') text = `η${res.atoms.length - 1} bond`;
+    else if (res.kind === 'ring') text = `${res.atoms.length}-ring · +${added} atom${added === 1 ? '' : 's'}`;
+    else text = `+${added} atom${added === 1 ? '' : 's'}`;
+    const wrap = this.svg.parentElement!.getBoundingClientRect();
+    this.badge.textContent = text;
+    this.badge.style.left = `${e.clientX - wrap.left + 14}px`;
+    this.badge.style.top = `${e.clientY - wrap.top + 14}px`;
+    this.badge.hidden = false;
   }
 
   private onPointerUp(e: PointerEvent): void {
     const g = this.gesture;
     this.gesture = null;
+    this.preview = null;
+    this.badge.hidden = true;
     if (!g) return;
     const p = this.toModel(e);
     if (g.mode === 'drag') {

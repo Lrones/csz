@@ -131,3 +131,37 @@ describe('standard bond angles in freehand strokes', () => {
     expect(angleAt(m, b, a, c)).toBe(180);
   });
 });
+
+describe('straight strokes by length', () => {
+  const line = (len: number, deg: number) => {
+    const r = (deg * Math.PI) / 180;
+    return stroke([{ x: 0, y: 0 }, { x: len * Math.cos(r), y: len * Math.sin(r) }], 0.01);
+  };
+  it('a short stroke follows the drawn direction (15° grid, not 30°)', () => {
+    const m = new Molecule();
+    applyStroke(m, line(1, -44));
+    const [a, b] = [...m.atoms.values()];
+    expect(Math.round((Math.atan2(b.y - a.y, b.x - a.x) * 180) / Math.PI)).toBe(-45);
+  });
+  it('about two bonds long: two collinear bonds (180°)', () => {
+    const m = new Molecule();
+    applyStroke(m, line(2.1, 10));
+    const [a, b, c] = [...m.atoms.values()];
+    expect(m.bonds.size).toBe(2);
+    const d = Math.atan2(b.y - a.y, b.x - a.x) - Math.atan2(c.y - b.y, c.x - b.x);
+    expect(Math.abs(d)).toBeLessThan(1e-9);
+  });
+  it('three bonds or longer: zigzag chain of matching length', () => {
+    for (const len of [3, 4.2, 6]) {
+      const m = new Molecule();
+      applyStroke(m, line(len, 0));
+      expect(m.bonds.size).toBe(Math.round(len));
+      const ids = [...m.atoms.keys()];
+      for (let i = 1; i < ids.length - 1; i++) {
+        const [p, c, q] = [m.atom(ids[i - 1]), m.atom(ids[i]), m.atom(ids[i + 1])];
+        const d = Math.atan2(p.y - c.y, p.x - c.x) - Math.atan2(q.y - c.y, q.x - c.x);
+        expect(Math.round(Math.abs((Math.atan2(Math.sin(d), Math.cos(d)) * 180) / Math.PI))).toBe(120);
+      }
+    }
+  });
+});

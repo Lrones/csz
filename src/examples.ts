@@ -14,6 +14,8 @@ export function ferrocene(): Molecule {
   const fe = m.addAtom('Fe', 0, 0);
   for (const y of [-1.55, 1.55]) {
     const ring = addRing(m, 5, { center: { x: 0, y } });
+    // Both rings face the iron with an edge, so the η line does not run through a ring atom.
+    if (y > 0) for (const a of ring) a.y = 2 * y - a.y;
     m.addHaptic(fe.id, ring.map((a) => a.id));
   }
   return m;

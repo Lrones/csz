@@ -333,12 +333,22 @@ export class Editor {
   private hitTest(p: Point): Hover {
     const a = nearestAtom(this.mol, p, 0.32);
     if (a) return { type: 'atom', id: a.id };
+    // Bonds and η bonds compete: the closer line wins (an η line can run close to ring bonds).
+    let best: Hover = null;
+    let bestD = 0.18;
     const b = nearestBond(this.mol, p, 0.18);
-    if (b) return { type: 'bond', id: b.id };
-    for (const h of this.mol.haptics.values()) {
-      if (distToSegment(p, this.mol.atom(h.metal), this.mol.centroid(h.atoms)) < 0.15) return { type: 'haptic', id: h.id };
+    if (b) {
+      best = { type: 'bond', id: b.id };
+      bestD = distToSegment(p, this.mol.atom(b.a), this.mol.atom(b.b));
     }
-    return null;
+    for (const h of this.mol.haptics.values()) {
+      const d = distToSegment(p, this.mol.atom(h.metal), this.mol.centroid(h.atoms));
+      if (d < bestD) {
+        best = { type: 'haptic', id: h.id };
+        bestD = d;
+      }
+    }
+    return best;
   }
 
   private setHover(h: Hover): void {
@@ -361,7 +371,7 @@ export class Editor {
       return `Atom ${a.isotope ?? ''}${a.el}${hc ? `H${hc > 1 ? hc : ''}` : ''}${a.charge ? ` (charge ${a.charge > 0 ? '+' : ''}${a.charge})` : ''} · type a symbol or group (OMe, Ph...), +/− for charge, right-click for more`;
     }
     if (h.type === 'bond') return 'Bond · 1/2/3 order, W wedge, H hash, D dative, F flip, Del delete';
-    return 'η bond · Del delete';
+    return 'η bond · Del delete, right-click for more';
   }
 
   private onPointerDown(e: PointerEvent): void {
@@ -733,13 +743,35 @@ export class Editor {
   private onContextMenu(e: MouseEvent): void {
     e.preventDefault();
     const h = this.hitTest(this.toModel(e));
-    if (!h || h.type === 'haptic') return this.closeMenu();
+    if (!h) return this.closeMenu();
     const wrap = this.svg.parentElement!.getBoundingClientRect();
     this.menu.style.left = `${e.clientX - wrap.left + 4}px`;
     this.menu.style.top = `${e.clientY - wrap.top + 4}px`;
     this.menu.hidden = false;
     if (h.type === 'atom') this.atomMenu(h.id);
-    else this.bondMenu(h.id);
+    else if (h.type === 'bond') this.bondMenu(h.id);
+    else this.hapticMenu(h.id);
+  }
+
+  /** Menu of an η^n bond: which atoms it binds, conversion to single bonds, delete. */
+  private hapticMenu(id: number): void {
+    const hp = this.mol.haptics.get(id)!;
+    const metal = this.mol.atom(hp.metal);
+    this.menu.innerHTML =
+      `<div class="row"><span>η<sup>${hp.atoms.length}</sup> bond</span><b>${metal.el} → ${hp.atoms.length} atoms</b></div>` +
+      `<div class="row"><button data-split title="Replace by ${hp.atoms.length} single bonds from the metal (σ bonds)">Split into single bonds</button></div>` +
+      `<div class="row"><button data-del>Delete η bond</button></div>`;
+    this.menu.querySelector('[data-split]')!.addEventListener('click', () => {
+      this.mol.haptics.delete(id);
+      for (const a of hp.atoms) this.mol.addBond(hp.metal, a);
+      this.hover = null;
+      this.commit();
+      this.closeMenu();
+    });
+    this.menu.querySelector('[data-del]')!.addEventListener('click', () => {
+      this.deleteItem({ type: 'haptic', id });
+      this.closeMenu();
+    });
   }
 
   closeMenu(): void {

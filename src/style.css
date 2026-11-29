@@ -320,6 +320,44 @@ table.hotkeys td:first-child {
   margin-bottom: 8px;
 }
 
+.periodic { user-select: none; }
+
+.periodic-info .name {
+  color: var(--text);
+  margin-right: 8px;
+}
+
+.periodic-info .more {
+  font-size: 12px;
+  margin-top: 2px;
+}
+
+/* Half-wheel above a held tile; the segment is chosen by dragging onto it. */
+.periodic-wheel {
+  position: absolute;
+  z-index: 30;
+  transform: translate(-50%, -100%);
+  pointer-events: none;
+}
+
+.periodic-wheel .seg {
+  fill: #fff;
+  stroke: var(--border);
+  stroke-width: 1.5;
+  filter: drop-shadow(0 2px 6px rgb(0 0 0 / 20%));
+}
+
+.periodic-wheel .seg.over {
+  fill: #dbe6fe;
+  stroke: #2563eb;
+}
+
+.periodic-wheel text {
+  font-size: 13px;
+  font-weight: 600;
+  fill: var(--text);
+}
+
 .periodic-color {
   display: flex;
   gap: 6px;
@@ -460,4 +498,9 @@ table.hotkeys td:first-child {
   stroke: currentColor;
   stroke-width: 1.4;
   stroke-linecap: round;
+}
+
+.periodic-color[hidden],
+.periodic-wheel[hidden] {
+  display: none;
 }

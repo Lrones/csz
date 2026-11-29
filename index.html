@@ -95,11 +95,16 @@
         <div id="periodic" class="periodic" hidden role="dialog" aria-label="All elements" tabindex="-1">
           <div class="periodic-head">
             <div id="periodic-info" class="periodic-info"></div>
-            <label class="periodic-color" id="periodic-color" hidden>Colour <input type="color" id="periodic-color-input" /><button id="periodic-color-reset" title="Back to the default colour">Default</button></label>
-            <button id="periodic-edit" title="Click elements to change their colour (used with element colours)">Edit colours</button>
+            <label class="periodic-color" id="periodic-color" hidden><span id="periodic-color-label">Colour</span> <input type="color" id="periodic-color-input" /><button id="periodic-color-reset" title="Back to the default colour">Default</button><button id="periodic-color-done">Done</button></label>
             <button id="periodic-close" title="Close (Esc)">✕</button>
           </div>
           <div id="periodic-grid" class="periodic-grid"></div>
+          <div id="periodic-wheel" class="periodic-wheel" hidden>
+            <svg viewBox="-60 -60 120 60" width="120" height="60" aria-hidden="true">
+              <path class="seg" data-option="color" d="M-56 0 A56 56 0 0 1 56 0 L24 0 A24 24 0 0 0 -24 0 Z"/>
+              <text x="0" y="-32" text-anchor="middle">Color</text>
+            </svg>
+          </div>
           <div class="periodic-legend" id="periodic-legend"></div>
         </div>
       </div>

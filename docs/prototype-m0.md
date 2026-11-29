@@ -35,7 +35,9 @@ formula/mass calculation with RDKit's for organic and organometallic molecules).
 
 - **Drawing** (one tool, no mode switching): straight drag of about one bond = one bond in the drawn direction (snaps to 120° to existing bonds only
   within 20°, otherwise a 15° grid), about two bonds = two bonds at 180°, three or more = zigzag chain of
-  matching length; a live badge shows how many atoms will be added; a sketched
+  matching length (n ≈ length / cos 30°, so the chain is as long as the stroke); a long stroke that
+  bends is tracked as one zigzag along the whole path (straight part keeps its length, the bend is built
+  from 120° angles); a live badge shows how many atoms will be added; a sketched
   zigzag = chain with 120° bond angles (only a nearly straight stroke stays linear); a closed shape = regular ring (fused automatically when drawn on an existing bond);
   sketching over a bond raises its order; a small circle inside a ring makes it aromatic (Kekulé);
   a line from a metal into a ring = η^n bond.

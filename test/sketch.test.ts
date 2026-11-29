@@ -155,7 +155,7 @@ describe('straight strokes by length', () => {
     for (const len of [3, 4.2, 6]) {
       const m = new Molecule();
       applyStroke(m, line(len, 0));
-      expect(m.bonds.size).toBe(Math.round(len));
+      expect(m.bonds.size).toBe(Math.round(len / Math.cos(Math.PI / 6)));
       const ids = [...m.atoms.keys()];
       for (let i = 1; i < ids.length - 1; i++) {
         const [p, c, q] = [m.atom(ids[i - 1]), m.atom(ids[i]), m.atom(ids[i + 1])];
@@ -163,5 +163,31 @@ describe('straight strokes by length', () => {
         expect(Math.round(Math.abs((Math.atan2(Math.sin(d), Math.cos(d)) * 180) / Math.PI))).toBe(120);
       }
     }
+  });
+});
+
+describe('long strokes that bend', () => {
+  it('keep the chain length of the straight part and follow the curve with 120° angles', () => {
+    const m = new Molecule();
+    // 5 bond lengths straight to the right, then a quarter circle (radius 2) bending down.
+    const pts: Point[] = [];
+    for (let x = 0; x <= 5; x += 0.1) pts.push({ x, y: 0 });
+    for (let t = 0; t <= Math.PI / 2; t += 0.05) pts.push({ x: 5 + 2 * Math.sin(t), y: 2 - 2 * Math.cos(t) });
+    const total = 5 + Math.PI;
+    applyStroke(m, stroke(pts, 0.01).length ? pts : pts);
+    expect(m.bonds.size).toBe(Math.round(total / Math.cos(Math.PI / 6)));
+    // Bond angles are all 120°.
+    const ids = [...m.atoms.keys()];
+    for (let i = 1; i < ids.length - 1; i++) {
+      const [p, c, q] = [m.atom(ids[i - 1]), m.atom(ids[i]), m.atom(ids[i + 1])];
+      const d = Math.atan2(p.y - c.y, p.x - c.x) - Math.atan2(q.y - c.y, q.x - c.x);
+      expect(Math.round(Math.abs((Math.atan2(Math.sin(d), Math.cos(d)) * 180) / Math.PI))).toBe(120);
+    }
+    // The straight part is not shortened: atoms reach at least x = 4 before the bend.
+    const xs = [...m.atoms.values()].filter((a) => Math.abs(a.y) < 0.6).map((a) => a.x);
+    expect(Math.max(...xs)).toBeGreaterThan(4);
+    // And the chain ends near the end of the stroke.
+    const last = m.atom(ids[ids.length - 1]);
+    expect(Math.hypot(last.x - 7, last.y - 2)).toBeLessThan(1);
   });
 });

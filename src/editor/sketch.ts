@@ -329,8 +329,8 @@ export function applyStroke(mol: Molecule, raw: Point[], tool: BondTool = 'singl
       addTo(addTo(first, ang), ang);
       return { kind: 'chain', atoms: touched };
     }
-    // Three bonds or more: zigzag carbon chain of matching length along the stroke.
-    const n = Math.round(length);
+    // Three bonds or more: zigzag carbon chain as long as the stroke.
+    const n = Math.round(length / ZIGZAG_ADVANCE);
     const axis = Math.round(raw / (Math.PI / 12)) * (Math.PI / 12);
     const zig = Math.PI / 6;
     let side = Math.sin(axis - zig) <= Math.sin(axis + zig) ? -1 : 1; // first bond leans upwards
@@ -345,6 +345,10 @@ export function applyStroke(mol: Molecule, raw: Point[], tool: BondTool = 'singl
     for (let k = 0; k < n; k++) cur = addTo(cur, axis + side * (k % 2 === 0 ? 1 : -1) * zig);
     return { kind: 'chain', atoms: touched };
   }
+
+  // Long curved stroke (e.g. straight, then bending): a zigzag chain that follows the whole
+  // path, so a long straight part keeps its length and the bend is built from 120° angles.
+  if (!endAtom && pathLength(simplify(raw, 0.08)) >= 2.5) return trackStroke(mol, raw, startAtom);
 
   // Sketched chain (corners) or a stroke ending on an atom: one bond per segment, standard length:
   // - the first bond follows the drawn direction (snapping gently, see looseDirection),
@@ -371,6 +375,97 @@ export function applyStroke(mol: Molecule, raw: Point[], tool: BondTool = 'singl
     prev = next;
   }
   return { kind: c.length === 2 ? 'bond' : 'chain', atoms: touched };
+}
+
+const ZIGZAG_ADVANCE = Math.cos(Math.PI / 6);
+
+/** Corner-to-corner pieces of a stroke with their advance per bond (zigzag run or drawn bond). */
+function segmentWeights(stroke: Point[]): { len: number; adv: number; total: number }[] {
+  const c = corners(stroke);
+  const lens = c.slice(1).map((p, i) => dist(c[i], p));
+  const sum = lens.reduce((a, b) => a + b, 0) || 1;
+  return lens.map((len) => ({ len, adv: len >= 1.6 ? ZIGZAG_ADVANCE : 1, total: sum }));
+}
+
+/** Point at arc length `s` along a polyline. */
+function pointAt(points: Point[], s: number): Point {
+  let acc = 0;
+  for (let i = 1; i < points.length; i++) {
+    const l = dist(points[i - 1], points[i]);
+    if (acc + l >= s && l > 0) {
+      const t = (s - acc) / l;
+      return { x: points[i - 1].x + (points[i].x - points[i - 1].x) * t, y: points[i - 1].y + (points[i].y - points[i - 1].y) * t };
+    }
+    acc += l;
+  }
+  return points[points.length - 1];
+}
+
+/**
+ * Zigzag chain that tracks a freehand path: one bond per bond length of path, every bond at
+ * 120° to the previous one, each step choosing the ±60° turn whose new atom stays closest to
+ * the corresponding point on the stroke. Straight parts become regular zigzags, bends follow.
+ */
+export function trackStroke(mol: Molecule, stroke: Point[], startAtom?: Atom): StrokeResult {
+  // Light simplification removes hand jitter, which would otherwise inflate the path length.
+  const raw = simplify(stroke, 0.08);
+  const total = pathLength(raw);
+  // How many bonds the stroke stands for: a long straight run becomes a zigzag, which advances
+  // only cos 30° per bond; shorter pieces between corners are bonds drawn one by one.
+  const segs = segmentWeights(stroke);
+  const effTotal = segs.reduce((acc, g) => acc + g.len / g.adv, 0);
+  const n = Math.max(1, Math.round(effTotal));
+  /** Arc length on the stroke where bond k should end. */
+  const arcFor = (k: number): number => {
+    let e = (Math.min(k, n) * effTotal) / n;
+    let arc = 0;
+    for (const g of segs) {
+      const w = g.len / g.adv;
+      if (e <= w) return ((arc + e * g.adv) / g.total) * total;
+      e -= w;
+      arc += g.len;
+    }
+    return total;
+  };
+  let prev = startAtom ?? mol.addAtom('C', raw[0].x, raw[0].y);
+  const touched = [prev.id];
+  let prevDir: number | null = null;
+  let lastTurn = 0;
+  for (let k = 1; k <= n; k++) {
+    const target = pointAt(raw, arcFor(k));
+    // Look one step further ahead for the first bond so that the zigzag starts on the right side.
+    const ahead = pointAt(raw, arcFor(k + 1));
+    let cands: number[];
+    if (prevDir === null) {
+      const grid = (a: number) => Math.round(a / (Math.PI / 12)) * (Math.PI / 12);
+      const d1 = Math.atan2(target.y - prev.y, target.x - prev.x);
+      const d2 = Math.atan2(ahead.y - prev.y, ahead.x - prev.x);
+      if (mol.neighbors(prev.id).length) cands = standardDirections(mol, prev);
+      // A drawn zigzag: its first bond is drawn already. A straight start: zigzag ±30° around it.
+      else if (Math.abs(norm(d1 - d2)) > Math.PI / 12) cands = [grid(d1)];
+      else cands = [grid(d2) - Math.PI / 6, grid(d2) + Math.PI / 6];
+    } else cands = [prevDir + Math.PI / 3, prevDir - Math.PI / 3];
+    let best = cands[0];
+    let bestScore = Infinity;
+    for (const a of cands) {
+      const p = { x: prev.x + Math.cos(a), y: prev.y + Math.sin(a) };
+      let score = dist(p, target);
+      if (prevDir === null) score += 0.5 * dist(p, ahead) - 0.02 * Math.sin(-a); // tie: lean upwards
+      else if (Math.sign(norm(a - prevDir)) === lastTurn) score += 0.05; // tie: keep alternating
+      if (score < bestScore) {
+        bestScore = score;
+        best = a;
+      }
+    }
+    if (prevDir !== null) lastTurn = Math.sign(norm(best - prevDir));
+    const p = { x: prev.x + Math.cos(best), y: prev.y + Math.sin(best) };
+    const next = nearestAtom(mol, p, 0.3, new Set([prev.id])) ?? mol.addAtom('C', p.x, p.y);
+    if (next.id !== prev.id) mol.addBond(prev.id, next.id);
+    touched.push(next.id);
+    prevDir = Math.atan2(next.y - prev.y, next.x - prev.x);
+    prev = next;
+  }
+  return { kind: 'chain', atoms: touched };
 }
 
 const norm = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));

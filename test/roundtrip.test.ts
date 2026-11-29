@@ -96,3 +96,32 @@ describe('double bond placement', () => {
     expect(back.bonds.get(b.id)!.position).toBe(b.position);
   });
 });
+
+describe('wedges and bond colours', () => {
+  const style = STYLES[0];
+  it('a wedge starts exactly as wide as a normal line', () => {
+    const m = new Molecule();
+    const a = m.addAtom('C', 0, 0);
+    const b = m.addAtom('C', 1, 0);
+    m.addBond(a.id, b.id, 1, { stereo: 'wedge' });
+    const svg = renderSvgDocument(m, { style, colors: 'mono', dativeArrows: true });
+    const nums = svg.match(/<path d="M([\d.-]+) ([\d.-]+) L[\d.-]+ [\d.-]+ L[\d.-]+ [\d.-]+ L([\d.-]+) ([\d.-]+) Z"/)!.slice(1).map(Number);
+    expect(Math.abs(nums[1] - nums[3])).toBeCloseTo(style.lineWidth, 1);
+  });
+  it('bonds stay black with element colours unless an atom or the bond asks for colour', () => {
+    const m = new Molecule();
+    const c = m.addAtom('C', 0, 0);
+    const o = m.addAtom('O', 1, 0);
+    const bond = m.addBond(c.id, o.id);
+    const red = (mol: Molecule) => (renderSvgDocument(mol, { style, colors: 'jmol', dativeArrows: true }).match(/<line[^>]*stroke="#(?!000000)/g) ?? []).length;
+    expect(red(m)).toBe(0);
+    o.colorBonds = true;
+    expect(red(m)).toBe(1);
+    bond.colored = false;
+    expect(red(m)).toBe(0);
+    o.colorBonds = undefined;
+    bond.colored = true;
+    expect(red(m)).toBe(1);
+    expect(parseCsz(serializeCsz(m)).molecule.bonds.get(bond.id)!.colored).toBe(true);
+  });
+});

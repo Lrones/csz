@@ -78,6 +78,15 @@ function color(ctx: Ctx, atom: Atom): string {
   return elementColor(atom.el, ctx.o.colors);
 }
 
+/**
+ * Colour of a bond half at `atom`. Bonds are black by default; with element colours an atom
+ * can colour its bond halves (colorBonds), and a bond can override that (colored).
+ */
+function bondColor(ctx: Ctx, atom: Atom, bond?: Bond): string {
+  const on = bond?.colored ?? atom.colorBonds ?? false;
+  return on ? color(ctx, atom) : '#000000';
+}
+
 /** Line from p to q; split into two colour halves when the end colours differ. */
 function line(ctx: Ctx, p: Point, q: Point, cp: string, cq: string, width = ctx.o.style.lineWidth): void {
   const attrs = `stroke-width="${fmt(width)}" stroke-linecap="round"`;
@@ -147,8 +156,8 @@ function drawBond(ctx: Ctx, bond: Bond): void {
   const bb = ctx.boxes.get(b.id) ?? null;
   const pa = clipAt(pa0, pb0, ba);
   const pb = clipAt(pb0, pa0, bb);
-  const ca = color(ctx, a);
-  const cb = color(ctx, b);
+  const ca = bondColor(ctx, a, bond);
+  const cb = bondColor(ctx, b, bond);
   const len = Math.hypot(pb0.x - pa0.x, pb0.y - pa0.y) || 1;
   const ux = (pb0.x - pa0.x) / len;
   const uy = (pb0.y - pa0.y) / len;
@@ -170,9 +179,12 @@ function drawBond(ctx: Ctx, bond: Bond): void {
   }
 
   if (bond.stereo === 'wedge' && bond.order === 1) {
-    const w = s.boldWidth / 2;
+    // The narrow end is exactly as wide as a normal line, never thinner; the wide end is the bold width.
+    const w0 = s.lineWidth / 2;
+    const w1 = Math.max(s.boldWidth, s.lineWidth) / 2;
     ctx.out.push(
-      `<path d="M${fmt(pa.x)} ${fmt(pa.y)} L${fmt(pb.x + nx * w)} ${fmt(pb.y + ny * w)} L${fmt(pb.x - nx * w)} ${fmt(pb.y - ny * w)} Z" fill="${ca}" stroke="${ca}" stroke-width="${fmt(s.lineWidth * 0.5)}" stroke-linejoin="round"/>`,
+      `<path d="M${fmt(pa.x + nx * w0)} ${fmt(pa.y + ny * w0)} L${fmt(pb.x + nx * w1)} ${fmt(pb.y + ny * w1)} ` +
+        `L${fmt(pb.x - nx * w1)} ${fmt(pb.y - ny * w1)} L${fmt(pa.x - nx * w0)} ${fmt(pa.y - ny * w0)} Z" fill="${ca}"/>`,
     );
     return;
   }
@@ -181,7 +193,8 @@ function drawBond(ctx: Ctx, bond: Bond): void {
     const n = Math.max(2, Math.round(l / s.hashSpacing));
     for (let i = 1; i <= n; i++) {
       const t = i / n;
-      const w = (s.boldWidth / 2) * t;
+      // Hash lines grow from the normal line width (never thinner) to the bold width.
+      const w = s.lineWidth / 2 + (Math.max(s.boldWidth, s.lineWidth) / 2 - s.lineWidth / 2) * t;
       const cx = pa.x + (pb.x - pa.x) * t;
       const cy = pa.y + (pb.y - pa.y) * t;
       const c = t < 0.5 ? ca : cb;
@@ -234,7 +247,7 @@ function drawHaptic(ctx: Ctx, h: { metal: number; atoms: number[] }): void {
   const pc = ctx.pos({ ...metal, x: c.x, y: c.y });
   const pm0 = ctx.pos(metal);
   const pm = clipAt(pm0, pc, ctx.boxes.get(metal.id) ?? null);
-  line(ctx, pm, pc, color(ctx, metal), color(ctx, metal));
+  line(ctx, pm, pc, bondColor(ctx, metal), bondColor(ctx, metal));
   // A closed ring drawn with single bonds only is shown as a delocalised π system.
   const ring = ctx.rings.find((r) => r.length === h.atoms.length && r.every((x) => h.atoms.includes(x)));
   if (ring && ring.every((id, i) => mol.bondBetween(id, ring[(i + 1) % ring.length])?.order === 1)) {

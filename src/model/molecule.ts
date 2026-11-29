@@ -20,6 +20,8 @@ export interface Atom {
   partial?: 'δ+' | 'δ−';
   /** Explicit hydrogen count overriding the automatic one. */
   hCount?: number;
+  /** With element colours: colour this atom's half of its bonds (default: bonds stay black). */
+  colorBonds?: boolean;
 }
 
 export interface Bond {
@@ -35,6 +37,8 @@ export interface Bond {
    * -1 = right. Undefined = automatic (inside the ring / towards the substituents).
    */
   position?: -1 | 0 | 1;
+  /** With element colours: true/false overrides the atoms' colorBonds setting for this bond. */
+  colored?: boolean;
 }
 
 /** Multicentre η^n bond from a metal to a π system (e.g. Cp in ferrocene). */

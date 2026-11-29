@@ -53,7 +53,9 @@ formula/mass calculation with RDKit's for organic and organometallic molecules).
 - **Metal complexes**: dative arrows (can be switched to plain lines), η bonds drawn to the ring centroid with
   a delocalisation circle, coordination centres tidied to linear / trigonal / square-planar / octahedral layouts.
 - **Journal styles**: ACS 1996, Angewandte, Nature, RSC, with values read from the publishers' ChemDraw style sheets.
-  Monochrome or element colours (Jmol colours darkened for readability on white), split bond colours.
+  Monochrome or element colours (Jmol colours darkened for readability on white). Bonds stay black by
+  default; half-coloured bonds can be switched on per atom (atom menu) or per bond (bond menu).
+  Wedges and hashes start at the normal line width, never thinner.
 - **Properties**: Hill formula, molecular weight, exact mass, canonical SMILES, R/S and E/Z labels.
 - **Files** (all local): `.csz` (JSON), SVG with the `.csz` data embedded (reopens for editing), Molfile V3000
   with dative and η bonds. Round-trip tests cover all three.

@@ -27,12 +27,14 @@ function atomOut(a: Atom): Atom {
   if (a.isotope !== undefined) out.isotope = a.isotope;
   if (a.partial !== undefined) out.partial = a.partial;
   if (a.hCount !== undefined) out.hCount = a.hCount;
+  if (a.colorBonds) out.colorBonds = true;
   return out;
 }
 
 function bondOut(b: Bond): Bond {
   const out: Bond = { id: b.id, a: b.a, b: b.b, order: b.order ?? 1, kind: b.kind ?? 'covalent', stereo: b.stereo ?? 'none' };
   if (b.position !== undefined && out.order === 2) out.position = b.position;
+  if (b.colored !== undefined) out.colored = b.colored;
   return out;
 }
 

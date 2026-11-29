@@ -41,7 +41,9 @@ formula/mass calculation with RDKit's for organic and organometallic molecules).
   `W` wedge, `H` hash, `D` dative (pressing again flips the direction).
 - **Right-click menu** on atoms: element, charge, partial charge δ+/δ−, isotope, explicit H count.
 - **Hotkeys tab**: complete overview of all shortcuts (also with `?`), generated from one list in `src/hotkeys.ts`.
-- **Optional classic toolbar**: tools, bond types, ring templates, element buttons, examples.
+- **Optional classic toolbar**: tools, bond types, ring templates, examples. Elements: H C N O S P fixed,
+  four slots that adapt to the user's usage (start F Cl Br I; decayed counts of element symbols only,
+  stored in the browser's localStorage), and `…` opening a fold-out periodic table (search by typing a symbol).
 - **Metal complexes**: dative arrows (can be switched to plain lines), η bonds drawn to the ring centroid with
   a delocalisation circle, coordination centres tidied to linear / trigonal / square-planar / octahedral layouts.
 - **Journal styles**: ACS 1996, Angewandte, Nature, RSC, with values read from the publishers' ChemDraw style sheets.

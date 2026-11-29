@@ -298,3 +298,131 @@ table.hotkeys td:first-child {
   width: 100%;
   margin-top: 4px;
 }
+
+.periodic {
+  position: absolute;
+  z-index: 20;
+  left: 12px;
+  top: 12px;
+  right: 12px;
+  max-width: 980px;
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: 0 10px 40px rgb(0 0 0 / 18%);
+  padding: 10px 12px 12px;
+}
+
+.periodic-head {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  margin-bottom: 8px;
+}
+
+.periodic-head input {
+  width: 220px;
+}
+
+.periodic-info {
+  flex: 1;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.periodic-info b {
+  color: var(--text);
+  font-size: 16px;
+  margin-right: 6px;
+}
+
+.periodic-grid {
+  display: grid;
+  grid-template-columns: repeat(18, minmax(0, 1fr));
+  grid-template-rows: repeat(7, auto) 10px repeat(2, auto);
+  gap: 3px;
+}
+
+.tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  aspect-ratio: 1 / 1.05;
+  padding: 2px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  line-height: 1.05;
+  transition: transform 0.08s, opacity 0.12s;
+}
+
+.tile:hover {
+  transform: scale(1.18);
+  border-color: var(--accent);
+  z-index: 1;
+  position: relative;
+}
+
+.tile .z {
+  font-size: 9px;
+  opacity: 0.7;
+  align-self: flex-start;
+}
+
+.tile .sym {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.tile .w {
+  font-size: 8px;
+  opacity: 0.65;
+}
+
+.tile.marker {
+  font-size: 9px;
+  color: var(--muted);
+  background: #f4f5f7;
+}
+
+.tile.dim {
+  opacity: 0.18;
+}
+
+.tile.exact {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.periodic-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin-top: 10px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.periodic-legend i {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  margin-right: 4px;
+  vertical-align: -1px;
+}
+
+.cat-alkali { background: #fde2e1; }
+.cat-alkaline-earth { background: #fdebd3; }
+.cat-transition { background: #fdf3c4; }
+.cat-post-transition { background: #dff3e4; }
+.cat-metalloid { background: #d8f0ef; }
+.cat-nonmetal { background: #dbe9fd; }
+.cat-halogen { background: #e5e0fb; }
+.cat-noble-gas { background: #f2defa; }
+.cat-lanthanide { background: #e9ecef; }
+.cat-actinide { background: #e2e5e9; }
+
+#element-buttons button.adaptive {
+  border-style: dashed;
+}

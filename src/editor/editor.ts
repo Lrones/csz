@@ -31,6 +31,8 @@ export interface ViewSettings {
 export interface EditorCallbacks {
   onChange?: (info: { formula: string; mw: string; exact: string; smiles: string; note: string }) => void;
   onStatus?: (text: string) => void;
+  /** An element was placed by the user; `replacesLast` = two-key upgrade of the previous one. */
+  onElementUsed?: (el: string, replacesLast: boolean) => void;
 }
 
 const PX_PER_BOND = 44;
@@ -476,6 +478,7 @@ export class Editor {
     if (t.kind === 'element') {
       if (h?.type === 'atom') this.setElement(h.id, t.el);
       else if (!h) this.mol.addAtom(t.el, p.x, p.y);
+      if (!h || h.type === 'atom') this.cb.onElementUsed?.(t.el, false);
       this.commit();
       return;
     }
@@ -619,12 +622,15 @@ export class Editor {
     }
     if (res.upgrade && this.keyTarget !== null && this.mol.atoms.has(this.keyTarget)) {
       this.setElement(this.keyTarget, res.el);
+      this.cb.onElementUsed?.(res.el, true);
     } else if (h?.type === 'atom') {
       this.setElement(h.id, res.el);
+      this.cb.onElementUsed?.(res.el, false);
       this.keyTarget = h.id;
     } else {
       // Empty space: create the atom under the cursor and keep it as the hover target.
       const a = this.mol.addAtom(res.el, this.cursor.x, this.cursor.y);
+      this.cb.onElementUsed?.(res.el, false);
       this.hover = { type: 'atom', id: a.id };
       this.keyTarget = a.id;
     }
@@ -671,7 +677,10 @@ export class Editor {
     const apply = () => {
       const el = (this.menu.querySelector('[data-f=el]') as HTMLInputElement).value.trim();
       const norm = el.charAt(0).toUpperCase() + el.slice(1).toLowerCase();
-      if (isElementSymbol(norm) && norm !== a.el) this.setElement(id, norm);
+      if (isElementSymbol(norm) && norm !== a.el) {
+        this.setElement(id, norm);
+        this.cb.onElementUsed?.(norm, false);
+      }
       const iso = (this.menu.querySelector('[data-f=iso]') as HTMLInputElement).value;
       a.isotope = iso ? Number(iso) : undefined;
       const hc = (this.menu.querySelector('[data-f=h]') as HTMLInputElement).value;

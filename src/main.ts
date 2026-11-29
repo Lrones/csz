@@ -4,7 +4,8 @@ import { Editor, type Tool } from './editor/editor';
 import type { BondTool } from './editor/sketch';
 import { ferrocene, SMILES_EXAMPLES, zeise } from './examples';
 import { hotkeysHtml } from './hotkeys';
-import { isElementSymbol } from './model/elements';
+import { PeriodicPicker } from './editor/periodic-picker';
+import { FIXED_ELEMENTS, RecentElements } from './editor/recent-elements';
 import { parseCsz, serializeCsz } from './io/csz';
 import { toMolfileV3000 } from './io/molfile';
 import { Molecule } from './model/molecule';
@@ -15,6 +16,13 @@ import { STYLES } from './render/style';
 const $ = <T extends HTMLElement>(sel: string) => document.querySelector(sel) as T;
 
 const statusEl = $('#status');
+let storage: Storage | undefined;
+try {
+  storage = window.localStorage;
+} catch {
+  storage = undefined;
+}
+const recent = new RecentElements(storage);
 const editor = new Editor($('#canvas') as unknown as SVGSVGElement, $('#context-menu'), {
   onChange: (info) => {
     $('#p-formula').innerHTML = info.formula;
@@ -24,6 +32,11 @@ const editor = new Editor($('#canvas') as unknown as SVGSVGElement, $('#context-
     $('#p-note').textContent = info.note;
   },
   onStatus: (text) => (statusEl.textContent = text),
+  onElementUsed: (el, replacesLast) => {
+    const before = recent.dynamic().join();
+    recent.use(el, replacesLast);
+    if (recent.dynamic().join() !== before) renderElementButtons();
+  },
 });
 editor.fit();
 
@@ -60,8 +73,6 @@ function activate(selector: string, btn: Element): void {
 
 function clearTemplates(): void {
   document.querySelectorAll('[data-ring].active, #element-buttons button.active').forEach((b) => b.classList.remove('active'));
-  const other = document.querySelector('#element-buttons button:last-child');
-  if (other && !(other as HTMLElement).dataset.el) other.textContent = '…';
 }
 
 document.querySelectorAll<HTMLButtonElement>('[data-tool]').forEach((btn) =>
@@ -92,59 +103,53 @@ document.querySelectorAll<HTMLButtonElement>('[data-ring]').forEach((btn) =>
   }),
 );
 
-// Kept short on purpose: the ten most used elements. Everything else: hover + key, or "Other…".
-const ELEMENTS = ['H', 'C', 'N', 'O', 'S', 'P', 'F', 'Cl', 'Br', 'I'];
+// Element toolbar: H C N O S P fixed, four slots that adapt to what the user draws
+// (start: F Cl Br I), and "…" for the full periodic table.
 const elementBox = $('#element-buttons');
-for (const el of ELEMENTS) {
+
+function elementButton(el: string, adaptive: boolean): HTMLButtonElement {
   const b = document.createElement('button');
   b.textContent = el;
   b.dataset.el = el;
-  b.title = `Click atoms to make them ${el} (or hover an atom and type ${el})`;
+  if (adaptive) b.classList.add('adaptive');
+  b.title = `Click atoms to make them ${el} (or hover an atom and type ${el})${adaptive ? ' · adapts to your usage' : ''}`;
+  if (editor.template.kind === 'element' && editor.template.el === el) b.classList.add('active');
   b.addEventListener('click', () => {
     if (b.classList.contains('active')) {
       b.classList.remove('active');
       editor.template = { kind: 'bond' };
       return;
     }
-    editor.template = { kind: 'element', el };
-    clearTemplates();
-    b.classList.add('active');
-    selectDraw();
+    pickElement(el);
   });
-  elementBox.appendChild(b);
+  return b;
 }
 
-// "Other…": any element by symbol, without cluttering the toolbar.
-const otherBtn = document.createElement('button');
-otherBtn.textContent = '…';
-otherBtn.title = 'Other element (or hover an atom and type its symbol)';
-elementBox.appendChild(otherBtn);
-const otherInput = $<HTMLInputElement>('#other-element');
-otherBtn.addEventListener('click', () => {
-  otherInput.hidden = !otherInput.hidden;
-  if (!otherInput.hidden) otherInput.focus();
-});
-otherInput.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') {
-    otherInput.hidden = true;
-    return;
-  }
-  if (e.key !== 'Enter') return;
-  const raw = otherInput.value.trim();
-  const el = raw.charAt(0).toUpperCase() + raw.slice(1).toLowerCase();
-  if (!isElementSymbol(el)) {
-    statusEl.textContent = `"${raw}" is not an element symbol.`;
-    return;
-  }
+function renderElementButtons(): void {
+  elementBox.replaceChildren(
+    ...FIXED_ELEMENTS.map((el) => elementButton(el, false)),
+    ...recent.dynamic().map((el) => elementButton(el, true)),
+    otherBtn,
+  );
+}
+
+function pickElement(el: string): void {
   editor.template = { kind: 'element', el };
   clearTemplates();
-  otherBtn.classList.add('active');
-  otherBtn.textContent = el;
-  otherInput.value = '';
-  otherInput.hidden = true;
-  statusEl.textContent = `Click atoms to make them ${el}.`;
+  if (!elementBox.querySelector(`[data-el="${el}"]`)) {
+    // Not in the toolbar yet: it joins the adaptive slots as soon as it is used.
+    statusEl.textContent = `Click atoms to make them ${el}.`;
+  }
+  elementBox.querySelector(`[data-el="${el}"]`)?.classList.add('active');
   selectDraw();
-});
+}
+
+const otherBtn = document.createElement('button');
+otherBtn.textContent = '…';
+otherBtn.title = 'All elements (periodic table)';
+const periodic = new PeriodicPicker($('#periodic'), (el) => pickElement(el));
+otherBtn.addEventListener('click', () => periodic.toggle());
+renderElementButtons();
 
 function selectDraw(): void {
   const btn = document.querySelector('[data-tool=draw]')!;

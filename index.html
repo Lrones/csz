@@ -66,7 +66,7 @@
         <section>
           <h3>Element</h3>
           <div class="grid" id="element-buttons"></div>
-          <input id="other-element" type="text" placeholder="Symbol, e.g. Fe, Pt, Si" maxlength="3" spellcheck="false" autocomplete="off" hidden />
+
         </section>
         <section>
           <h3>Examples</h3>
@@ -85,6 +85,15 @@
         <svg id="canvas" xmlns="http://www.w3.org/2000/svg"></svg>
         <div id="status" class="status"></div>
         <div id="context-menu" class="context-menu" hidden></div>
+        <div id="periodic" class="periodic" hidden role="dialog" aria-label="All elements">
+          <div class="periodic-head">
+            <input id="periodic-search" type="text" placeholder="Type a symbol, Enter to pick" maxlength="3" spellcheck="false" autocomplete="off" />
+            <div id="periodic-info" class="periodic-info"></div>
+            <button id="periodic-close" title="Close (Esc)">✕</button>
+          </div>
+          <div id="periodic-grid" class="periodic-grid"></div>
+          <div class="periodic-legend" id="periodic-legend"></div>
+        </div>
       </div>
 
       <aside class="panel">

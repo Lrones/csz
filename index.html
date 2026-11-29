@@ -26,6 +26,8 @@
           </select>
         </label>
         <label><input type="checkbox" id="dative-arrows" checked /> Dative arrows</label>
+        <label title="Lone pairs on N, O, halogens... (atoms can override in their menu)">Lone pairs <select id="lone-pairs"><option value="off">off</option><option value="dots">dots ( : )</option><option value="bar">bar ( | )</option></select></label>
+        <label title="Aromatic rings and η-bound π systems with a circle"><input type="checkbox" id="aromatic-circles" checked /> Aromatic circles</label>
         <label><input type="checkbox" id="show-cip" checked /> R/S, E/Z</label>
         <label><input type="checkbox" id="show-toolbar" checked /> Toolbar</label>
       </div>
@@ -39,6 +41,8 @@
             <button data-tool="draw" class="active" title="Draw: click, drag or sketch freehand">✎ Draw</button>
             <button data-tool="move" title="Move atoms; drag the background to pan">✥ Move</button>
             <button data-tool="erase" title="Erase atoms and bonds">⌫ Erase</button>
+            <button data-tool="select" title="Select with a rectangle; drag the selection to move it, Del deletes it">⬚ Select</button>
+            <button data-tool="lasso" title="Select with a freehand lasso; drag the selection to move it, Del deletes it">➰ Lasso</button>
           </div>
         </section>
         <section>

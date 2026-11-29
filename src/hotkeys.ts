@@ -23,7 +23,7 @@ export const HOTKEYS: HotkeyGroup[] = [
       { keys: ['-'], action: 'Charge −1' },
       { keys: ['0'], action: 'Remove charge' },
       { keys: ['Del'], action: 'Delete atom' },
-      { keys: ['Right-click'], action: 'Atom menu: element or group label, charge, δ+/δ−, isotope, H count' },
+      { keys: ['Right-click'], action: 'Atom menu: element or group label, charge, radical, lone pairs, δ+/δ−, isotope, H count' },
     ],
   },
   {
@@ -58,6 +58,16 @@ export const HOTKEYS: HotkeyGroup[] = [
       { keys: ['Click bond'], action: 'Cycle single → double → triple' },
       { keys: ['Click wedge / hash'], action: 'Flip its direction (style stays)' },
       { keys: ['Double tool', 'Click double bond'], action: 'Second line: one side → centred → other side' },
+    ],
+  },
+  {
+    title: 'Selection (Select / Lasso tool)',
+    items: [
+      { keys: ['Drag'], action: 'Rectangle or lasso around atoms; Shift adds to the selection' },
+      { keys: ['Drag selection'], action: 'Move the selected atoms' },
+      { keys: ['Ctrl', 'A'], action: 'Select all' },
+      { keys: ['Del'], action: 'Delete the selection' },
+      { keys: ['Esc'], action: 'Clear the selection (Structure panel shows the whole drawing again)' },
     ],
   },
   {

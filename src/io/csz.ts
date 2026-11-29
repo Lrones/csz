@@ -34,6 +34,8 @@ function atomOut(a: Atom): Atom {
   if (a.abbr !== undefined) out.abbr = a.abbr;
   if (a.isotope !== undefined) out.isotope = a.isotope;
   if (a.partial !== undefined) out.partial = a.partial;
+  if (a.radical) out.radical = a.radical;
+  if (a.lonePairs !== undefined) out.lonePairs = a.lonePairs;
   if (a.hCount !== undefined) out.hCount = a.hCount;
   const cb = coloring(a.colorBonds);
   if (cb && cb !== 'no') out.colorBonds = cb;

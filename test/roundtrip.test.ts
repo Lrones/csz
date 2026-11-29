@@ -4,7 +4,7 @@ import { fromMolfileV3000, toMolfileV3000 } from '../src/io/molfile';
 import { cszMetadata, extractCszFromSvg } from '../src/io/svg-embed';
 import { Molecule } from '../src/model/molecule';
 import { formula } from '../src/model/chemistry';
-import { renderSvgDocument } from '../src/render/render';
+import { renderBody, renderSvgDocument } from '../src/render/render';
 import { STYLES } from '../src/render/style';
 import { addRing } from '../src/editor/sketch';
 
@@ -181,9 +181,19 @@ describe('bold bonds and custom element colours', () => {
     const a = m.addAtom('C', 0, 0);
     const b = m.addAtom('C', 1, 0);
     const bond = m.addBond(a.id, b.id, 1, { stereo: 'bold' });
-    const svg = renderSvgDocument(m, { style, colors: 'mono', dativeArrows: true });
-    expect(svg).toContain(`stroke-width="${Math.round(Math.max(style.boldWidth, style.lineWidth) * 100) / 100}"`);
+    const poly = (mol: Molecule) => {
+      const d = renderBody(mol, { style, colors: 'mono', dativeArrows: true }).match(/<path d="M([^"]+) Z" fill/)![1];
+      return d.split(' L').map((q) => q.split(' ').map(Number));
+    };
+    // Isolated: a plain band of the bold width.
+    const pts = poly(m);
+    expect(Math.abs(pts[0][1] - pts[3][1])).toBeCloseTo(Math.max(style.boldWidth, style.lineWidth), 1);
     expect(parseCsz(serializeCsz(m)).molecule.bonds.get(bond.id)!.stereo).toBe('bold');
+    // With a neighbour at 120°, the end is cut along the neighbouring bond: both corners lie on its line.
+    const c = m.addAtom('C', -0.5, -0.866);
+    m.addBond(a.id, c.id);
+    const k = style.bondLength;
+    for (const [x, y] of [poly(m)[0], poly(m)[3]]) expect(Math.abs(x * 0.866 - y * 0.5)).toBeLessThan(0.02 * k);
   });
   it('uses custom element colours with element colours only', () => {
     setCustomElementColors({ O: '#00AA00', C: '#333399' });

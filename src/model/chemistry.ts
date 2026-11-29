@@ -28,7 +28,7 @@ export function implicitHydrogens(mol: Molecule, atom: Atom): number {
   if (atom.hCount !== undefined) return atom.hCount;
   const valences = allowedValences(atom.el, atom.charge);
   if (!valences) return 0;
-  const used = valenceUsed(mol, atom.id);
+  const used = valenceUsed(mol, atom.id) + (atom.radical ?? 0);
   const v = valences.find((x) => x >= used);
   return v === undefined ? 0 : v - used;
 }
@@ -115,4 +115,30 @@ export function formula(mol: Molecule): FormulaResult {
   let text = parts.map(([k, n]) => k + (n > 1 ? n : '')).join('');
   if (charge) text += (Math.abs(charge) > 1 ? Math.abs(charge) : '') + (charge > 0 ? '+' : '−');
   return { formula: text, parts, charge, mw, exactMass: exact - charge * ELECTRON_MASS };
+}
+
+/** Valence electrons of main-group elements that can carry lone pairs. */
+const VALENCE_ELECTRONS: Record<string, number> = {
+  B: 3, Al: 3, Ga: 3, In: 3, Tl: 3,
+  C: 4, Si: 4, Ge: 4, Sn: 4, Pb: 4,
+  N: 5, P: 5, As: 5, Sb: 5, Bi: 5,
+  O: 6, S: 6, Se: 6, Te: 6,
+  F: 7, Cl: 7, Br: 7, I: 7, At: 7,
+  He: 2, Ne: 8, Ar: 8, Kr: 8, Xe: 8,
+};
+
+/**
+ * Number of lone pairs on a main-group atom: the non-bonding valence electrons left after
+ * bonds, hydrogens, charge and unpaired electrons, in pairs. A donor gives one pair to each
+ * dative bond. Atoms in η-bound π systems and group abbreviations have none drawn.
+ */
+export function lonePairCount(mol: Molecule, atom: Atom): number {
+  const v = VALENCE_ELECTRONS[atom.el];
+  if (v === undefined || atom.abbr || mol.hapticsOf(atom.id).length) return 0;
+  let e = v - atom.charge - implicitHydrogens(mol, atom) - (atom.radical ?? 0);
+  for (const b of mol.bondsOf(atom.id)) {
+    if (b.kind === 'covalent') e -= b.order;
+    else if (b.kind === 'dative' && b.a === atom.id) e -= 2;
+  }
+  return Math.max(0, Math.floor(e / 2));
 }

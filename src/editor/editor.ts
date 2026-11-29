@@ -30,7 +30,7 @@ import {
   type BondTool,
 } from './sketch';
 
-export type Tool = 'draw' | 'move' | 'erase';
+export type Tool = 'draw' | 'move' | 'erase' | 'select' | 'lasso';
 export type Template = { kind: 'bond' } | { kind: 'ring'; n: number; aromatic: boolean } | { kind: 'element'; el: string };
 type Hover = { type: 'atom'; id: number } | { type: 'bond'; id: number } | { type: 'haptic'; id: number } | null;
 
@@ -39,6 +39,10 @@ export interface ViewSettings {
   colors: 'mono' | 'jmol';
   dativeArrows: boolean;
   showCip: boolean;
+  /** Aromatic rings and η-bound π systems with a circle. */
+  aromaticCircles: boolean;
+  /** Lone pairs: hidden, as dots or as bars. */
+  lonePairs: 'off' | 'dots' | 'bar';
 }
 
 export interface EditorCallbacks {
@@ -56,7 +60,7 @@ export class Editor {
   tool: Tool = 'draw';
   bondTool: BondTool = 'single';
   template: Template = { kind: 'bond' };
-  settings: ViewSettings = { style: 'acs', colors: 'mono', dativeArrows: true, showCip: true };
+  settings: ViewSettings = { style: 'acs', colors: 'mono', dativeArrows: true, showCip: true, aromaticCircles: true, lonePairs: 'off' };
 
   private history: string[] = [serializeCsz(this.mol)];
   private historyIndex = 0;
@@ -73,7 +77,10 @@ export class Editor {
     | { mode: 'erase'; last: Point; changed: boolean }
     | { mode: 'drag'; atoms: number[]; last: Point; moved: boolean }
     | { mode: 'pan'; last: { x: number; y: number } }
+    | { mode: 'select'; points: Point[]; add: boolean }
     | null = null;
+  /** Selected atoms (select / lasso tools); a bond counts as selected when both its atoms are. */
+  selection = new Set<number>();
   private preview: { mol: Molecule; bonds: number[] } | null = null;
   private badge: HTMLDivElement;
   private atomCip = new Map<number, string>();
@@ -240,6 +247,8 @@ export class Editor {
       style: this.style,
       colors: this.settings.colors,
       dativeArrows: this.settings.dativeArrows,
+      aromaticCircles: this.settings.aromaticCircles,
+      lonePairs: this.settings.lonePairs,
       atomCip: this.settings.showCip ? this.atomCip : undefined,
       bondCip: this.settings.showCip ? this.bondCip : undefined,
       editor: true,
@@ -266,8 +275,32 @@ export class Editor {
       const c = this.mol.centroid(hp.atoms);
       under = `<line x1="${m.x * bl}" y1="${m.y * bl}" x2="${c.x * bl}" y2="${c.y * bl}" stroke="#dbe6fe" stroke-width="${0.25 * bl}" stroke-linecap="round"/>`;
     }
+    for (const id of [...this.selection]) if (!this.mol.atoms.has(id)) this.selection.delete(id);
+    if (this.selection.size) {
+      let sel = '';
+      for (const b of this.mol.bonds.values()) {
+        if (!this.selection.has(b.a) || !this.selection.has(b.b)) continue;
+        const p = this.mol.atom(b.a);
+        const q = this.mol.atom(b.b);
+        sel += `<line x1="${p.x * bl}" y1="${p.y * bl}" x2="${q.x * bl}" y2="${q.y * bl}" stroke="#bfdbfe" stroke-width="${0.26 * bl}" stroke-linecap="round"/>`;
+      }
+      for (const id of this.selection) {
+        const a = this.mol.atom(id);
+        sel += `<circle cx="${a.x * bl}" cy="${a.y * bl}" r="${0.2 * bl}" fill="#bfdbfe"/>`;
+      }
+      under = sel + under;
+    }
     this.underLayer.innerHTML = under;
     let over = '';
+    if (this.gesture?.mode === 'select' && this.gesture.points.length > 1) {
+      const pts = this.gesture.points;
+      const attrs = `fill="#2563eb" fill-opacity="0.06" stroke="#2563eb" stroke-width="${lw}" stroke-dasharray="${lw * 4} ${lw * 3}"`;
+      if (this.tool === 'lasso') over += `<polygon points="${pts.map((q) => `${q.x * bl},${q.y * bl}`).join(' ')}" ${attrs}/>`;
+      else {
+        const [a, b] = [pts[0], pts[pts.length - 1]];
+        over += `<rect x="${Math.min(a.x, b.x) * bl}" y="${Math.min(a.y, b.y) * bl}" width="${Math.abs(b.x - a.x) * bl}" height="${Math.abs(b.y - a.y) * bl}" ${attrs}/>`;
+      }
+    }
     if (this.gesture?.mode === 'stroke' && this.preview) {
       const pm = this.preview.mol;
       for (const id of this.preview.bonds) {
@@ -303,13 +336,16 @@ export class Editor {
     try {
       await loadRDKit();
       const res = await analyse(this.mol);
+      // With a selection, the SMILES describes the selected part only (CIP labels stay global).
+      const part = this.selectedPart();
+      const partRes = part ? await analyse(part.forSmiles) : null;
       if (seq !== this.analysisSeq) return;
       if (!res) {
         this.smiles = '';
         this.note = 'RDKit could not interpret this structure (check valences).';
       } else {
-        this.smiles = res.smiles;
-        this.note = res.warning ?? '';
+        this.smiles = part ? (partRes?.smiles ?? '') : res.smiles;
+        this.note = (part ? `Selection: ${part.fragment.atoms.size} of ${this.mol.atoms.size} atoms. ` : '') + ((part ? partRes?.warning : res.warning) ?? '');
         this.atomCip = res.atomCip;
         this.bondCip = res.bondCip;
       }
@@ -322,13 +358,28 @@ export class Editor {
     }
   }
 
+  /**
+   * The selected part, when a selection covers some but not all atoms. `fragment` keeps the
+   * hydrogens each atom has in the whole drawing (formula of the part as drawn); `forSmiles`
+   * has free valences filled with H, as an isolated molecule.
+   */
+  private selectedPart(): { fragment: Molecule; forSmiles: Molecule } | null {
+    const ids = [...this.selection].filter((id) => this.mol.atoms.has(id));
+    if (!ids.length || ids.length === this.mol.atoms.size) return null;
+    const forSmiles = this.mol.subset(ids);
+    const fragment = forSmiles.clone();
+    for (const a of fragment.atoms.values()) if (!a.abbr && a.hCount === undefined) a.hCount = implicitHydrogens(this.mol, this.mol.atom(a.id));
+    return { fragment, forSmiles };
+  }
+
   private emitInfoOnly(): void {
-    const f = formula(this.mol);
+    const target = this.selectedPart()?.fragment ?? this.mol;
+    const f = formula(target);
     const sub = (s: string) => s.replace(/\^(\d+)/g, '<sup>$1</sup>').replace(/([A-Za-z\]])(\d+)/g, '$1<sub>$2</sub>');
     this.cb.onChange?.({
-      formula: this.mol.atoms.size ? sub(f.formula.replace(/(\d*[+−])$/, '<sup>$1</sup>')) : '–',
-      mw: this.mol.atoms.size ? f.mw.toFixed(3) : '–',
-      exact: this.mol.atoms.size ? f.exactMass.toFixed(4) : '–',
+      formula: target.atoms.size ? sub(f.formula.replace(/(\d*[+−])$/, '<sup>$1</sup>')) : '–',
+      mw: target.atoms.size ? f.mw.toFixed(3) : '–',
+      exact: target.atoms.size ? f.exactMass.toFixed(4) : '–',
       smiles: this.smiles || '–',
       note: this.note,
     });
@@ -406,6 +457,24 @@ export class Editor {
       this.gesture = { mode: 'drag', atoms, last: p, moved: false };
       return;
     }
+    if (this.tool === 'select' || this.tool === 'lasso') {
+      const h = this.hover;
+      const hitAtoms =
+        h?.type === 'atom' ? [h.id] : h?.type === 'bond' ? [this.mol.bonds.get(h.id)!.a, this.mol.bonds.get(h.id)!.b] : [];
+      if (hitAtoms.length) {
+        // Drag the selection; an unselected atom or bond is selected first (shift adds to it).
+        if (!hitAtoms.every((id) => this.selection.has(id))) {
+          if (!e.shiftKey) this.selection.clear();
+          for (const id of hitAtoms) this.selection.add(id);
+          this.renderOverlay();
+          this.emitChange();
+        }
+        this.gesture = { mode: 'drag', atoms: [...this.selection], last: p, moved: false };
+        return;
+      }
+      this.gesture = { mode: 'select', points: [p], add: e.shiftKey };
+      return;
+    }
     if (this.tool === 'erase') {
       // The eraser removes everything it touches while the button is held.
       const changed = eraseAt(this.mol, p);
@@ -437,6 +506,9 @@ export class Editor {
       this.view.oy -= (e.clientY - g.last.y) / this.view.s;
       g.last = { x: e.clientX, y: e.clientY };
       this.render();
+    } else if (g.mode === 'select') {
+      g.points.push(p);
+      this.renderOverlay();
     } else if (g.mode === 'drag') {
       for (const id of g.atoms) {
         const a = this.mol.atom(id);
@@ -498,6 +570,10 @@ export class Editor {
       return;
     }
     if (g.mode === 'pan') return;
+    if (g.mode === 'select') {
+      this.finishSelection(g.points, g.add);
+      return;
+    }
     if (g.mode === 'erase') {
       if (g.changed) this.commit();
       this.setHover(this.hitTest(p));
@@ -512,6 +588,38 @@ export class Editor {
     }
     this.renderOverlay();
     this.setHover(this.hitTest(p));
+  }
+
+  /** Selects the atoms inside the rectangle (select tool) or the lasso path. */
+  private finishSelection(pts: Point[], add: boolean): void {
+    if (!add) this.selection.clear();
+    const length = pts.reduce((s, q, i) => (i ? s + dist(pts[i - 1], q) : 0), 0);
+    if (length >= 0.15) {
+      const inside =
+        this.tool === 'lasso'
+          ? (q: Point) => pointInPolygon(q, pts)
+          : (q: Point) => {
+              const [a, b] = [pts[0], pts[pts.length - 1]];
+              return q.x >= Math.min(a.x, b.x) && q.x <= Math.max(a.x, b.x) && q.y >= Math.min(a.y, b.y) && q.y <= Math.max(a.y, b.y);
+            };
+      for (const a of this.mol.atoms.values()) if (inside(a)) this.selection.add(a.id);
+    }
+    this.renderOverlay();
+    this.emitChange();
+    this.cb.onStatus?.(this.selection.size ? `${this.selection.size} atom${this.selection.size === 1 ? '' : 's'} selected · drag to move, Del to delete, Esc to clear` : '');
+  }
+
+  selectAll(): void {
+    this.selection = new Set(this.mol.atoms.keys());
+    this.renderOverlay();
+    this.emitChange();
+  }
+
+  clearSelection(): void {
+    if (!this.selection.size) return;
+    this.selection.clear();
+    this.renderOverlay();
+    this.emitChange();
   }
 
   private onWheel(e: WheelEvent): void {
@@ -654,7 +762,7 @@ export class Editor {
   private deleteItem(h: NonNullable<Hover>): void {
     if (h.type === 'atom') this.mol.removeAtom(h.id);
     else if (h.type === 'bond') removeBondTidy(this.mol, h.id);
-    else this.mol.haptics.delete(h.id);
+    else this.mol.removeHaptic(h.id);
     this.hover = null;
     this.commit();
   }
@@ -667,7 +775,8 @@ export class Editor {
     const mod = e.ctrlKey || e.metaKey;
     if (mod) {
       const k = e.key.toLowerCase();
-      if (k === 'z' && !e.shiftKey) this.undo();
+      if (k === 'a') this.selectAll();
+      else if (k === 'z' && !e.shiftKey) this.undo();
       else if (k === 'y' || (k === 'z' && e.shiftKey)) this.redo();
       else return;
       e.preventDefault();
@@ -677,9 +786,18 @@ export class Editor {
     if (e.key === 'Escape') {
       this.closeMenu();
       this.keys.reset();
+      this.clearSelection();
       return;
     }
     const h = this.hover;
+    if ((e.key === 'Delete' || e.key === 'Backspace') && this.selection.size) {
+      for (const id of this.selection) if (this.mol.atoms.has(id)) this.mol.removeAtom(id);
+      this.selection.clear();
+      this.hover = null;
+      this.commit();
+      e.preventDefault();
+      return;
+    }
     if (e.key === 'Delete' || e.key === 'Backspace') {
       if (h) this.deleteItem(h);
       e.preventDefault();
@@ -799,6 +917,27 @@ export class Editor {
       <div class="row"><span>Label</span><input data-f="el" value="${a.abbr ?? a.el}" maxlength="6" title="Element symbol or group abbreviation (OMe, Ph, Boc...)"/></div>
       <div class="row"><span>Charge</span><button data-c="-1">−</button><b data-f="charge">${a.charge > 0 ? '+' : ''}${a.charge}</b><button data-c="1">+</button></div>
       <div class="row"><span>Partial</span><button data-p="δ+">δ+</button><button data-p="δ−">δ−</button><button data-p="">none</button></div>
+      <div class="row"><span>Radical</span>${(
+        [
+          ['0', 'none'],
+          ['1', '•'],
+          ['2', '••'],
+        ] as const
+      )
+        .map(([k, l]) => `<button data-rad="${k}" class="${String(a.radical ?? 0) === k ? 'active' : ''}">${l}</button>`)
+        .join('')}</div>
+      <div class="row"><span>Lone pairs</span>${(
+        [
+          ['auto', 'as view'],
+          ['show', 'show'],
+          ['hide', 'hide'],
+        ] as const
+      )
+        .map(([k, l]) => {
+          const cur = a.lonePairs === undefined ? 'auto' : a.lonePairs ? 'show' : 'hide';
+          return `<button data-lp="${k}" class="${cur === k ? 'active' : ''}">${l}</button>`;
+        })
+        .join('')}</div>
       <div class="row"><span>Isotope</span><input data-f="iso" type="number" min="1" max="300" placeholder="natural" value="${a.isotope ?? ''}"/></div>
       <div class="row"><span>H count</span><input data-f="h" type="number" min="0" max="4" placeholder="auto" value="${a.hCount ?? ''}"/></div>
       ${this.settings.colors === 'jmol' ? `<div class="row"><span>Colored bond</span>${coloringButtons(a.colorBonds ?? 'no', false)}</div>` : ''}
@@ -819,6 +958,21 @@ export class Editor {
       a.hCount = hc === '' ? undefined : Number(hc);
       this.commit();
     };
+    this.menu.querySelectorAll<HTMLButtonElement>('[data-rad]').forEach((btn) =>
+      btn.addEventListener('click', () => {
+        const n = Number(btn.dataset.rad);
+        a.radical = n === 1 || n === 2 ? n : undefined;
+        this.commit();
+        this.closeMenu();
+      }),
+    );
+    this.menu.querySelectorAll<HTMLButtonElement>('[data-lp]').forEach((btn) =>
+      btn.addEventListener('click', () => {
+        a.lonePairs = btn.dataset.lp === 'auto' ? undefined : btn.dataset.lp === 'show';
+        this.commit();
+        this.closeMenu();
+      }),
+    );
     this.menu.querySelectorAll<HTMLButtonElement>('[data-col]').forEach((btn) =>
       btn.addEventListener('click', () => {
         const v = btn.dataset.col as BondColoring;
@@ -900,4 +1054,14 @@ export class Editor {
       this.closeMenu();
     });
   }
+}
+
+/** Even-odd rule: whether q lies inside the closed polygon pts. */
+export function pointInPolygon(q: Point, pts: Point[]): boolean {
+  let inside = false;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    const [a, b] = [pts[i], pts[j]];
+    if (a.y > q.y !== b.y > q.y && q.x < ((b.x - a.x) * (q.y - a.y)) / (b.y - a.y) + a.x) inside = !inside;
+  }
+  return inside;
 }

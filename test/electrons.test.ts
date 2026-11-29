@@ -1,0 +1,88 @@
+import { describe, expect, it } from 'vitest';
+import { parseCsz, serializeCsz } from '../src/io/csz';
+import { fromMolfileV3000, toMolfileV3000 } from '../src/io/molfile';
+import { addRing } from '../src/editor/sketch';
+import { formula, implicitHydrogens, lonePairCount } from '../src/model/chemistry';
+import { Molecule } from '../src/model/molecule';
+import { aromaticRings, renderBody } from '../src/render/render';
+import { STYLES } from '../src/render/style';
+
+const style = STYLES[0];
+const render = (m: Molecule, extra = {}) => renderBody(m, { style, colors: 'mono', dativeArrows: true, ...extra });
+
+describe('lone pairs and radicals', () => {
+  it('counts lone pairs from valence electrons, bonds, charge and dative bonds', () => {
+    const m = new Molecule();
+    const o = m.addAtom('O', 0, 0); // water
+    const n = m.addAtom('N', 3, 0); // ammonia
+    const cl = m.addAtom('Cl', 6, 0, { charge: -1 });
+    const pt = m.addAtom('Pt', 4, 0);
+    m.addBond(n.id, pt.id, 1, { kind: 'dative' });
+    expect(lonePairCount(m, o)).toBe(2);
+    expect(lonePairCount(m, cl)).toBe(4);
+    expect(lonePairCount(m, n)).toBe(0); // its pair forms the dative bond
+    const c = m.addAtom('C', 9, 0);
+    const o2 = m.addAtom('O', 10, 0);
+    m.addBond(c.id, o2.id, 2);
+    expect(lonePairCount(m, o2)).toBe(2);
+    expect(lonePairCount(m, c)).toBe(0);
+  });
+  it('a radical takes one hydrogen: methyl radical CH3', () => {
+    const m = new Molecule();
+    const c = m.addAtom('C', 0, 0, { radical: 1 });
+    expect(implicitHydrogens(m, c)).toBe(3);
+    expect(formula(m).formula).toBe('CH3');
+    expect(render(m).match(/<circle[^>]*fill="#000"/g)).toHaveLength(1);
+  });
+  it('draws lone pairs as dots or bars only when switched on', () => {
+    const m = new Molecule();
+    m.addAtom('O', 0, 0);
+    expect(render(m)).not.toMatch(/<circle[^>]*fill="#000"/);
+    expect(render(m, { lonePairs: 'dots' }).match(/<circle[^>]*fill="#000"/g)).toHaveLength(4);
+    expect(render(m, { lonePairs: 'bar' }).match(/<line[^>]*stroke="#000"/g)).toHaveLength(2);
+    // An atom can switch its lone pairs on even when the view has them off.
+    m.atom(1).lonePairs = true;
+    expect(render(m).match(/<circle[^>]*fill="#000"/g)).toHaveLength(4);
+  });
+  it('keeps radicals and lone-pair overrides in .csz and radicals in MOL (RAD)', () => {
+    const m = new Molecule();
+    const c = m.addAtom('C', 0, 0, { radical: 2 });
+    const o = m.addAtom('O', 1, 0, { lonePairs: false });
+    m.addBond(c.id, o.id);
+    const back = parseCsz(serializeCsz(m)).molecule;
+    expect(back.atom(c.id).radical).toBe(2);
+    expect(back.atom(o.id).lonePairs).toBe(false);
+    expect(serializeCsz(back)).toBe(serializeCsz(m));
+    expect([...fromMolfileV3000(toMolfileV3000(m)).atoms.values()][0].radical).toBe(2);
+  });
+});
+
+describe('aromatic circles', () => {
+  function benzene(): Molecule {
+    const m = new Molecule();
+    const ring = addRing(m, 6, { center: { x: 0, y: 0 } });
+    ring.forEach((a, i) => (m.bondBetween(a.id, ring[(i + 1) % 6].id)!.order = (i % 2 ? 1 : 2) as 1 | 2));
+    return m;
+  }
+  it('recognises Kekulé benzene and furan but not cyclohexene', () => {
+    expect(aromaticRings(benzene())).toHaveLength(1);
+    const furan = new Molecule();
+    const r5 = addRing(furan, 5, { center: { x: 0, y: 0 } });
+    r5[0].el = 'O';
+    furan.bondBetween(r5[1].id, r5[2].id)!.order = 2;
+    furan.bondBetween(r5[3].id, r5[4].id)!.order = 2;
+    expect(aromaticRings(furan)).toHaveLength(1);
+    const ene = new Molecule();
+    const r6 = addRing(ene, 6, { center: { x: 0, y: 0 } });
+    ene.bondBetween(r6[0].id, r6[1].id)!.order = 2;
+    expect(aromaticRings(ene)).toHaveLength(0);
+  });
+  it('switches between circle and Kekulé lines', () => {
+    const on = render(benzene());
+    expect(on).toMatch(/<circle[^>]*fill="none"/);
+    expect(on.match(/<line/g)).toHaveLength(6);
+    const off = render(benzene(), { aromaticCircles: false });
+    expect(off).not.toMatch(/<circle/);
+    expect(off.match(/<line/g)).toHaveLength(9);
+  });
+});

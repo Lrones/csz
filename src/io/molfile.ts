@@ -21,6 +21,8 @@ export function toMolfileV3000(mol: Molecule, title = ''): string {
     let line = `M  V30 ${index.size} ${a.el} ${fmt(a.x * SCALE)} ${fmt(-a.y * SCALE)} 0 0`;
     if (a.charge) line += ` CHG=${a.charge}`;
     if (a.isotope) line += ` MASS=${a.isotope}`;
+    // RAD: 2 = doublet (one unpaired electron), 3 = triplet (two).
+    if (a.radical) line += ` RAD=${a.radical === 1 ? 2 : 3}`;
     atomLines.push(line);
   }
   let bondNo = 0;
@@ -120,6 +122,8 @@ export function fromMolfileV3000(text: string): Molecule {
       }
       const atom = mol.addAtom(el, 0, 0, { charge: p.CHG ? Number(p.CHG) : 0 });
       if (p.MASS) atom.isotope = Number(p.MASS);
+      if (p.RAD === '2') atom.radical = 1;
+      else if (p.RAD === '3' || p.RAD === '1') atom.radical = 2;
       ids.set(n, atom.id);
     } else if (section === 'BOND') {
       const [, type, a, b] = t.map(Number);

@@ -50,6 +50,10 @@ const colorSelect = $<HTMLSelectElement>('#color-select');
 colorSelect.addEventListener('change', () => editor.updateSettings({ colors: colorSelect.value as 'mono' | 'jmol' }));
 const dative = $<HTMLInputElement>('#dative-arrows');
 dative.addEventListener('change', () => editor.updateSettings({ dativeArrows: dative.checked }));
+const aroCircles = $<HTMLInputElement>('#aromatic-circles');
+aroCircles.addEventListener('change', () => editor.updateSettings({ aromaticCircles: aroCircles.checked }));
+const lonePairSel = $<HTMLSelectElement>('#lone-pairs');
+lonePairSel.addEventListener('change', () => editor.updateSettings({ lonePairs: lonePairSel.value as 'off' | 'dots' | 'bar' }));
 const cip = $<HTMLInputElement>('#show-cip');
 cip.addEventListener('change', () => editor.updateSettings({ showCip: cip.checked }));
 const showToolbar = $<HTMLInputElement>('#show-toolbar');
@@ -63,6 +67,8 @@ function syncSettingsUi(): void {
   colorSelect.value = editor.settings.colors;
   dative.checked = editor.settings.dativeArrows;
   cip.checked = editor.settings.showCip;
+  aroCircles.checked = editor.settings.aromaticCircles !== false;
+  lonePairSel.value = editor.settings.lonePairs ?? 'off';
 }
 
 // ---------------------------------------------------------------- toolbar
@@ -264,7 +270,7 @@ const commands: Record<string, () => void> = {
     const json = serializeCsz(editor.mol, { ...editor.settings });
     const svg = renderSvgDocument(
       editor.mol,
-      { style: editor.style, colors: editor.settings.colors, dativeArrows: editor.settings.dativeArrows },
+      { style: editor.style, colors: editor.settings.colors, dativeArrows: editor.settings.dativeArrows, aromaticCircles: editor.settings.aromaticCircles, lonePairs: editor.settings.lonePairs },
       cszMetadata(json),
     );
     download('structure.svg', svg, 'image/svg+xml');

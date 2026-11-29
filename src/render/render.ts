@@ -1,4 +1,4 @@
-import { implicitHydrogens, isOverValent } from '../model/chemistry';
+import { implicitHydrogens, isOverValent, lonePairCount } from '../model/chemistry';
 import { abbreviation } from '../model/abbreviations';
 import { elementColor, isMetal } from '../model/elements';
 import type { Atom, Bond, Molecule, Point } from '../model/molecule';
@@ -14,6 +14,13 @@ export interface RenderOptions {
   bondCip?: Map<number, string>;
   /** Editor-only decorations (valence warnings). */
   editor?: boolean;
+  /**
+   * Show aromaticity as a circle in the ring (default true): benzenoid and five-membered
+   * heteroaromatic rings drawn with alternating bonds, and π systems bound by an η bond.
+   */
+  aromaticCircles?: boolean;
+  /** Lone pairs: not shown, as two dots (:) or as a bar (Lewis notation). Atoms can override. */
+  lonePairs?: 'off' | 'dots' | 'bar';
   /** Padding around the drawing in pt for exports. */
   padding?: number;
 }
@@ -135,6 +142,41 @@ interface Ctx {
   boxes: Map<number, LabelBox | null>;
   out: string[];
   rings: number[][];
+  /** Bonds of rings shown with an aromatic circle (drawn as single lines). */
+  aroBonds: Set<number>;
+}
+
+/**
+ * Rings drawn in Kekulé form that read as aromatic: six-membered with three alternating double
+ * bonds, or five-membered with two double bonds and N, O, S or Se as the remaining atom.
+ */
+export function aromaticRings(mol: Molecule, rings = mol.rings()): number[][] {
+  return rings.filter((ring) => {
+    const bonds = ring.map((id, i) => mol.bondBetween(id, ring[(i + 1) % ring.length]));
+    if (bonds.some((b) => !b || b.kind !== 'covalent' || b.stereo !== 'none' || b.order > 2)) return false;
+    const doubles = bonds.map((b) => b!.order === 2);
+    const n = ring.length;
+    // No atom with two double bonds in the ring.
+    if (doubles.some((d, i) => d && doubles[(i + 1) % n])) return false;
+    const count = doubles.filter(Boolean).length;
+    if (n === 6) return count === 3;
+    if (n === 5 && count === 2) {
+      const free = ring.find((_, i) => !doubles[i] && !doubles[(i + n - 1) % n]);
+      return free !== undefined && ['N', 'O', 'S', 'Se'].includes(mol.atom(free).el);
+    }
+    return false;
+  });
+}
+
+function drawRingCircle(ctx: Ctx, ring: number[]): void {
+  const k = ctx.o.style.bondLength;
+  const c = ctx.mol.centroid(ring);
+  const pc = { x: c.x * k, y: c.y * k };
+  const r = Math.min(...ring.map((id) => Math.hypot(ctx.pos(ctx.mol.atom(id)).x - pc.x, ctx.pos(ctx.mol.atom(id)).y - pc.y)));
+  const inner = r * Math.cos(Math.PI / ring.length) * 0.62;
+  ctx.out.push(
+    `<circle cx="${fmt(pc.x)}" cy="${fmt(pc.y)}" r="${fmt(inner)}" fill="none" stroke="#000" stroke-width="${fmt(ctx.o.style.lineWidth)}"/>`,
+  );
 }
 
 function color(ctx: Ctx, atom: Atom): string {
@@ -263,8 +305,19 @@ function drawBond(ctx: Ctx, bond: Bond): void {
   }
 
   if (bond.stereo === 'bold' && bond.order === 1) {
-    // Bold bond: a thick line of the bold width, square ends so it meets ring bonds cleanly.
-    return line(ctx, pa, pb, ca, cb, Math.max(s.boldWidth, s.lineWidth));
+    // Bold bond: a filled band whose ends are cut along the adjacent bonds, so nothing sticks out.
+    const w = Math.max(s.boldWidth, s.lineWidth) / 2;
+    const [a1, a2] = boldEnd(ctx, a, b, pa, ba ? null : bond.id, w);
+    const [b2, b1] = boldEnd(ctx, b, a, pb, bb ? null : bond.id, w);
+    const poly = (pts: Point[], fill: string) =>
+      ctx.out.push(`<path d="M${pts.map((q) => `${fmt(q.x)} ${fmt(q.y)}`).join(' L')} Z" fill="${fill}"/>`);
+    if (ca === cb) poly([a1, b1, b2, a2], ca);
+    else {
+      const mid = (p: Point, q: Point) => ({ x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 });
+      poly([a1, mid(a1, b1), mid(a2, b2), a2], ca);
+      poly([mid(a1, b1), b1, b2, mid(a2, b2)], cb);
+    }
+    return;
   }
 
   if (bond.stereo === 'wedge' && bond.order === 1) {
@@ -339,7 +392,7 @@ function drawHaptic(ctx: Ctx, h: { metal: number; atoms: number[] }): void {
   line(ctx, pm, pc, bondColor(ctx, metal), bondColor(ctx, metal));
   // A closed ring drawn with single bonds only is shown as a delocalised π system.
   const ring = ctx.rings.find((r) => r.length === h.atoms.length && r.every((x) => h.atoms.includes(x)));
-  if (ring && ring.every((id, i) => mol.bondBetween(id, ring[(i + 1) % ring.length])?.order === 1)) {
+  if (o.aromaticCircles !== false && ring && ring.every((id, i) => mol.bondBetween(id, ring[(i + 1) % ring.length])?.order === 1)) {
     const r = Math.min(...ring.map((id) => Math.hypot(ctx.pos(mol.atom(id)).x - pc.x, ctx.pos(mol.atom(id)).y - pc.y)));
     const inner = r * Math.cos(Math.PI / ring.length) * 0.62;
     ctx.out.push(
@@ -433,6 +486,71 @@ function drawLabel(ctx: Ctx, atom: Atom): void {
   }
 }
 
+/**
+ * Lone pairs and unpaired electrons around an atom, placed in the free directions: away from
+ * bonds, from the H of the label and from the charge at the upper right.
+ */
+function drawElectrons(ctx: Ctx, atom: Atom): void {
+  const { mol, o } = ctx;
+  const s = o.style;
+  const mode = o.lonePairs ?? 'off';
+  const showPairs = atom.lonePairs ?? mode !== 'off';
+  const pairs = showPairs ? lonePairCount(mol, atom) : 0;
+  const singles = atom.radical ?? 0;
+  if (!pairs && !singles) return;
+  const p = ctx.pos(atom);
+  const fs = s.fontSize;
+  const labelled = hasLabel(mol, atom);
+  // Directions already taken (screen angles, y down).
+  const taken: number[] = [];
+  for (const n of mol.neighbors(atom.id)) taken.push(Math.atan2(ctx.pos(n).y - p.y, ctx.pos(n).x - p.x));
+  for (const h of mol.hapticsOf(atom.id)) {
+    const c = mol.centroid(h.atoms);
+    taken.push(Math.atan2(c.y - atom.y, c.x - atom.x));
+  }
+  if (labelled && implicitHydrogens(mol, atom) > 0) {
+    const mx = mol.neighbors(atom.id).reduce((acc, n) => acc + (n.x - atom.x), 0);
+    taken.push(mx > 0.01 ? Math.PI : 0);
+  }
+  if (atom.charge) taken.push(-Math.PI / 4);
+  const diff = (x: number, y: number) => Math.abs(Math.atan2(Math.sin(x - y), Math.cos(x - y)));
+  const items: ('pair' | 'single')[] = [...Array(singles).fill('single'), ...Array(pairs).fill('pair')];
+  const placed: number[] = [];
+  for (const item of items) {
+    // Best of 24 candidate directions; ties go to top, then right, bottom, left.
+    let best = -Math.PI / 2;
+    let bestScore = -1;
+    for (let i = 0; i < 24; i++) {
+      const ang = -Math.PI / 2 + (i * Math.PI) / 12;
+      const all = [...taken, ...placed];
+      const score = all.length ? Math.min(...all.map((t) => diff(ang, t))) : Math.PI;
+      if (score > bestScore + 1e-6) {
+        bestScore = score;
+        best = ang;
+      }
+    }
+    placed.push(best);
+    const ux = Math.cos(best);
+    const uy = Math.sin(best);
+    // Outside the symbol box (wider than high), or close to a bare vertex.
+    const box = labelled ? { hw: textWidth(atom.el, fs) / 2, hh: fs * 0.36 } : { hw: s.lineWidth, hh: s.lineWidth };
+    const t = Math.min(Math.abs(ux) > 1e-6 ? box.hw / Math.abs(ux) : Infinity, Math.abs(uy) > 1e-6 ? box.hh / Math.abs(uy) : Infinity);
+    const r = t + fs * 0.2;
+    const c = { x: p.x + ux * r, y: p.y + uy * r };
+    const dot = s.lineWidth * 0.95;
+    const gap = fs * 0.14;
+    if (item === 'single' || mode !== 'bar') {
+      const offsets = item === 'single' ? [0] : [-gap, gap];
+      for (const k of offsets) ctx.out.push(`<circle cx="${fmt(c.x - uy * k)}" cy="${fmt(c.y + ux * k)}" r="${fmt(dot)}" fill="#000"/>`);
+    } else {
+      const half = fs * 0.24;
+      ctx.out.push(
+        `<line x1="${fmt(c.x - uy * half)}" y1="${fmt(c.y + ux * half)}" x2="${fmt(c.x + uy * half)}" y2="${fmt(c.y - ux * half)}" stroke="#000" stroke-width="${fmt(s.lineWidth)}" stroke-linecap="round"/>`,
+      );
+    }
+  }
+}
+
 function drawAnnotations(ctx: Ctx): void {
   const { mol, o } = ctx;
   const s = o.style;
@@ -480,15 +598,56 @@ function drawAnnotations(ctx: Ctx): void {
   }
 }
 
+/**
+ * The two corners of a bold bond at atom `at` (end point p, other atom `to`): [left, right] of
+ * the direction into the bond. Each side is cut along the neighbouring bond on that side (or the
+ * nearest neighbour), so the band ends flush with the adjacent lines; plain square end otherwise.
+ */
+function boldEnd(ctx: Ctx, at: Atom, to: Atom, p: Point, bondId: number | null, w: number): [Point, Point] {
+  const p0 = ctx.pos(at);
+  const q0 = ctx.pos(to);
+  const l = Math.hypot(q0.x - p0.x, q0.y - p0.y) || 1;
+  const u = { x: (q0.x - p0.x) / l, y: (q0.y - p0.y) / l };
+  const n = { x: -u.y, y: u.x };
+  const cross = (v: Point, d: Point) => v.x * d.y - v.y * d.x;
+  const dirs: Point[] = [];
+  if (bondId !== null) {
+    for (const nb of ctx.mol.bondsOf(at.id)) {
+      if (nb.id === bondId) continue;
+      const o = ctx.pos(ctx.mol.atom(nb.a === at.id ? nb.b : nb.a));
+      const ld = Math.hypot(o.x - p0.x, o.y - p0.y) || 1;
+      const d = { x: (o.x - p0.x) / ld, y: (o.y - p0.y) / ld };
+      if (Math.abs(cross(u, d)) > 0.05) dirs.push(d);
+    }
+  }
+  // Most acute neighbour on a side (largest u·d).
+  const closest = (list: Point[]) => list.reduce<Point | null>((best, d) => (!best || d.x * u.x + d.y * u.y > best.x * u.x + best.y * u.y ? d : best), null);
+  const corner = (side: 1 | -1): Point => {
+    const own = closest(dirs.filter((x) => Math.sign(cross(u, x)) === Math.sign(cross(u, n)) * side));
+    const d = own ?? closest(dirs);
+    let t = 0;
+    if (d) t = Math.max(-2 * w, Math.min(2 * w, (-side * w * cross(n, d)) / cross(u, d)));
+    // On the side away from the neighbour the corner never reaches back past the atom (no spike).
+    if (!own) t = Math.max(t, 0);
+    return { x: p.x + side * n.x * w + t * u.x, y: p.y + side * n.y * w + t * u.y };
+  };
+  return [corner(1), corner(-1)];
+}
+
 /** Renders the molecule body (no <svg> wrapper) in pt coordinates: model (x, y) -> (x, y) * bondLength. */
 export function renderBody(mol: Molecule, o: RenderOptions): string {
   const k = o.style.bondLength;
   const boxes = new Map<number, LabelBox | null>();
   for (const a of mol.atoms.values()) boxes.set(a.id, labelBox(mol, a, o.style));
-  const ctx: Ctx = { mol, o, pos: (a) => ({ x: a.x * k, y: a.y * k }), boxes, out: [], rings: mol.rings() };
+  const rings = mol.rings();
+  const ctx: Ctx = { mol, o, pos: (a) => ({ x: a.x * k, y: a.y * k }), boxes, out: [], rings, aroBonds: new Set() };
+  const aro = o.aromaticCircles === false ? [] : aromaticRings(mol, rings);
+  for (const ring of aro) ring.forEach((id, i) => ctx.aroBonds.add(mol.bondBetween(id, ring[(i + 1) % ring.length])!.id));
   for (const h of mol.haptics.values()) drawHaptic(ctx, h);
-  for (const b of mol.bonds.values()) drawBond(ctx, b);
+  for (const b of mol.bonds.values()) drawBond(ctx, ctx.aroBonds.has(b.id) ? { ...b, order: 1, position: undefined } : b);
+  for (const ring of aro) drawRingCircle(ctx, ring);
   for (const a of mol.atoms.values()) if (boxes.get(a.id)) drawLabel(ctx, a);
+  for (const a of mol.atoms.values()) drawElectrons(ctx, a);
   drawAnnotations(ctx);
   return ctx.out.join('\n');
 }
@@ -529,6 +688,6 @@ export function renderSvgDocument(mol: Molecule, o: RenderOptions, metadata?: st
 
 /** Effective placement of a double bond's second line (1, 0 or -1, see Bond.position). */
 export function doubleBondPlacement(mol: Molecule, bond: Bond): number {
-  const ctx: Ctx = { mol, o: {} as RenderOptions, pos: (a) => ({ x: a.x, y: a.y }), boxes: new Map(), out: [], rings: mol.rings() };
+  const ctx: Ctx = { mol, o: {} as RenderOptions, pos: (a) => ({ x: a.x, y: a.y }), boxes: new Map(), out: [], rings: mol.rings(), aroBonds: new Set() };
   return doubleBondSide(ctx, bond);
 }

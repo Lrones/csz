@@ -28,6 +28,10 @@ export interface Atom {
   isotope?: number;
   /** Partial charge label, e.g. 'δ+' or 'δ−'. Purely annotative. */
   partial?: 'δ+' | 'δ−';
+  /** Unpaired electrons drawn as dots: 1 = radical, 2 = diradical (triplet carbene...). */
+  radical?: 1 | 2;
+  /** Lone pairs on this atom: true/false overrides the view setting. */
+  lonePairs?: boolean;
   /** Explicit hydrogen count overriding the automatic one. */
   hCount?: number;
   /**
@@ -99,6 +103,7 @@ export class Molecule {
   }
 
   removeAtom(id: number): void {
+    for (const h of [...this.haptics.values()]) if (h.metal === id) this.removeHaptic(h.id);
     this.atoms.delete(id);
     for (const b of [...this.bonds.values()]) if (b.a === id || b.b === id) this.bonds.delete(b.id);
     for (const h of [...this.haptics.values()]) {
@@ -107,6 +112,40 @@ export class Molecule {
         h.atoms = h.atoms.filter((x) => x !== id);
         if (h.atoms.length < 2) this.haptics.delete(h.id);
       }
+    }
+  }
+
+  /**
+   * Removes an η bond. A π system that was drawn with single bonds only (Cp with a circle) gets
+   * localised double bonds back, so the free ligand stays chemically sensible:
+   * Cp -> cyclopentadiene (2 C=C), η6-benzene -> benzene, η3-allyl -> propene.
+   */
+  removeHaptic(id: number): void {
+    const h = this.haptics.get(id);
+    if (!h) return;
+    this.haptics.delete(id);
+    const set = new Set(h.atoms);
+    const inner = [...this.bonds.values()].filter((b) => set.has(b.a) && set.has(b.b));
+    if (inner.some((b) => b.order > 1 || b.kind !== 'covalent')) return;
+    // Walk the π system: from a chain end if there is one, else around the ring.
+    const nbrs = (x: number) => inner.filter((b) => b.a === x || b.b === x).map((b) => (b.a === x ? b.b : b.a));
+    const start = h.atoms.find((x) => nbrs(x).length === 1) ?? h.atoms[0];
+    const order = [start];
+    for (let cur = start; ; ) {
+      const next = nbrs(cur).find((x) => !order.includes(x));
+      if (next === undefined) break;
+      order.push(next);
+      cur = next;
+    }
+    const canDouble = (x: number) => {
+      const a = this.atoms.get(x)!;
+      return (a.el === 'C' || a.el === 'N') && !a.charge && !a.abbr && this.bondsOf(x).every((b) => b.order === 1 && b.kind === 'covalent');
+    };
+    for (let i = 0; i + 1 < order.length; i++) {
+      const [p, q] = [order[i], order[i + 1]];
+      if (!canDouble(p) || !canDouble(q)) continue;
+      this.bondBetween(p, q)!.order = 2;
+      i++; // the next bond starts at q, which now has its double bond
     }
   }
 
@@ -144,6 +183,23 @@ export class Molecule {
     for (const a of this.atoms.values()) m.atoms.set(a.id, { ...a });
     for (const b of this.bonds.values()) m.bonds.set(b.id, { ...b });
     for (const h of this.haptics.values()) m.haptics.set(h.id, { ...h, atoms: [...h.atoms] });
+    m.nextId = this.nextId;
+    return m;
+  }
+
+  /** The atoms `ids` with the bonds and η bonds among them (same ids). */
+  subset(ids: Iterable<number>): Molecule {
+    const keep = new Set(ids);
+    const m = new Molecule();
+    for (const id of keep) {
+      const a = this.atoms.get(id);
+      if (a) m.atoms.set(id, { ...a });
+    }
+    for (const b of this.bonds.values()) if (keep.has(b.a) && keep.has(b.b)) m.bonds.set(b.id, { ...b });
+    for (const h of this.haptics.values()) {
+      const atoms = h.atoms.filter((x) => keep.has(x));
+      if (keep.has(h.metal) && atoms.length >= 2) m.haptics.set(h.id, { ...h, atoms });
+    }
     m.nextId = this.nextId;
     return m;
   }

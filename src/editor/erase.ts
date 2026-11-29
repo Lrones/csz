@@ -35,7 +35,7 @@ export function eraseAt(mol: Molecule, p: Point): boolean {
   }
   for (const h of [...mol.haptics.values()]) {
     if (distToSegment(p, mol.atom(h.metal), mol.centroid(h.atoms)) < 0.15) {
-      mol.haptics.delete(h.id);
+      mol.removeHaptic(h.id);
       changed = true;
     }
   }

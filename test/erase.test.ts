@@ -31,3 +31,26 @@ describe('eraser', () => {
     expect(m.atoms.size).toBe(6);
   });
 });
+
+import { ferrocene } from '../src/examples';
+import { formula as formulaOf } from '../src/model/chemistry';
+
+describe('removing η bonds', () => {
+  it('gives cyclopentadiene with two double bonds back when a Cp is released', () => {
+    const m = ferrocene();
+    const h = [...m.haptics.values()][0];
+    m.removeHaptic(h.id);
+    const ring = new Set(h.atoms);
+    const doubles = [...m.bonds.values()].filter((b) => ring.has(b.a) && b.order === 2);
+    expect(doubles).toHaveLength(2);
+    // Fe + one Cp (C5H5) + free cyclopentadiene (C5H6).
+    expect(formulaOf(m).formula).toBe('C10H11Fe');
+  });
+  it('restores both rings when the metal is deleted', () => {
+    const m = ferrocene();
+    const fe = [...m.atoms.values()].find((a) => a.el === 'Fe')!;
+    m.removeAtom(fe.id);
+    expect([...m.bonds.values()].filter((b) => b.order === 2)).toHaveLength(4);
+    expect(formulaOf(m).formula).toBe('C10H12');
+  });
+});

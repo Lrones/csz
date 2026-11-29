@@ -1,0 +1,193 @@
+import { describe, expect, it } from 'vitest';
+import { applyStroke, addRing, freeDirection } from '../src/editor/sketch';
+import { Molecule, dist, type Point } from '../src/model/molecule';
+
+/** Densely sampled polyline with a little hand jitter. */
+function stroke(points: Point[], jitter = 0.03): Point[] {
+  const out: Point[] = [];
+  let seed = 1;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647 - 0.5) * 2 * jitter;
+  for (let i = 1; i < points.length; i++) {
+    const a = points[i - 1];
+    const b = points[i];
+    for (let t = 0; t < 1; t += 0.05) out.push({ x: a.x + (b.x - a.x) * t + rnd(), y: a.y + (b.y - a.y) * t + rnd() });
+  }
+  out.push(points[points.length - 1]);
+  return out;
+}
+
+const polygon = (n: number, r: number, c: Point = { x: 0, y: 0 }) =>
+  Array.from({ length: n + 1 }, (_, k) => ({ x: c.x + r * Math.cos((2 * Math.PI * k) / n), y: c.y + r * Math.sin((2 * Math.PI * k) / n) }));
+
+describe('freehand strokes', () => {
+  it('a straight line is one bond of standard length, snapped to 30°', () => {
+    const m = new Molecule();
+    const r = applyStroke(m, stroke([{ x: 0, y: 0 }, { x: 0.9, y: -0.45 }]));
+    expect(r.kind).toBe('bond');
+    expect(m.atoms.size).toBe(2);
+    const [a, b] = [...m.atoms.values()];
+    expect(dist(a, b)).toBeCloseTo(1, 5);
+    expect((Math.atan2(b.y - a.y, b.x - a.x) * 180) / Math.PI).toBeCloseTo(-30, 5);
+  });
+  it('a zigzag becomes a chain with one bond per segment', () => {
+    const m = new Molecule();
+    const pts = [0, 1, 2, 3, 4].map((i) => ({ x: i * 0.87, y: i % 2 ? -0.5 : 0 }));
+    const r = applyStroke(m, stroke(pts));
+    expect(r.kind).toBe('chain');
+    expect(m.atoms.size).toBe(5);
+    expect(m.bonds.size).toBe(4);
+  });
+  it('a closed hexagon-like stroke becomes a regular six-membered ring', () => {
+    const m = new Molecule();
+    const r = applyStroke(m, stroke(polygon(6, 1.1, { x: 5, y: 5 })));
+    expect(r.kind).toBe('ring');
+    expect(m.atoms.size).toBe(6);
+    expect(m.bonds.size).toBe(6);
+    for (const b of m.bonds.values()) expect(dist(m.atom(b.a), m.atom(b.b))).toBeCloseTo(1, 5);
+  });
+  it('a closed stroke on an existing bond fuses a new ring onto it', () => {
+    const m = new Molecule();
+    const ring = addRing(m, 6, { center: { x: 0, y: 0 } });
+    const [p, q] = [ring[1], ring[2]];
+    // Hand-drawn pentagon on the p-q edge, outside the hexagon, 15 % too large.
+    const scratch = new Molecule();
+    const sp = scratch.addAtom('C', p.x, p.y);
+    const sq = scratch.addAtom('C', q.x, q.y);
+    scratch.addBond(sp.id, sq.id);
+    const ideal = addRing(scratch, 5, { edge: [sp, sq], towards: { x: p.x * 3, y: p.y * 3 } });
+    const c = scratch.centroid(ideal.map((a) => a.id));
+    const pts = [...ideal, ideal[0]].map((a) => ({ x: c.x + (a.x - c.x) * 1.15, y: c.y + (a.y - c.y) * 1.15 }));
+    const r = applyStroke(m, stroke(pts));
+    expect(r.kind).toBe('ring');
+    expect(m.atoms.size).toBe(6 + 3);
+    expect(m.bonds.size).toBe(6 + 4);
+  });
+  it('a circle drawn inside a ring makes it aromatic (Kekulé)', () => {
+    const m = new Molecule();
+    addRing(m, 6, { center: { x: 0, y: 0 } });
+    const r = applyStroke(m, stroke(polygon(16, 0.5)));
+    expect(r.kind).toBe('aromatic');
+    expect([...m.bonds.values()].filter((b) => b.order === 2)).toHaveLength(3);
+  });
+  it('drawing over a bond raises its order', () => {
+    const m = new Molecule();
+    applyStroke(m, stroke([{ x: 0, y: 0 }, { x: 1, y: 0 }]));
+    const r = applyStroke(m, stroke([{ x: 0.05, y: 0.1 }, { x: 0.95, y: 0.1 }]));
+    expect(r.kind).toBe('order');
+    expect([...m.bonds.values()][0].order).toBe(2);
+  });
+  it('a line from a metal into a ring creates an η bond to all ring atoms', () => {
+    const m = new Molecule();
+    const ring = addRing(m, 5, { center: { x: 0, y: 0 } });
+    const fe = m.addAtom('Fe', 0, 2);
+    const r = applyStroke(m, stroke([{ x: 0, y: 2 }, { x: 0.05, y: 0.1 }]));
+    expect(r.kind).toBe('haptic');
+    const h = [...m.haptics.values()][0];
+    expect(h.metal).toBe(fe.id);
+    expect([...h.atoms].sort()).toEqual(ring.map((a) => a.id).sort());
+    expect(m.bonds.size).toBe(5);
+  });
+  it('new bonds on a chain end continue the zigzag', () => {
+    const m = new Molecule();
+    applyStroke(m, stroke([{ x: 0, y: 0 }, { x: 0.87, y: -0.5 }]));
+    const end = [...m.atoms.values()][1];
+    const ang = (freeDirection(m, end) * 180) / Math.PI;
+    expect(Math.round(ang)).toBe(30);
+  });
+});
+
+describe('standard bond angles in freehand strokes', () => {
+  const angleAt = (m: Molecule, center: number, a: number, b: number) => {
+    const c = m.atom(center);
+    const pa = m.atom(a);
+    const pb = m.atom(b);
+    const d = Math.atan2(pa.y - c.y, pa.x - c.x) - Math.atan2(pb.y - c.y, pb.x - c.x);
+    return Math.round(Math.abs((Math.atan2(Math.sin(d), Math.cos(d)) * 180) / Math.PI));
+  };
+  it('a sloppy zigzag gets 120° bond angles everywhere', () => {
+    const m = new Molecule();
+    // Corners drawn at roughly 95°, 140° and 105°.
+    const pts = [{ x: 0, y: 0 }, { x: 0.8, y: -0.6 }, { x: 1.4, y: 0.15 }, { x: 2.5, y: -0.25 }, { x: 2.9, y: 0.7 }];
+    applyStroke(m, stroke(pts, 0.02));
+    const ids = [...m.atoms.keys()];
+    expect(ids).toHaveLength(5);
+    for (let i = 1; i < 4; i++) expect(angleAt(m, ids[i], ids[i - 1], ids[i + 1])).toBe(120);
+  });
+  it('a bond drawn off an existing chain end leaves at 120°', () => {
+    const m = new Molecule();
+    applyStroke(m, stroke([{ x: 0, y: 0 }, { x: 1, y: 0 }]));
+    const [a, b] = [...m.atoms.keys()];
+    // Drawn at about 75° to the existing bond.
+    applyStroke(m, stroke([{ x: 1, y: 0 }, { x: 1.25, y: -0.95 }]));
+    const c = [...m.atoms.keys()][2];
+    expect(angleAt(m, b, a, c)).toBe(120);
+  });
+  it('a nearly straight stroke stays linear (180°)', () => {
+    const m = new Molecule();
+    applyStroke(m, stroke([{ x: 0, y: 0 }, { x: 1, y: 0 }]));
+    const [a, b] = [...m.atoms.keys()];
+    applyStroke(m, stroke([{ x: 1, y: 0 }, { x: 2, y: 0.05 }]));
+    const c = [...m.atoms.keys()][2];
+    expect(angleAt(m, b, a, c)).toBe(180);
+  });
+});
+
+describe('straight strokes by length', () => {
+  const line = (len: number, deg: number) => {
+    const r = (deg * Math.PI) / 180;
+    return stroke([{ x: 0, y: 0 }, { x: len * Math.cos(r), y: len * Math.sin(r) }], 0.01);
+  };
+  it('a short stroke follows the drawn direction (15° grid, not 30°)', () => {
+    const m = new Molecule();
+    applyStroke(m, line(1, -44));
+    const [a, b] = [...m.atoms.values()];
+    expect(Math.round((Math.atan2(b.y - a.y, b.x - a.x) * 180) / Math.PI)).toBe(-45);
+  });
+  it('about two bonds long: two collinear bonds (180°)', () => {
+    const m = new Molecule();
+    applyStroke(m, line(2.1, 10));
+    const [a, b, c] = [...m.atoms.values()];
+    expect(m.bonds.size).toBe(2);
+    const d = Math.atan2(b.y - a.y, b.x - a.x) - Math.atan2(c.y - b.y, c.x - b.x);
+    expect(Math.abs(d)).toBeLessThan(1e-9);
+  });
+  it('three bonds or longer: zigzag chain of matching length', () => {
+    for (const len of [3, 4.2, 6]) {
+      const m = new Molecule();
+      applyStroke(m, line(len, 0));
+      expect(m.bonds.size).toBe(Math.round(len / Math.cos(Math.PI / 6)));
+      const ids = [...m.atoms.keys()];
+      for (let i = 1; i < ids.length - 1; i++) {
+        const [p, c, q] = [m.atom(ids[i - 1]), m.atom(ids[i]), m.atom(ids[i + 1])];
+        const d = Math.atan2(p.y - c.y, p.x - c.x) - Math.atan2(q.y - c.y, q.x - c.x);
+        expect(Math.round(Math.abs((Math.atan2(Math.sin(d), Math.cos(d)) * 180) / Math.PI))).toBe(120);
+      }
+    }
+  });
+});
+
+describe('long strokes that bend', () => {
+  it('keep the chain length of the straight part and follow the curve with 120° angles', () => {
+    const m = new Molecule();
+    // 5 bond lengths straight to the right, then a quarter circle (radius 2) bending down.
+    const pts: Point[] = [];
+    for (let x = 0; x <= 5; x += 0.1) pts.push({ x, y: 0 });
+    for (let t = 0; t <= Math.PI / 2; t += 0.05) pts.push({ x: 5 + 2 * Math.sin(t), y: 2 - 2 * Math.cos(t) });
+    const total = 5 + Math.PI;
+    applyStroke(m, stroke(pts, 0.01).length ? pts : pts);
+    expect(m.bonds.size).toBe(Math.round(total / Math.cos(Math.PI / 6)));
+    // Bond angles are all 120°.
+    const ids = [...m.atoms.keys()];
+    for (let i = 1; i < ids.length - 1; i++) {
+      const [p, c, q] = [m.atom(ids[i - 1]), m.atom(ids[i]), m.atom(ids[i + 1])];
+      const d = Math.atan2(p.y - c.y, p.x - c.x) - Math.atan2(q.y - c.y, q.x - c.x);
+      expect(Math.round(Math.abs((Math.atan2(Math.sin(d), Math.cos(d)) * 180) / Math.PI))).toBe(120);
+    }
+    // The straight part is not shortened: atoms reach at least x = 4 before the bend.
+    const xs = [...m.atoms.values()].filter((a) => Math.abs(a.y) < 0.6).map((a) => a.x);
+    expect(Math.max(...xs)).toBeGreaterThan(4);
+    // And the chain ends near the end of the stroke.
+    const last = m.atom(ids[ids.length - 1]);
+    expect(Math.hypot(last.x - 7, last.y - 2)).toBeLessThan(1);
+  });
+});

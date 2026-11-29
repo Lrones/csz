@@ -9,7 +9,21 @@
 
 Focus: organic, organometallic and coordination chemistry; single molecules and reaction schemes with mechanism arrows.
 
-> **Status:** early planning. No application code yet.
+> **Status:** prototype M0 (freehand drawing, element keys, metal complexes, chemistry core = RDKit.js).
+> See [docs/prototype-m0.md](docs/prototype-m0.md).
+
+## Try the prototype
+
+- **Without installing anything:** download `csz-prototype` from the latest CI run (GitHub → Actions → CI → Artifacts),
+  unzip and open `index.html` in Chrome, Edge or Firefox. It is one self-contained file and works offline.
+- **From source** (Node.js 22+):
+
+  ```sh
+  npm install
+  npm run dev          # development server at http://localhost:5173
+  npm test             # unit and round-trip tests
+  npm run build:single # self-contained dist-single/index.html
+  ```
 
 ## License
 

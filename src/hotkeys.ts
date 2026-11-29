@@ -1,0 +1,101 @@
+/**
+ * Every keyboard and mouse shortcut of the editor, in one place. The "Hotkeys" tab is generated
+ * from this list, so it stays complete when shortcuts change (and can be localised later).
+ */
+export interface Hotkey {
+  keys: string[];
+  action: string;
+}
+
+export interface HotkeyGroup {
+  title: string;
+  items: Hotkey[];
+}
+
+export const HOTKEYS: HotkeyGroup[] = [
+  {
+    title: 'Hover over an atom (or empty space)',
+    items: [
+      { keys: ['C', 'N', 'O', 'S', '…'], action: 'Set element (on empty space: new atom)' },
+      { keys: ['C', 'l'], action: 'Two quick keys for two-letter symbols: Cl, Br, Fe, Pt, Zn…' },
+      { keys: ['O', 'M', 'e'], action: 'Type a group abbreviation quickly: Me, Et, iPr, tBu, Ph, Bn, Ac, OMe, CO2Me, CF3, Boc, Ts, TMS, TBS…' },
+      { keys: ['+'], action: 'Charge +1' },
+      { keys: ['-'], action: 'Charge −1' },
+      { keys: ['0'], action: 'Remove charge' },
+      { keys: ['Del'], action: 'Delete atom' },
+      { keys: ['Right-click'], action: 'Atom menu: element or group label, charge, radical, lone pairs, δ+/δ−, isotope, H count' },
+    ],
+  },
+  {
+    title: 'Hover over a bond',
+    items: [
+      { keys: ['1'], action: 'Single bond' },
+      { keys: ['2'], action: 'Double bond' },
+      { keys: ['3'], action: 'Triple bond' },
+      { keys: ['W'], action: 'Wedge (again: flip direction)' },
+      { keys: ['H'], action: 'Hashed wedge (again: flip direction)' },
+      { keys: ['B'], action: 'Bold bond' },
+      { keys: ['D'], action: 'Dative bond (again: flip direction)' },
+      { keys: ['-'], action: 'Dashed bond (hydrogen bond, partial bond)' },
+      { keys: ['.'], action: 'Dotted bond' },
+      { keys: ['F'], action: 'Flip direction' },
+      { keys: ['Del'], action: 'Delete bond (or η bond)' },
+      { keys: ['Right-click'], action: 'Bond menu' },
+    ],
+  },
+  {
+    title: 'Drawing (Draw tool)',
+    items: [
+      { keys: ['Short drag'], action: 'One bond in the drawn direction (gentle snapping)' },
+      { keys: ['Drag ≈ 2 bonds'], action: 'Two bonds in a straight line (180°)' },
+      { keys: ['Drag ≥ 3 bonds'], action: 'Zigzag carbon chain of matching length' },
+      { keys: ['Sketch zigzag'], action: 'Chain with 120° angles' },
+      { keys: ['Sketch closed shape'], action: 'Ring (fused when drawn on a bond)' },
+      { keys: ['Sketch over bond'], action: 'Raise bond order' },
+      { keys: ['Circle in ring'], action: 'Aromatic ring' },
+      { keys: ['3', '…', '9'], action: 'Hover a ring button: ring size (1 0 … 1 2 for larger rings; mouse wheel steps it)' },
+      { keys: ['Metal → ring'], action: 'η bond' },
+      { keys: ['Click atom'], action: 'New bond in the free direction' },
+      { keys: ['Click bond'], action: 'Cycle single → double → triple' },
+      { keys: ['Click wedge / hash'], action: 'Flip its direction (style stays)' },
+      { keys: ['Double tool', 'Click double bond'], action: 'Second line: one side → centred → other side' },
+    ],
+  },
+  {
+    title: 'Selection (Select / Lasso tool)',
+    items: [
+      { keys: ['Drag'], action: 'Rectangle or lasso around atoms; Shift adds to the selection' },
+      { keys: ['Drag selection'], action: 'Move the selected atoms' },
+      { keys: ['Ctrl', 'A'], action: 'Select all' },
+      { keys: ['Del'], action: 'Delete the selection' },
+      { keys: ['Esc'], action: 'Clear the selection (Structure panel shows the whole drawing again)' },
+    ],
+  },
+  {
+    title: 'View and document',
+    items: [
+      { keys: ['Wheel'], action: 'Zoom' },
+      { keys: ['Alt', 'Drag'], action: 'Pan (also middle mouse button, or Move tool on empty space)' },
+      { keys: ['Shift', 'Drag'], action: 'Move tool: move the whole fragment' },
+      { keys: ['Ctrl', 'Z'], action: 'Undo' },
+      { keys: ['Ctrl', 'Y'], action: 'Redo (also Ctrl+Shift+Z)' },
+      { keys: ['Ctrl', 'S'], action: 'Save .csz' },
+      { keys: ['Ctrl', 'O'], action: 'Open file' },
+      { keys: ['Esc'], action: 'Close menu, back to the plain bond tool' },
+      { keys: ['?'], action: 'Show or hide this overview' },
+    ],
+  },
+];
+
+const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+export function hotkeysHtml(groups: HotkeyGroup[] = HOTKEYS): string {
+  return groups
+    .map(
+      (g) =>
+        `<h3>${esc(g.title)}</h3><table class="hotkeys">${g.items
+          .map((h) => `<tr><td>${h.keys.map((k) => `<kbd>${esc(k)}</kbd>`).join(' ')}</td><td>${esc(h.action)}</td></tr>`)
+          .join('')}</table>`,
+    )
+    .join('');
+}

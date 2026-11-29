@@ -1,0 +1,274 @@
+/**
+ * CSZ document model. Coordinates are in units of the standard bond length
+ * (1 = one bond), y pointing down like the screen. Journal styles scale this on output.
+ */
+
+export type BondOrder = 1 | 2 | 3;
+/** 'bold': thick line (perspective, front edge), not a stereo descriptor. */
+export type BondStereo = 'none' | 'wedge' | 'hash' | 'wavy' | 'bold';
+/**
+ * 'dative': coordination bond, drawn from donor (a) to acceptor (b).
+ * 'dashed' / 'dotted': non-covalent or partial bond (hydrogen bond, bond forming or breaking
+ * in a transition state). Neither counts towards valence.
+ */
+export type BondKind = 'covalent' | 'dative' | 'dashed' | 'dotted';
+/**
+ * Bond colouring with element colours: 'no' = black, 'half' = the atom's half of the bond in its
+ * element colour, 'full' = the whole bond in the atom's colour.
+ */
+export type BondColoring = 'no' | 'half' | 'full';
+
+export interface Atom {
+  id: number;
+  el: string;
+  x: number;
+  y: number;
+  charge: number;
+  /** Mass number for isotope labels, undefined = natural abundance. */
+  isotope?: number;
+  /** Partial charge label, e.g. 'δ+' or 'δ−'. Purely annotative. */
+  partial?: 'δ+' | 'δ−';
+  /** Unpaired electrons drawn as dots: 1 = radical, 2 = diradical (triplet carbene...). */
+  radical?: 1 | 2;
+  /** Lone pairs on this atom: true/false overrides the view setting. */
+  lonePairs?: boolean;
+  /** Explicit hydrogen count overriding the automatic one. */
+  hCount?: number;
+  /**
+   * Group abbreviation (superatom) such as 'OMe' or 'Ph', see model/abbreviations.ts. `el` is then
+   * the group's attachment atom; the rest of the group is implicit until expanded.
+   */
+  abbr?: string;
+  /** With element colours: colour this atom's half of its bonds (default: bonds stay black). */
+  colorBonds?: BondColoring;
+}
+
+export interface Bond {
+  id: number;
+  a: number;
+  b: number;
+  order: BondOrder;
+  kind: BondKind;
+  /** Stereo bond; narrow end at atom a. */
+  stereo: BondStereo;
+  /**
+   * Placement of the second line of a double bond: 1 = left of a->b (screen), 0 = centred,
+   * -1 = right. Undefined = automatic (inside the ring / towards the substituents).
+   */
+  position?: -1 | 0 | 1;
+  /** With element colours: overrides the atoms' colorBonds setting for this bond. */
+  colored?: BondColoring;
+}
+
+/** Multicentre η^n bond from a metal to a π system (e.g. Cp in ferrocene). */
+export interface Haptic {
+  id: number;
+  metal: number;
+  atoms: number[];
+}
+
+export interface Point {
+  x: number;
+  y: number;
+}
+
+export class Molecule {
+  atoms = new Map<number, Atom>();
+  bonds = new Map<number, Bond>();
+  haptics = new Map<number, Haptic>();
+  private nextId = 1;
+
+  newId(): number {
+    return this.nextId++;
+  }
+
+  addAtom(el: string, x: number, y: number, extra: Partial<Atom> = {}): Atom {
+    const atom: Atom = { id: this.newId(), el, x, y, charge: 0, ...extra };
+    this.atoms.set(atom.id, atom);
+    return atom;
+  }
+
+  addBond(a: number, b: number, order: BondOrder = 1, extra: Partial<Bond> = {}): Bond {
+    const existing = this.bondBetween(a, b);
+    if (existing) return existing;
+    const bond: Bond = { id: this.newId(), a, b, order, kind: 'covalent', stereo: 'none', ...extra };
+    this.bonds.set(bond.id, bond);
+    return bond;
+  }
+
+  addHaptic(metal: number, atoms: number[]): Haptic {
+    const h: Haptic = { id: this.newId(), metal, atoms: [...atoms] };
+    this.haptics.set(h.id, h);
+    return h;
+  }
+
+  removeAtom(id: number): void {
+    for (const h of [...this.haptics.values()]) if (h.metal === id) this.removeHaptic(h.id);
+    this.atoms.delete(id);
+    for (const b of [...this.bonds.values()]) if (b.a === id || b.b === id) this.bonds.delete(b.id);
+    for (const h of [...this.haptics.values()]) {
+      if (h.metal === id) this.haptics.delete(h.id);
+      else if (h.atoms.includes(id)) {
+        h.atoms = h.atoms.filter((x) => x !== id);
+        if (h.atoms.length < 2) this.haptics.delete(h.id);
+      }
+    }
+  }
+
+  /**
+   * Removes an η bond. A π system that was drawn with single bonds only (Cp with a circle) gets
+   * localised double bonds back, so the free ligand stays chemically sensible:
+   * Cp -> cyclopentadiene (2 C=C), η6-benzene -> benzene, η3-allyl -> propene.
+   */
+  removeHaptic(id: number): void {
+    const h = this.haptics.get(id);
+    if (!h) return;
+    this.haptics.delete(id);
+    const set = new Set(h.atoms);
+    const inner = [...this.bonds.values()].filter((b) => set.has(b.a) && set.has(b.b));
+    if (inner.some((b) => b.order > 1 || b.kind !== 'covalent')) return;
+    // Walk the π system: from a chain end if there is one, else around the ring.
+    const nbrs = (x: number) => inner.filter((b) => b.a === x || b.b === x).map((b) => (b.a === x ? b.b : b.a));
+    const start = h.atoms.find((x) => nbrs(x).length === 1) ?? h.atoms[0];
+    const order = [start];
+    for (let cur = start; ; ) {
+      const next = nbrs(cur).find((x) => !order.includes(x));
+      if (next === undefined) break;
+      order.push(next);
+      cur = next;
+    }
+    const canDouble = (x: number) => {
+      const a = this.atoms.get(x)!;
+      return (a.el === 'C' || a.el === 'N') && !a.charge && !a.abbr && this.bondsOf(x).every((b) => b.order === 1 && b.kind === 'covalent');
+    };
+    for (let i = 0; i + 1 < order.length; i++) {
+      const [p, q] = [order[i], order[i + 1]];
+      if (!canDouble(p) || !canDouble(q)) continue;
+      this.bondBetween(p, q)!.order = 2;
+      i++; // the next bond starts at q, which now has its double bond
+    }
+  }
+
+  removeBond(id: number): void {
+    this.bonds.delete(id);
+  }
+
+  bondBetween(a: number, b: number): Bond | undefined {
+    for (const bond of this.bonds.values()) {
+      if ((bond.a === a && bond.b === b) || (bond.a === b && bond.b === a)) return bond;
+    }
+    return undefined;
+  }
+
+  bondsOf(id: number): Bond[] {
+    return [...this.bonds.values()].filter((b) => b.a === id || b.b === id);
+  }
+
+  neighbors(id: number): Atom[] {
+    return this.bondsOf(id).map((b) => this.atoms.get(b.a === id ? b.b : b.a)!);
+  }
+
+  hapticsOf(id: number): Haptic[] {
+    return [...this.haptics.values()].filter((h) => h.atoms.includes(id));
+  }
+
+  atom(id: number): Atom {
+    const a = this.atoms.get(id);
+    if (!a) throw new Error(`no atom ${id}`);
+    return a;
+  }
+
+  clone(): Molecule {
+    const m = new Molecule();
+    for (const a of this.atoms.values()) m.atoms.set(a.id, { ...a });
+    for (const b of this.bonds.values()) m.bonds.set(b.id, { ...b });
+    for (const h of this.haptics.values()) m.haptics.set(h.id, { ...h, atoms: [...h.atoms] });
+    m.nextId = this.nextId;
+    return m;
+  }
+
+  /** The atoms `ids` with the bonds and η bonds among them (same ids). */
+  subset(ids: Iterable<number>): Molecule {
+    const keep = new Set(ids);
+    const m = new Molecule();
+    for (const id of keep) {
+      const a = this.atoms.get(id);
+      if (a) m.atoms.set(id, { ...a });
+    }
+    for (const b of this.bonds.values()) if (keep.has(b.a) && keep.has(b.b)) m.bonds.set(b.id, { ...b });
+    for (const h of this.haptics.values()) {
+      const atoms = h.atoms.filter((x) => keep.has(x));
+      if (keep.has(h.metal) && atoms.length >= 2) m.haptics.set(h.id, { ...h, atoms });
+    }
+    m.nextId = this.nextId;
+    return m;
+  }
+
+  /** Ensures newly created ids never collide after loading external data. */
+  syncNextId(): void {
+    let max = 0;
+    for (const map of [this.atoms, this.bonds, this.haptics]) for (const k of map.keys()) max = Math.max(max, k);
+    this.nextId = max + 1;
+  }
+
+  /** Centroid of a set of atoms. */
+  centroid(ids: number[]): Point {
+    let x = 0;
+    let y = 0;
+    for (const id of ids) {
+      const a = this.atom(id);
+      x += a.x;
+      y += a.y;
+    }
+    return { x: x / ids.length, y: y / ids.length };
+  }
+
+  /** Smallest set of smallest rings (simple approach: shortest cycle through each bond). */
+  rings(): number[][] {
+    const rings: number[][] = [];
+    const seen = new Set<string>();
+    for (const bond of this.bonds.values()) {
+      const path = this.shortestPath(bond.b, bond.a, bond.id);
+      if (!path || path.length > 12) continue;
+      const key = [...path].sort((p, q) => p - q).join(',');
+      if (seen.has(key)) continue;
+      seen.add(key);
+      rings.push(path);
+    }
+    return rings;
+  }
+
+  private shortestPath(from: number, to: number, skipBond: number): number[] | null {
+    const prev = new Map<number, number>([[from, -1]]);
+    const queue = [from];
+    while (queue.length) {
+      const cur = queue.shift()!;
+      if (cur === to) break;
+      for (const b of this.bondsOf(cur)) {
+        if (b.id === skipBond) continue;
+        const nb = b.a === cur ? b.b : b.a;
+        if (!prev.has(nb)) {
+          prev.set(nb, cur);
+          queue.push(nb);
+        }
+      }
+    }
+    if (!prev.has(to)) return null;
+    const path: number[] = [];
+    for (let c = to; c !== -1; c = prev.get(c)!) path.push(c);
+    return path;
+  }
+}
+
+export function dist(p: Point, q: Point): number {
+  return Math.hypot(p.x - q.x, p.y - q.y);
+}
+
+export function distToSegment(p: Point, a: Point, b: Point): number {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const len2 = dx * dx + dy * dy;
+  if (len2 === 0) return dist(p, a);
+  const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / len2));
+  return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy));
+}

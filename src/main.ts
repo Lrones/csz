@@ -1,0 +1,477 @@
+import './style.css';
+import { expandAbbreviations, smilesToMolecule } from './chem/rdkit';
+import { Editor, type Tool } from './editor/editor';
+import type { BondTool } from './editor/sketch';
+import { ferrocene, SMILES_EXAMPLES, zeise } from './examples';
+import { hotkeysHtml } from './hotkeys';
+import { PeriodicPicker } from './editor/periodic-picker';
+import { FIXED_ELEMENTS, RecentElements } from './editor/recent-elements';
+import { parseCsz, serializeCsz } from './io/csz';
+import { toMolfileV3000 } from './io/molfile';
+import { customElementColors, defaultElementColor, elementColor, setCustomElementColors } from './model/elements';
+import { Molecule } from './model/molecule';
+import { cszMetadata, extractCszFromSvg } from './io/svg-embed';
+import { renderSvgDocument } from './render/render';
+import { STYLES } from './render/style';
+
+const $ = <T extends HTMLElement>(sel: string) => document.querySelector(sel) as T;
+
+const statusEl = $('#status');
+let storage: Storage | undefined;
+try {
+  storage = window.localStorage;
+} catch {
+  storage = undefined;
+}
+const recent = new RecentElements(storage);
+const editor = new Editor($('#canvas') as unknown as SVGSVGElement, $('#context-menu'), {
+  onChange: (info) => {
+    $('#p-formula').innerHTML = info.formula;
+    $('#p-mw').textContent = info.mw;
+    $('#p-exact').textContent = info.exact;
+    $('#p-smiles').textContent = info.smiles;
+    $('#p-note').textContent = info.note;
+    queueMicrotask(updateUndoButtons); // also fires while the editor is being constructed
+  },
+  onStatus: (text) => (statusEl.textContent = text),
+  onElementUsed: (el, replacesLast) => {
+    const before = recent.dynamic().join();
+    recent.use(el, replacesLast);
+    if (recent.dynamic().join() !== before) renderElementButtons();
+  },
+});
+editor.fit();
+
+// ---------------------------------------------------------------- settings
+
+const styleSelect = $<HTMLSelectElement>('#style-select');
+for (const s of STYLES) styleSelect.add(new Option(s.name, s.id));
+styleSelect.addEventListener('change', () => editor.updateSettings({ style: styleSelect.value }));
+const colorSelect = $<HTMLSelectElement>('#color-select');
+colorSelect.addEventListener('change', () => editor.updateSettings({ colors: colorSelect.value as 'mono' | 'jmol' }));
+const dative = $<HTMLInputElement>('#dative-arrows');
+dative.addEventListener('change', () => editor.updateSettings({ dativeArrows: dative.checked }));
+const aroCircles = $<HTMLInputElement>('#aromatic-circles');
+aroCircles.addEventListener('change', () => editor.updateSettings({ aromaticCircles: aroCircles.checked }));
+const lonePairSel = $<HTMLSelectElement>('#lone-pairs');
+lonePairSel.addEventListener('change', () => editor.updateSettings({ lonePairs: lonePairSel.value as 'off' | 'dots' | 'bar' }));
+const cip = $<HTMLInputElement>('#show-cip');
+cip.addEventListener('change', () => editor.updateSettings({ showCip: cip.checked }));
+const showToolbar = $<HTMLInputElement>('#show-toolbar');
+showToolbar.addEventListener('change', () => {
+  $('#toolbar').classList.toggle('hidden', !showToolbar.checked);
+  editor.render();
+});
+
+function syncSettingsUi(): void {
+  styleSelect.value = editor.settings.style;
+  colorSelect.value = editor.settings.colors;
+  dative.checked = editor.settings.dativeArrows;
+  cip.checked = editor.settings.showCip;
+  aroCircles.checked = editor.settings.aromaticCircles !== false;
+  lonePairSel.value = editor.settings.lonePairs ?? 'off';
+}
+
+// ---------------------------------------------------------------- toolbar
+
+function activate(selector: string, btn: Element): void {
+  document.querySelectorAll(selector).forEach((b) => b.classList.remove('active'));
+  btn.classList.add('active');
+}
+
+function clearTemplates(): void {
+  document.querySelectorAll('[data-ring].active, #element-buttons button.active').forEach((b) => b.classList.remove('active'));
+}
+
+document.querySelectorAll<HTMLButtonElement>('[data-tool]').forEach((btn) =>
+  btn.addEventListener('click', () => {
+    editor.tool = btn.dataset.tool as Tool;
+    activate('[data-tool]', btn);
+    $('#canvas').classList.toggle('move', editor.tool === 'move');
+  }),
+);
+
+document.querySelectorAll<HTMLButtonElement>('[data-bond]').forEach((btn) =>
+  btn.addEventListener('click', () => {
+    editor.bondTool = btn.dataset.bond as BondTool;
+    editor.template = { kind: 'bond' };
+    clearTemplates();
+    activate('[data-bond]', btn);
+    selectDraw();
+  }),
+);
+
+// Ring buttons: "x-Ring", saturated or aromatic. Hovering a button, digits set the size
+// (two quick digits for 10-12) and the mouse wheel steps it.
+const RING_MIN = 3;
+const RING_MAX = 12;
+function ringIcon(n: number, aromatic: boolean): string {
+  const pts = Array.from({ length: n }, (_, i) => {
+    const a = -Math.PI / 2 + (i * 2 * Math.PI) / n + (n % 2 ? 0 : Math.PI / n);
+    return `${(Math.cos(a) * 8).toFixed(2)},${(Math.sin(a) * 8).toFixed(2)}`;
+  }).join(' ');
+  return `<svg class="ring-icon" viewBox="-10 -10 20 20" width="20" height="20" aria-hidden="true"><polygon points="${pts}"/>${aromatic ? '<circle r="4.2"/>' : ''}</svg>`;
+}
+function setRingSize(btn: HTMLButtonElement, n: number): void {
+  n = Math.max(RING_MIN, Math.min(RING_MAX, n));
+  btn.dataset.n = String(n);
+  btn.innerHTML = `${ringIcon(n, btn.dataset.ring === 'aromatic')}<span>${n}-Ring</span>`;
+  if (btn.classList.contains('active')) editor.template = { kind: 'ring', n, aromatic: btn.dataset.ring === 'aromatic' };
+}
+const RING_HOLD_MS = 380;
+const RING_STEP_PX = 22;
+const ringBubble = document.createElement('div');
+ringBubble.className = 'ring-bubble';
+ringBubble.hidden = true;
+document.body.append(ringBubble);
+function showRingBubble(btn: HTMLButtonElement): void {
+  const r = btn.getBoundingClientRect();
+  ringBubble.innerHTML = `<span>▲</span>${ringIcon(Number(btn.dataset.n), btn.dataset.ring === 'aromatic')}<b>${btn.dataset.n}-Ring</b><span>▼</span>`;
+  ringBubble.hidden = false;
+  ringBubble.style.left = `${r.left + r.width / 2}px`;
+  ringBubble.style.top = `${r.top - 8}px`;
+}
+let hoveredRing: HTMLButtonElement | null = null;
+let ringDigit = { text: '', time: 0 };
+document.querySelectorAll<HTMLButtonElement>('[data-ring]').forEach((btn) => {
+  setRingSize(btn, Number(btn.dataset.n));
+  let suppressUntil = 0;
+  btn.addEventListener('click', () => {
+    if (performance.now() < suppressUntil) return;
+    clearTemplates();
+    btn.classList.add('active');
+    editor.template = { kind: 'ring', n: Number(btn.dataset.n), aromatic: btn.dataset.ring === 'aromatic' };
+    selectDraw();
+  });
+  btn.addEventListener('mouseenter', () => {
+    hoveredRing = btn;
+    ringDigit = { text: '', time: 0 };
+  });
+  btn.addEventListener('mouseleave', () => {
+    if (hoveredRing === btn) hoveredRing = null;
+  });
+  // Touch and pen: press and hold, then drag up (larger) or down (smaller).
+  let hold: { id: number; timer: number; y: number; n: number; active: boolean } | null = null;
+  const endHold = () => {
+    if (!hold) return;
+    clearTimeout(hold.timer);
+    if (hold.active) {
+      btn.classList.remove('adjusting');
+      ringBubble.hidden = true;
+      btn.click();
+      // The browser may still send its own click for this press.
+      suppressUntil = performance.now() + 500;
+    }
+    hold = null;
+  };
+  btn.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'mouse') return;
+    const timer = window.setTimeout(() => {
+      if (!hold) return;
+      hold.active = true;
+      btn.classList.add('adjusting');
+      showRingBubble(btn);
+      navigator.vibrate?.(10);
+    }, RING_HOLD_MS);
+    hold = { id: e.pointerId, timer, y: e.clientY, n: Number(btn.dataset.n), active: false };
+    btn.setPointerCapture(e.pointerId);
+  });
+  btn.addEventListener('pointermove', (e) => {
+    if (!hold || e.pointerId !== hold.id) return;
+    if (!hold.active) {
+      if (Math.abs(e.clientY - hold.y) > 10) {
+        clearTimeout(hold.timer);
+        hold = null;
+      }
+      return;
+    }
+    e.preventDefault();
+    const n = hold.n + Math.round((hold.y - e.clientY) / RING_STEP_PX);
+    if (n !== Number(btn.dataset.n)) {
+      setRingSize(btn, n);
+      showRingBubble(btn);
+    }
+  });
+  btn.addEventListener('pointerup', endHold);
+  btn.addEventListener('pointercancel', endHold);
+  btn.addEventListener('contextmenu', (e) => e.preventDefault());
+  btn.addEventListener(
+    'wheel',
+    (e) => {
+      e.preventDefault();
+      setRingSize(btn, Number(btn.dataset.n) + (e.deltaY < 0 ? 1 : -1));
+    },
+    { passive: false },
+  );
+});
+window.addEventListener(
+  'keydown',
+  (e) => {
+    if (!hoveredRing || !/^[0-9]$/.test(e.key)) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    const now = performance.now();
+    const text = now - ringDigit.time < 800 && ringDigit.text === '1' ? ringDigit.text + e.key : e.key;
+    ringDigit = { text, time: now };
+    const n = Number(text);
+    if (n >= RING_MIN) setRingSize(hoveredRing, n);
+  },
+  true,
+);
+
+// Collapsible toolbar sections; the state is remembered in this browser.
+const COLLAPSE_KEY = 'csz.toolbarCollapsed.v1';
+let collapsed: string[] = [];
+try {
+  collapsed = JSON.parse(localStorage.getItem(COLLAPSE_KEY) ?? '[]');
+} catch {
+  /* defaults */
+}
+document.querySelectorAll<HTMLElement>('#toolbar section').forEach((sec) => {
+  const h = sec.querySelector('h3');
+  if (!h) return;
+  const name = h.textContent!.trim();
+  h.classList.add('collapsible');
+  h.tabIndex = 0;
+  sec.classList.toggle('collapsed', collapsed.includes(name));
+  const toggle = () => {
+    sec.classList.toggle('collapsed');
+    collapsed = sec.classList.contains('collapsed') ? [...collapsed, name] : collapsed.filter((x) => x !== name);
+    try {
+      localStorage.setItem(COLLAPSE_KEY, JSON.stringify(collapsed));
+    } catch {
+      /* not remembered */
+    }
+  };
+  h.addEventListener('click', toggle);
+  h.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      toggle();
+    }
+  });
+});
+
+// Element toolbar: H C N O S P fixed, four slots that adapt to what the user draws
+// (start: F Cl Br I), and "…" for the full periodic table.
+const elementBox = $('#element-buttons');
+
+function elementButton(el: string, adaptive: boolean): HTMLButtonElement {
+  const b = document.createElement('button');
+  b.textContent = el;
+  b.dataset.el = el;
+  if (adaptive) b.classList.add('adaptive');
+  b.title = `Click atoms to make them ${el} (or hover an atom and type ${el})${adaptive ? ' · adapts to your usage' : ''}`;
+  if (editor.template.kind === 'element' && editor.template.el === el) b.classList.add('active');
+  b.addEventListener('click', () => {
+    if (b.classList.contains('active')) {
+      b.classList.remove('active');
+      editor.template = { kind: 'bond' };
+      return;
+    }
+    pickElement(el);
+  });
+  return b;
+}
+
+function renderElementButtons(): void {
+  elementBox.replaceChildren(
+    ...FIXED_ELEMENTS.map((el) => elementButton(el, false)),
+    ...recent.dynamic().map((el) => elementButton(el, true)),
+    otherBtn,
+  );
+}
+
+function pickElement(el: string): void {
+  editor.template = { kind: 'element', el };
+  clearTemplates();
+  if (!elementBox.querySelector(`[data-el="${el}"]`)) {
+    // Not in the toolbar yet: it joins the adaptive slots as soon as it is used.
+    statusEl.textContent = `Click atoms to make them ${el}.`;
+  }
+  elementBox.querySelector(`[data-el="${el}"]`)?.classList.add('active');
+  selectDraw();
+}
+
+const otherBtn = document.createElement('button');
+otherBtn.textContent = '…';
+otherBtn.title = 'All elements (periodic table)';
+// Custom element colours live in the browser only (localStorage), like the element usage.
+const COLOR_KEY = 'csz.elementColors.v1';
+try {
+  setCustomElementColors(JSON.parse(localStorage.getItem(COLOR_KEY) ?? '{}'));
+} catch {
+  /* storage unavailable or corrupt: keep the defaults */
+}
+const periodic = new PeriodicPicker($('#periodic'), (el) => pickElement(el), {
+  get: (el) => elementColor(el, 'jmol'),
+  set: (el, hex) => {
+    const all = customElementColors();
+    if (hex === null || hex.toLowerCase() === defaultElementColor(el)) delete all[el];
+    else all[el] = hex;
+    setCustomElementColors(all);
+    try {
+      localStorage.setItem(COLOR_KEY, JSON.stringify(all));
+    } catch {
+      /* not persisted */
+    }
+    // A colour only shows with element colours, so switch them on.
+    colorSelect.value = 'jmol';
+    editor.updateSettings({ colors: 'jmol' });
+  },
+});
+periodic.togglers.add(otherBtn);
+otherBtn.addEventListener('click', () => periodic.toggle());
+renderElementButtons();
+
+function selectDraw(): void {
+  const btn = document.querySelector('[data-tool=draw]')!;
+  editor.tool = 'draw';
+  activate('[data-tool]', btn);
+  $('#canvas').classList.remove('move');
+}
+
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    clearTemplates();
+    editor.template = { kind: 'bond' };
+  }
+});
+
+// ---------------------------------------------------------------- examples & SMILES
+
+async function insertSmiles(smiles: string, replace: boolean): Promise<boolean> {
+  statusEl.textContent = 'Parsing SMILES (RDKit, local)…';
+  try {
+    const mol = await smilesToMolecule(smiles);
+    if (!mol) {
+      statusEl.textContent = 'Could not parse that SMILES.';
+      return false;
+    }
+    if (replace) editor.setMolecule(mol);
+    else editor.insert(mol);
+    statusEl.textContent = '';
+    return true;
+  } catch (err) {
+    statusEl.textContent = `Chemistry core failed: ${(err as Error).message}`;
+    return false;
+  }
+}
+
+document.querySelectorAll<HTMLButtonElement>('[data-example]').forEach((btn) =>
+  btn.addEventListener('click', () => {
+    const name = btn.dataset.example!;
+    if (name === 'ferrocene') editor.setMolecule(ferrocene());
+    else if (name === 'zeise') editor.setMolecule(zeise());
+    else void insertSmiles(SMILES_EXAMPLES[name], true);
+  }),
+);
+
+$('#smiles-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const input = $<HTMLInputElement>('#smiles-input');
+  if (input.value.trim() && (await insertSmiles(input.value, false))) input.value = '';
+});
+
+// ---------------------------------------------------------------- files (all local)
+
+function download(name: string, content: string, type: string): void {
+  const url = URL.createObjectURL(new Blob([content], { type }));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+const fileInput = $<HTMLInputElement>('#file-input');
+fileInput.addEventListener('change', async () => {
+  const file = fileInput.files?.[0];
+  fileInput.value = '';
+  if (!file) return;
+  try {
+    let text = await file.text();
+    if (file.name.toLowerCase().endsWith('.svg')) {
+      const embedded = extractCszFromSvg(text);
+      if (!embedded) throw new Error('This SVG contains no CSZ data.');
+      text = embedded;
+    }
+    const { molecule, settings } = parseCsz(text);
+    if (settings) editor.updateSettings(settings);
+    syncSettingsUi();
+    editor.setMolecule(molecule);
+  } catch (err) {
+    statusEl.textContent = `Could not open file: ${(err as Error).message}`;
+  }
+});
+
+function updateUndoButtons(): void {
+  const u = document.querySelector<HTMLButtonElement>('[data-cmd=undo]');
+  const r = document.querySelector<HTMLButtonElement>('[data-cmd=redo]');
+  if (u) u.disabled = !editor.canUndo;
+  if (r) r.disabled = !editor.canRedo;
+}
+
+const commands: Record<string, () => void> = {
+  undo: () => editor.undo(),
+  redo: () => editor.redo(),
+  new: () => editor.setMolecule(new Molecule()),
+  open: () => fileInput.click(),
+  save: () => download('structure.csz', editor.serialize(), 'application/json'),
+  'export-svg': () => {
+    const json = serializeCsz(editor.mol, { ...editor.settings });
+    const svg = renderSvgDocument(
+      editor.mol,
+      { style: editor.style, colors: editor.settings.colors, dativeArrows: editor.settings.dativeArrows, aromaticCircles: editor.settings.aromaticCircles, lonePairs: editor.settings.lonePairs },
+      cszMetadata(json),
+    );
+    download('structure.svg', svg, 'image/svg+xml');
+  },
+  // Group abbreviations are written out in full (needs RDKit for their layout).
+  'export-mol': async () =>
+    download('structure.mol', toMolfileV3000(await expandAbbreviations(editor.mol), 'CSZ export'), 'chemical/x-mdl-molfile'),
+};
+document.querySelectorAll<HTMLButtonElement>('[data-cmd]').forEach((btn) =>
+  btn.addEventListener('click', () => commands[btn.dataset.cmd!]()),
+);
+window.addEventListener('keydown', (e) => {
+  if (!(e.ctrlKey || e.metaKey) || (e.target as HTMLElement).closest('input, select, textarea')) return;
+  const k = e.key.toLowerCase();
+  if (k === 's') {
+    e.preventDefault();
+    commands.save();
+  } else if (k === 'o') {
+    e.preventDefault();
+    commands.open();
+  }
+});
+
+// ---------------------------------------------------------------- tabs (Structure / Hotkeys)
+
+$('#hotkeys-pane').innerHTML = hotkeysHtml();
+
+function showTab(name: string): void {
+  document.querySelectorAll<HTMLButtonElement>('[data-tab]').forEach((b) => {
+    const on = b.dataset.tab === name;
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-selected', String(on));
+  });
+  document.querySelectorAll<HTMLElement>('[data-pane]').forEach((p) => (p.hidden = p.dataset.pane !== name));
+}
+
+document.querySelectorAll<HTMLButtonElement>('[data-tab]').forEach((b) => b.addEventListener('click', () => showTab(b.dataset.tab!)));
+document.querySelectorAll<HTMLElement>('[data-open-tab]').forEach((a) =>
+  a.addEventListener('click', (e) => {
+    e.preventDefault();
+    showTab(a.dataset.openTab!);
+  }),
+);
+window.addEventListener('keydown', (e) => {
+  if (e.key !== '?' || (e.target as HTMLElement).closest('input, select, textarea')) return;
+  e.preventDefault();
+  const open = !$('#hotkeys-pane').hidden;
+  showTab(open ? 'structure' : 'hotkeys');
+});
+
+// Start with a small demo so the canvas is not empty.
+editor.setMolecule(ferrocene());

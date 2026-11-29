@@ -610,22 +610,24 @@ function boldEnd(ctx: Ctx, at: Atom, to: Atom, p: Point, bondId: number | null, 
   const u = { x: (q0.x - p0.x) / l, y: (q0.y - p0.y) / l };
   const n = { x: -u.y, y: u.x };
   const cross = (v: Point, d: Point) => v.x * d.y - v.y * d.x;
-  const dirs: Point[] = [];
+  // Neighbour directions with the half width of their line (bold neighbours are as wide as this band).
+  const dirs: (Point & { half: number })[] = [];
   if (bondId !== null) {
     for (const nb of ctx.mol.bondsOf(at.id)) {
       if (nb.id === bondId) continue;
       const o = ctx.pos(ctx.mol.atom(nb.a === at.id ? nb.b : nb.a));
       const ld = Math.hypot(o.x - p0.x, o.y - p0.y) || 1;
       const d = { x: (o.x - p0.x) / ld, y: (o.y - p0.y) / ld };
-      if (Math.abs(cross(u, d)) > 0.05) dirs.push(d);
+      const half = nb.stereo === 'bold' && nb.order === 1 ? w : ctx.o.style.lineWidth / 2;
+      if (Math.abs(cross(u, d)) > 0.05) dirs.push({ ...d, half });
     }
   }
   // Most acute neighbour on a side (largest u·d).
-  const closest = (list: Point[]) => list.reduce<Point | null>((best, d) => (!best || d.x * u.x + d.y * u.y > best.x * u.x + best.y * u.y ? d : best), null);
+  type Dir = Point & { half: number };
+  const closest = (list: Dir[]) => list.reduce<Dir | null>((best, d) => (!best || d.x * u.x + d.y * u.y > best.x * u.x + best.y * u.y ? d : best), null);
   // Mitre joint with the neighbouring line (half width h): the band's edge on a side meets the
   // facing edge of the neighbour on that side, or the far edge of the neighbour on the other
   // side, so the joint shows one inner and one outer corner like two normal bonds.
-  const h = ctx.o.style.lineWidth / 2;
   // The outer corner can lie beyond where the neighbouring line ends; the outline then runs
   // along that line's outer edge from the atom to the corner (extra point).
   let extraPoint: Point | null = null;
@@ -634,6 +636,7 @@ function boldEnd(ctx: Ctx, at: Atom, to: Atom, p: Point, bondId: number | null, 
     const d = own ?? closest(dirs);
     let t = 0;
     if (d) {
+      const h = d.half;
       const m = { x: -d.y, y: d.x };
       const facing = Math.sign(m.x * u.x + m.y * u.y) || 1;
       const tau = own ? facing : -facing;

@@ -53,6 +53,7 @@ export const HOTKEYS: HotkeyGroup[] = [
       { keys: ['Sketch closed shape'], action: 'Ring (fused when drawn on a bond)' },
       { keys: ['Sketch over bond'], action: 'Raise bond order' },
       { keys: ['Circle in ring'], action: 'Aromatic ring' },
+      { keys: ['3', '…', '9'], action: 'Hover a ring button: ring size (1 0 … 1 2 for larger rings; mouse wheel steps it)' },
       { keys: ['Metal → ring'], action: 'η bond' },
       { keys: ['Click atom'], action: 'New bond in the free direction' },
       { keys: ['Click bond'], action: 'Cycle single → double → triple' },

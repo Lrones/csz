@@ -100,15 +100,96 @@ document.querySelectorAll<HTMLButtonElement>('[data-bond]').forEach((btn) =>
   }),
 );
 
-document.querySelectorAll<HTMLButtonElement>('[data-ring]').forEach((btn) =>
+// Ring buttons: "x-Ring", saturated or aromatic. Hovering a button, digits set the size
+// (two quick digits for 10-12) and the mouse wheel steps it.
+const RING_MIN = 3;
+const RING_MAX = 12;
+function ringIcon(n: number, aromatic: boolean): string {
+  const pts = Array.from({ length: n }, (_, i) => {
+    const a = -Math.PI / 2 + (i * 2 * Math.PI) / n + (n % 2 ? 0 : Math.PI / n);
+    return `${(Math.cos(a) * 8).toFixed(2)},${(Math.sin(a) * 8).toFixed(2)}`;
+  }).join(' ');
+  return `<svg class="ring-icon" viewBox="-10 -10 20 20" width="20" height="20" aria-hidden="true"><polygon points="${pts}"/>${aromatic ? '<circle r="4.2"/>' : ''}</svg>`;
+}
+function setRingSize(btn: HTMLButtonElement, n: number): void {
+  n = Math.max(RING_MIN, Math.min(RING_MAX, n));
+  btn.dataset.n = String(n);
+  btn.innerHTML = `${ringIcon(n, btn.dataset.ring === 'aromatic')}<span>${n}-Ring</span>`;
+  if (btn.classList.contains('active')) editor.template = { kind: 'ring', n, aromatic: btn.dataset.ring === 'aromatic' };
+}
+let hoveredRing: HTMLButtonElement | null = null;
+let ringDigit = { text: '', time: 0 };
+document.querySelectorAll<HTMLButtonElement>('[data-ring]').forEach((btn) => {
+  setRingSize(btn, Number(btn.dataset.n));
   btn.addEventListener('click', () => {
-    const r = btn.dataset.ring!;
-    editor.template = r === 'benzene' ? { kind: 'ring', n: 6, aromatic: true } : { kind: 'ring', n: Number(r), aromatic: false };
     clearTemplates();
     btn.classList.add('active');
+    editor.template = { kind: 'ring', n: Number(btn.dataset.n), aromatic: btn.dataset.ring === 'aromatic' };
     selectDraw();
-  }),
+  });
+  btn.addEventListener('mouseenter', () => {
+    hoveredRing = btn;
+    ringDigit = { text: '', time: 0 };
+  });
+  btn.addEventListener('mouseleave', () => {
+    if (hoveredRing === btn) hoveredRing = null;
+  });
+  btn.addEventListener(
+    'wheel',
+    (e) => {
+      e.preventDefault();
+      setRingSize(btn, Number(btn.dataset.n) + (e.deltaY < 0 ? 1 : -1));
+    },
+    { passive: false },
+  );
+});
+window.addEventListener(
+  'keydown',
+  (e) => {
+    if (!hoveredRing || !/^[0-9]$/.test(e.key)) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    const now = performance.now();
+    const text = now - ringDigit.time < 800 && ringDigit.text === '1' ? ringDigit.text + e.key : e.key;
+    ringDigit = { text, time: now };
+    const n = Number(text);
+    if (n >= RING_MIN) setRingSize(hoveredRing, n);
+  },
+  true,
 );
+
+// Collapsible toolbar sections; the state is remembered in this browser.
+const COLLAPSE_KEY = 'csz.toolbarCollapsed.v1';
+let collapsed: string[] = [];
+try {
+  collapsed = JSON.parse(localStorage.getItem(COLLAPSE_KEY) ?? '[]');
+} catch {
+  /* defaults */
+}
+document.querySelectorAll<HTMLElement>('#toolbar section').forEach((sec) => {
+  const h = sec.querySelector('h3');
+  if (!h) return;
+  const name = h.textContent!.trim();
+  h.classList.add('collapsible');
+  h.tabIndex = 0;
+  sec.classList.toggle('collapsed', collapsed.includes(name));
+  const toggle = () => {
+    sec.classList.toggle('collapsed');
+    collapsed = sec.classList.contains('collapsed') ? [...collapsed, name] : collapsed.filter((x) => x !== name);
+    try {
+      localStorage.setItem(COLLAPSE_KEY, JSON.stringify(collapsed));
+    } catch {
+      /* not remembered */
+    }
+  };
+  h.addEventListener('click', toggle);
+  h.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      toggle();
+    }
+  });
+});
 
 // Element toolbar: H C N O S P fixed, four slots that adapt to what the user draws
 // (start: F Cl Br I), and "…" for the full periodic table.

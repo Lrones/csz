@@ -504,3 +504,40 @@ table.hotkeys td:first-child {
 .periodic-wheel[hidden] {
   display: none;
 }
+
+/* Collapsible toolbar sections. */
+h3.collapsible {
+  cursor: pointer;
+  user-select: none;
+}
+
+h3.collapsible::before {
+  content: '▾';
+  display: inline-block;
+  width: 12px;
+}
+
+section.collapsed h3.collapsible::before {
+  content: '▸';
+}
+
+section.collapsed > :not(h3) {
+  display: none;
+}
+
+.ring-grid {
+  grid-template-columns: repeat(2, 1fr);
+}
+
+.ring-grid button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+}
+
+.ring-icon {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.3;
+}

@@ -313,12 +313,6 @@ table.hotkeys td:first-child {
   padding: 10px 12px 12px;
 }
 
-.periodic-head {
-  display: flex;
-  gap: 10px;
-  align-items: center;
-  margin-bottom: 8px;
-}
 
 .periodic { user-select: none; }
 
@@ -327,10 +321,6 @@ table.hotkeys td:first-child {
   margin-right: 8px;
 }
 
-.periodic-info .more {
-  font-size: 12px;
-  margin-top: 2px;
-}
 
 /* Half-wheel above a held tile; the segment is chosen by dragging onto it. */
 .periodic-wheel {
@@ -359,10 +349,17 @@ table.hotkeys td:first-child {
 }
 
 .periodic-color {
+  position: absolute;
+  z-index: 30;
+  transform: translateX(-50%);
   display: flex;
   gap: 6px;
   align-items: center;
-  font-size: 13px;
+  padding: 6px;
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 4px 14px rgb(0 0 0 / 18%);
 }
 
 .periodic-color input[type='color'] {
@@ -375,10 +372,25 @@ table.hotkeys td:first-child {
   outline: none;
 }
 
+/* Element details in the free area above the transition metals, right-aligned. */
 .periodic-info {
-  flex: 1;
+  grid-row: 1 / span 3;
+  grid-column: 3 / span 10;
+  align-self: start;
+  text-align: right;
   color: var(--muted);
-  font-size: 13px;
+  font-size: 12px;
+  line-height: 1.45;
+  padding: 0 6px;
+  pointer-events: none;
+}
+
+.periodic-info .title {
+  margin-bottom: 2px;
+}
+
+.periodic-info .hint {
+  padding-top: 18px;
 }
 
 .periodic-info b {
@@ -609,4 +621,12 @@ section.collapsed > :not(h3) {
 .icon-btn:disabled {
   opacity: 0.35;
   cursor: default;
+}
+
+.periodic-info .title .name {
+  margin-right: 0;
+}
+
+.periodic-info .title b {
+  margin: 0 0 0 6px;
 }

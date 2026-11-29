@@ -25,7 +25,6 @@ const HOLD_MS = 380;
 export class PeriodicPicker {
   private info: HTMLElement;
   private colorBox: HTMLElement;
-  private colorLabel: HTMLElement;
   private colorInput: HTMLInputElement;
   private wheel: HTMLElement;
   private tiles = new Map<string, HTMLButtonElement>();
@@ -40,7 +39,6 @@ export class PeriodicPicker {
   ) {
     this.info = root.querySelector('#periodic-info')!;
     this.colorBox = root.querySelector('#periodic-color')!;
-    this.colorLabel = root.querySelector('#periodic-color-label')!;
     this.colorInput = root.querySelector('#periodic-color-input')!;
     this.wheel = root.querySelector('#periodic-wheel')!;
     const grid = root.querySelector('#periodic-grid')!;
@@ -74,7 +72,12 @@ export class PeriodicPicker {
     root.querySelector('#periodic-legend')!.innerHTML = (Object.keys(LABELS) as Category[])
       .map((k) => `<span><i class="cat-${k}"></i>${LABELS[k]}</span>`)
       .join('');
-    root.querySelector('#periodic-close')!.addEventListener('click', () => this.close());
+    // Close on a press outside the table; that press must not also draw on the canvas.
+    window.addEventListener('pointerdown', (e) => this.onOutside(e), true);
+    // Inside the table, a press away from the colour box closes that box.
+    root.addEventListener('pointerdown', (e) => {
+      if (!this.colorBox.hidden && !this.colorBox.contains(e.target as Node)) this.closeColor();
+    });
     this.colorInput.addEventListener('input', () => {
       if (!this.colorTarget) return;
       this.colors.set(this.colorTarget, this.colorInput.value);
@@ -87,14 +90,40 @@ export class PeriodicPicker {
       this.colorInput.value = this.colors.get(this.colorTarget);
       this.paintSymbols();
     });
-    root.querySelector('#periodic-color-done')!.addEventListener('click', (e) => {
-      e.preventDefault();
-      this.colorBox.hidden = true;
-      this.colorTarget = null;
-    });
     root.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') this.close();
+      if (e.key !== 'Escape') return;
+      if (!this.colorBox.hidden) this.closeColor();
+      else this.close();
     });
+  }
+
+  /** Elements outside the table that toggle it themselves (their press is left alone). */
+  readonly togglers = new Set<Element>();
+
+  private onOutside(e: PointerEvent): void {
+    if (this.root.hidden) return;
+    const t = e.target as Node;
+    if (this.root.contains(t) || [...this.togglers].some((b) => b.contains(t))) return;
+    this.close();
+    e.preventDefault();
+    e.stopPropagation();
+    // Swallow the rest of this press as well (mouse events and click).
+    const swallow = (ev: Event) => {
+      ev.stopPropagation();
+      ev.preventDefault();
+    };
+    const types = ['pointerup', 'mousedown', 'mouseup', 'click', 'contextmenu'];
+    for (const type of types) window.addEventListener(type, swallow, true);
+    const release = () => {
+      for (const type of types) window.removeEventListener(type, swallow, true);
+    };
+    window.addEventListener('pointerup', () => setTimeout(release, 0), { capture: true, once: true });
+    window.addEventListener('pointercancel', release, { capture: true, once: true });
+  }
+
+  private closeColor(): void {
+    this.colorBox.hidden = true;
+    this.colorTarget = null;
   }
 
   toggle(): void {
@@ -106,7 +135,7 @@ export class PeriodicPicker {
     this.root.hidden = false;
     this.colorBox.hidden = true;
     this.colorTarget = null;
-    this.info.textContent = 'Click an element to pick it, hold for more options';
+    this.info.innerHTML = '<div class="hint">Click an element to pick it,<br>hold for more options</div>';
     this.paintSymbols();
     this.root.focus();
   }
@@ -172,8 +201,12 @@ export class PeriodicPicker {
 
   private openColor(symbol: string): void {
     this.colorTarget = symbol;
-    this.colorLabel.textContent = `Colour of ${symbol}`;
     this.colorInput.value = this.colors.get(symbol);
+    // Small box right under the element's tile.
+    const r = this.tiles.get(symbol)!.getBoundingClientRect();
+    const box = this.root.getBoundingClientRect();
+    this.colorBox.style.left = `${r.left + r.width / 2 - box.left}px`;
+    this.colorBox.style.top = `${r.bottom - box.top + 4}px`;
     this.colorBox.hidden = false;
     this.showInfo(symbol);
     // Open the system colour chooser right away where the browser allows it.
@@ -192,9 +225,11 @@ export class PeriodicPicker {
     const mono = info ? `${info.monoisotopic.toFixed(4)} (<sup>${Math.round(info.monoisotopic)}</sup>${symbol})` : '–';
     const where = `period ${pl.period}${pl.group ? `, group ${pl.group}` : ''}, ${pl.block}-block`;
     this.info.innerHTML =
-      `<div><b style="color:${this.colors.get(symbol)}">${c.symbol}</b><span class="name">${ELEMENT_NAMES[c.number - 1]}</span> Z = ${c.number} · ${LABELS[c.category]}${isMetal(symbol) ? ' (metal)' : ''}</div>` +
-      `<div class="more">Atomic weight ${c.weight.toFixed(3)} · most abundant isotope ${mono} · ${where}` +
-      `${valences ? ` · usual valence ${valences.join(', ')}` : ''}</div>`;
+      `<div class="title"><span class="name">${ELEMENT_NAMES[c.number - 1]}</span><b style="color:${this.colors.get(symbol)}">${c.symbol}</b></div>` +
+      `<div>Z = ${c.number} · ${LABELS[c.category]}${isMetal(symbol) ? ' (metal)' : ''}</div>` +
+      `<div>Atomic weight ${c.weight.toFixed(3)} · ${where}</div>` +
+      `<div>Most abundant isotope ${mono}</div>` +
+      `${valences ? `<div>Usual valence ${valences.join(', ')}</div>` : ''}`;
   }
 
   private pick(symbol: string): void {

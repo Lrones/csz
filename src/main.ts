@@ -320,6 +320,7 @@ const periodic = new PeriodicPicker($('#periodic'), (el) => pickElement(el), {
     editor.updateSettings({ colors: 'jmol' });
   },
 });
+periodic.togglers.add(otherBtn);
 otherBtn.addEventListener('click', () => periodic.toggle());
 renderElementButtons();
 

@@ -548,3 +548,65 @@ section.collapsed > :not(h3) {
   touch-action: none;
   -webkit-touch-callout: none;
 }
+
+/* Touch and pen: hold a ring button, then drag up or down to change the size. */
+.ring-grid button {
+  touch-action: none;
+  -webkit-touch-callout: none;
+  user-select: none;
+}
+
+.ring-grid button.adjusting {
+  outline: 2px solid var(--accent, #2563eb);
+}
+
+.ring-bubble {
+  position: fixed;
+  z-index: 50;
+  transform: translate(-50%, -100%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--panel, #fff);
+  border: 1px solid var(--border, #ccc);
+  box-shadow: 0 4px 12px rgb(0 0 0 / 0.18);
+  pointer-events: none;
+  font-size: 14px;
+}
+
+.ring-bubble .ring-icon {
+  width: 32px;
+  height: 32px;
+}
+
+.ring-bubble span {
+  font-size: 10px;
+  opacity: 0.6;
+}
+
+.ring-bubble[hidden] {
+  display: none;
+}
+
+.icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 36px;
+}
+
+.icon-btn svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.icon-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}

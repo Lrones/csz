@@ -31,6 +31,7 @@ const editor = new Editor($('#canvas') as unknown as SVGSVGElement, $('#context-
     $('#p-exact').textContent = info.exact;
     $('#p-smiles').textContent = info.smiles;
     $('#p-note').textContent = info.note;
+    queueMicrotask(updateUndoButtons); // also fires while the editor is being constructed
   },
   onStatus: (text) => (statusEl.textContent = text),
   onElementUsed: (el, replacesLast) => {
@@ -117,11 +118,26 @@ function setRingSize(btn: HTMLButtonElement, n: number): void {
   btn.innerHTML = `${ringIcon(n, btn.dataset.ring === 'aromatic')}<span>${n}-Ring</span>`;
   if (btn.classList.contains('active')) editor.template = { kind: 'ring', n, aromatic: btn.dataset.ring === 'aromatic' };
 }
+const RING_HOLD_MS = 380;
+const RING_STEP_PX = 22;
+const ringBubble = document.createElement('div');
+ringBubble.className = 'ring-bubble';
+ringBubble.hidden = true;
+document.body.append(ringBubble);
+function showRingBubble(btn: HTMLButtonElement): void {
+  const r = btn.getBoundingClientRect();
+  ringBubble.innerHTML = `<span>▲</span>${ringIcon(Number(btn.dataset.n), btn.dataset.ring === 'aromatic')}<b>${btn.dataset.n}-Ring</b><span>▼</span>`;
+  ringBubble.hidden = false;
+  ringBubble.style.left = `${r.left + r.width / 2}px`;
+  ringBubble.style.top = `${r.top - 8}px`;
+}
 let hoveredRing: HTMLButtonElement | null = null;
 let ringDigit = { text: '', time: 0 };
 document.querySelectorAll<HTMLButtonElement>('[data-ring]').forEach((btn) => {
   setRingSize(btn, Number(btn.dataset.n));
+  let suppressUntil = 0;
   btn.addEventListener('click', () => {
+    if (performance.now() < suppressUntil) return;
     clearTemplates();
     btn.classList.add('active');
     editor.template = { kind: 'ring', n: Number(btn.dataset.n), aromatic: btn.dataset.ring === 'aromatic' };
@@ -134,6 +150,51 @@ document.querySelectorAll<HTMLButtonElement>('[data-ring]').forEach((btn) => {
   btn.addEventListener('mouseleave', () => {
     if (hoveredRing === btn) hoveredRing = null;
   });
+  // Touch and pen: press and hold, then drag up (larger) or down (smaller).
+  let hold: { id: number; timer: number; y: number; n: number; active: boolean } | null = null;
+  const endHold = () => {
+    if (!hold) return;
+    clearTimeout(hold.timer);
+    if (hold.active) {
+      btn.classList.remove('adjusting');
+      ringBubble.hidden = true;
+      btn.click();
+      // The browser may still send its own click for this press.
+      suppressUntil = performance.now() + 500;
+    }
+    hold = null;
+  };
+  btn.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'mouse') return;
+    const timer = window.setTimeout(() => {
+      if (!hold) return;
+      hold.active = true;
+      btn.classList.add('adjusting');
+      showRingBubble(btn);
+      navigator.vibrate?.(10);
+    }, RING_HOLD_MS);
+    hold = { id: e.pointerId, timer, y: e.clientY, n: Number(btn.dataset.n), active: false };
+    btn.setPointerCapture(e.pointerId);
+  });
+  btn.addEventListener('pointermove', (e) => {
+    if (!hold || e.pointerId !== hold.id) return;
+    if (!hold.active) {
+      if (Math.abs(e.clientY - hold.y) > 10) {
+        clearTimeout(hold.timer);
+        hold = null;
+      }
+      return;
+    }
+    e.preventDefault();
+    const n = hold.n + Math.round((hold.y - e.clientY) / RING_STEP_PX);
+    if (n !== Number(btn.dataset.n)) {
+      setRingSize(btn, n);
+      showRingBubble(btn);
+    }
+  });
+  btn.addEventListener('pointerup', endHold);
+  btn.addEventListener('pointercancel', endHold);
+  btn.addEventListener('contextmenu', (e) => e.preventDefault());
   btn.addEventListener(
     'wheel',
     (e) => {
@@ -343,7 +404,16 @@ fileInput.addEventListener('change', async () => {
   }
 });
 
+function updateUndoButtons(): void {
+  const u = document.querySelector<HTMLButtonElement>('[data-cmd=undo]');
+  const r = document.querySelector<HTMLButtonElement>('[data-cmd=redo]');
+  if (u) u.disabled = !editor.canUndo;
+  if (r) r.disabled = !editor.canRedo;
+}
+
 const commands: Record<string, () => void> = {
+  undo: () => editor.undo(),
+  redo: () => editor.redo(),
   new: () => editor.setMolecule(new Molecule()),
   open: () => fileInput.click(),
   save: () => download('structure.csz', editor.serialize(), 'application/json'),

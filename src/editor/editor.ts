@@ -187,6 +187,14 @@ export class Editor {
     this.emitChange();
   }
 
+  get canUndo(): boolean {
+    return this.historyIndex > 0;
+  }
+
+  get canRedo(): boolean {
+    return this.historyIndex < this.history.length - 1;
+  }
+
   undo(): void {
     if (this.historyIndex === 0) return;
     this.historyIndex--;

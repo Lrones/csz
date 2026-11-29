@@ -79,6 +79,7 @@ export class Editor {
     | { mode: 'pan'; last: { x: number; y: number } }
     | { mode: 'select'; points: Point[]; add: boolean }
     | null = null;
+  private longPress: { start: { x: number; y: number }; timer: number } | null = null;
   /** Selected atoms (select / lasso tools); a bond counts as selected when both its atoms are. */
   selection = new Set<number>();
   private preview: { mol: Molecule; bonds: number[] } | null = null;
@@ -441,6 +442,24 @@ export class Editor {
     this.closeMenu();
     this.svg.setPointerCapture(e.pointerId);
     const p = this.toModel(e);
+    if (e.pointerType !== 'mouse') {
+      // Touch / pen: there is no hover, so hit-test here; a long press opens the context menu.
+      this.setHover(this.hitTest(p));
+      window.clearTimeout(this.longPress?.timer);
+      const start = { x: e.clientX, y: e.clientY };
+      this.longPress = {
+        start,
+        timer: window.setTimeout(() => {
+          this.longPress = null;
+          if (!this.hitTest(p)) return;
+          this.gesture = null;
+          this.preview = null;
+          this.badge.hidden = true;
+          this.renderOverlay();
+          this.openMenuAt(p, start.x, start.y);
+        }, 550),
+      };
+    }
     if (e.button === 1 || (this.tool === 'move' && !this.hover) || (e.button === 0 && e.altKey)) {
       this.gesture = { mode: 'pan', last: { x: e.clientX, y: e.clientY } };
       return;
@@ -487,6 +506,10 @@ export class Editor {
 
   private onPointerMove(e: PointerEvent): void {
     const p = this.toModel(e);
+    if (this.longPress && Math.hypot(e.clientX - this.longPress.start.x, e.clientY - this.longPress.start.y) > 8) {
+      window.clearTimeout(this.longPress.timer);
+      this.longPress = null;
+    }
     this.cursor = p;
     const g = this.gesture;
     if (!g) {
@@ -559,6 +582,10 @@ export class Editor {
   }
 
   private onPointerUp(e: PointerEvent): void {
+    if (this.longPress) {
+      window.clearTimeout(this.longPress.timer);
+      this.longPress = null;
+    }
     const g = this.gesture;
     this.gesture = null;
     this.preview = null;
@@ -874,11 +901,17 @@ export class Editor {
 
   private onContextMenu(e: MouseEvent): void {
     e.preventDefault();
-    const h = this.hitTest(this.toModel(e));
+    // A touch long press opens the menu itself (some browsers also send contextmenu).
+    if (!this.menu.hidden) return;
+    this.openMenuAt(this.toModel(e), e.clientX, e.clientY);
+  }
+
+  private openMenuAt(p: Point, clientX: number, clientY: number): void {
+    const h = this.hitTest(p);
     if (!h) return this.closeMenu();
     const wrap = this.svg.parentElement!.getBoundingClientRect();
-    this.menu.style.left = `${e.clientX - wrap.left + 4}px`;
-    this.menu.style.top = `${e.clientY - wrap.top + 4}px`;
+    this.menu.style.left = `${Math.min(clientX - wrap.left + 4, wrap.width - 260)}px`;
+    this.menu.style.top = `${clientY - wrap.top + 4}px`;
     this.menu.hidden = false;
     if (h.type === 'atom') this.atomMenu(h.id);
     else if (h.type === 'bond') this.bondMenu(h.id);

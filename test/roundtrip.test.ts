@@ -189,11 +189,14 @@ describe('bold bonds and custom element colours', () => {
     const pts = poly(m);
     expect(Math.abs(pts[0][1] - pts[3][1])).toBeCloseTo(Math.max(style.boldWidth, style.lineWidth), 1);
     expect(parseCsz(serializeCsz(m)).molecule.bonds.get(bond.id)!.stereo).toBe('bold');
-    // With a neighbour at 120°, the end is cut along the neighbouring bond: both corners lie on its line.
+    // With a neighbour at 120°, the end is mitred: both corners lie on the neighbour's outline
+    // (half a line width from its centre), one on each side of it.
     const c = m.addAtom('C', -0.5, -0.866);
     m.addBond(a.id, c.id);
-    const k = style.bondLength;
-    for (const [x, y] of [poly(m)[0], poly(m)[3]]) expect(Math.abs(x * 0.866 - y * 0.5)).toBeLessThan(0.02 * k);
+    const side = (x: number, y: number) => x * 0.866 - y * 0.5;
+    const [p0, p3] = [poly(m)[0], poly(m)[3]];
+    for (const [x, y] of [p0, p3]) expect(Math.abs(side(x, y))).toBeCloseTo(style.lineWidth / 2, 2);
+    expect(Math.sign(side(p0[0], p0[1]))).not.toBe(Math.sign(side(p3[0], p3[1])));
   });
   it('uses custom element colours with element colours only', () => {
     setCustomElementColors({ O: '#00AA00', C: '#333399' });

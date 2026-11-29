@@ -307,15 +307,16 @@ function drawBond(ctx: Ctx, bond: Bond): void {
   if (bond.stereo === 'bold' && bond.order === 1) {
     // Bold bond: a filled band whose ends are cut along the adjacent bonds, so nothing sticks out.
     const w = Math.max(s.boldWidth, s.lineWidth) / 2;
-    const [a1, a2] = boldEnd(ctx, a, b, pa, ba ? null : bond.id, w);
-    const [b2, b1] = boldEnd(ctx, b, a, pb, bb ? null : bond.id, w);
+    const [a1, a2, am] = boldEnd(ctx, a, b, pa, ba ? null : bond.id, w);
+    const [b2, b1, bm] = boldEnd(ctx, b, a, pb, bb ? null : bond.id, w);
+    const extra = (q: Point | null) => (q ? [q] : []);
     const poly = (pts: Point[], fill: string) =>
       ctx.out.push(`<path d="M${pts.map((q) => `${fmt(q.x)} ${fmt(q.y)}`).join(' L')} Z" fill="${fill}"/>`);
-    if (ca === cb) poly([a1, b1, b2, a2], ca);
+    if (ca === cb) poly([a1, b1, ...extra(bm), b2, a2, ...extra(am)], ca);
     else {
       const mid = (p: Point, q: Point) => ({ x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 });
-      poly([a1, mid(a1, b1), mid(a2, b2), a2], ca);
-      poly([mid(a1, b1), b1, b2, mid(a2, b2)], cb);
+      poly([a1, mid(a1, b1), mid(a2, b2), a2, ...extra(am)], ca);
+      poly([mid(a1, b1), b1, ...extra(bm), b2, mid(a2, b2)], cb);
     }
     return;
   }
@@ -600,10 +601,9 @@ function drawAnnotations(ctx: Ctx): void {
 
 /**
  * The two corners of a bold bond at atom `at` (end point p, other atom `to`): [left, right] of
- * the direction into the bond. Each side is cut along the neighbouring bond on that side (or the
- * nearest neighbour), so the band ends flush with the adjacent lines; plain square end otherwise.
+ * the direction into the bond, mitred with the adjacent bond; plain square end without one.
  */
-function boldEnd(ctx: Ctx, at: Atom, to: Atom, p: Point, bondId: number | null, w: number): [Point, Point] {
+function boldEnd(ctx: Ctx, at: Atom, to: Atom, p: Point, bondId: number | null, w: number): [Point, Point, Point | null] {
   const p0 = ctx.pos(at);
   const q0 = ctx.pos(to);
   const l = Math.hypot(q0.x - p0.x, q0.y - p0.y) || 1;
@@ -622,16 +622,29 @@ function boldEnd(ctx: Ctx, at: Atom, to: Atom, p: Point, bondId: number | null, 
   }
   // Most acute neighbour on a side (largest u·d).
   const closest = (list: Point[]) => list.reduce<Point | null>((best, d) => (!best || d.x * u.x + d.y * u.y > best.x * u.x + best.y * u.y ? d : best), null);
+  // Mitre joint with the neighbouring line (half width h): the band's edge on a side meets the
+  // facing edge of the neighbour on that side, or the far edge of the neighbour on the other
+  // side, so the joint shows one inner and one outer corner like two normal bonds.
+  const h = ctx.o.style.lineWidth / 2;
+  // The outer corner can lie beyond where the neighbouring line ends; the outline then runs
+  // along that line's outer edge from the atom to the corner (extra point).
+  let extraPoint: Point | null = null;
   const corner = (side: 1 | -1): Point => {
     const own = closest(dirs.filter((x) => Math.sign(cross(u, x)) === Math.sign(cross(u, n)) * side));
     const d = own ?? closest(dirs);
     let t = 0;
-    if (d) t = Math.max(-2 * w, Math.min(2 * w, (-side * w * cross(n, d)) / cross(u, d)));
-    // On the side away from the neighbour the corner never reaches back past the atom (no spike).
-    if (!own) t = Math.max(t, 0);
+    if (d) {
+      const m = { x: -d.y, y: d.x };
+      const facing = Math.sign(m.x * u.x + m.y * u.y) || 1;
+      const tau = own ? facing : -facing;
+      t = Math.max(-4 * w, Math.min(4 * w, (-tau * h - side * w * cross(n, d)) / cross(u, d)));
+      if (!own && t > 0) extraPoint = { x: p.x + tau * m.x * h, y: p.y + tau * m.y * h };
+    }
     return { x: p.x + side * n.x * w + t * u.x, y: p.y + side * n.y * w + t * u.y };
   };
-  return [corner(1), corner(-1)];
+  const left = corner(1);
+  const right = corner(-1);
+  return [left, right, extraPoint];
 }
 
 /** Renders the molecule body (no <svg> wrapper) in pt coordinates: model (x, y) -> (x, y) * bondLength. */

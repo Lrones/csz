@@ -35,6 +35,8 @@ export const HOTKEYS: HotkeyGroup[] = [
       { keys: ['W'], action: 'Wedge (again: flip direction)' },
       { keys: ['H'], action: 'Hashed wedge (again: flip direction)' },
       { keys: ['D'], action: 'Dative bond (again: flip direction)' },
+      { keys: ['-'], action: 'Dashed bond (hydrogen bond, partial bond)' },
+      { keys: ['.'], action: 'Dotted bond' },
       { keys: ['F'], action: 'Flip direction' },
       { keys: ['Del'], action: 'Delete bond (or η bond)' },
       { keys: ['Right-click'], action: 'Bond menu' },

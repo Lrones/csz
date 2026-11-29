@@ -25,7 +25,8 @@ export function toMolfileV3000(mol: Molecule, title = ''): string {
   }
   let bondNo = 0;
   for (const b of mol.bonds.values()) {
-    const type = b.kind === 'dative' ? 9 : b.order;
+    // 9 = coordination, 10 = hydrogen bond (used for dashed and dotted bonds).
+    const type = b.kind === 'dative' ? 9 : b.kind === 'dashed' || b.kind === 'dotted' ? 10 : b.order;
     let line = `M  V30 ${++bondNo} ${type} ${index.get(b.a)} ${index.get(b.b)}`;
     const cfg = STEREO_TO_CFG[b.stereo];
     if (cfg && b.kind === 'covalent') line += ` CFG=${cfg}`;
@@ -149,6 +150,7 @@ export function fromMolfileV3000(text: string): Molecule {
     if (!ids.has(r.a) || !ids.has(r.b)) continue;
     const stereo: BondStereo = r.cfg === 1 ? 'wedge' : r.cfg === 3 ? 'hash' : r.cfg === 2 ? 'wavy' : 'none';
     if (r.type === 9) mol.addBond(ids.get(r.a)!, ids.get(r.b)!, 1, { kind: 'dative' });
+    else if (r.type === 10) mol.addBond(ids.get(r.a)!, ids.get(r.b)!, 1, { kind: 'dashed' });
     else {
       const order = (r.type >= 1 && r.type <= 3 ? r.type : 1) as BondOrder;
       mol.addBond(ids.get(r.a)!, ids.get(r.b)!, order, { stereo });

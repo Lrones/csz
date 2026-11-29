@@ -5,8 +5,12 @@
 
 export type BondOrder = 1 | 2 | 3;
 export type BondStereo = 'none' | 'wedge' | 'hash' | 'wavy';
-/** 'dative': coordination bond, drawn from donor (a) to acceptor (b). */
-export type BondKind = 'covalent' | 'dative';
+/**
+ * 'dative': coordination bond, drawn from donor (a) to acceptor (b).
+ * 'dashed' / 'dotted': non-covalent or partial bond (hydrogen bond, bond forming or breaking
+ * in a transition state). Neither counts towards valence.
+ */
+export type BondKind = 'covalent' | 'dative' | 'dashed' | 'dotted';
 /**
  * Bond colouring with element colours: 'no' = black, 'half' = the atom's half of the bond in its
  * element colour, 'full' = the whole bond in the atom's colour.

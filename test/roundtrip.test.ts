@@ -139,3 +139,35 @@ describe('wedges and bond colours', () => {
     expect(back.bonds.get(bond.id)!.colored).toBe('no');
   });
 });
+
+import { implicitHydrogens } from '../src/model/chemistry';
+import { analyse } from '../src/chem/rdkit';
+
+describe('dashed and dotted bonds', () => {
+  /** Water dimer: O–H···O hydrogen bond. */
+  function dimer(kind: 'dashed' | 'dotted'): { m: Molecule; hb: number } {
+    const m = new Molecule();
+    const o1 = m.addAtom('O', 0, 0);
+    const h = m.addAtom('H', 1, 0);
+    const o2 = m.addAtom('O', 2, 0);
+    m.addBond(o1.id, h.id);
+    const hb = m.addBond(h.id, o2.id, 1, { kind });
+    return { m, hb: hb.id };
+  }
+  it('do not count towards valence and are not part of the SMILES', async () => {
+    const { m } = dimer('dashed');
+    expect(formula(m).formula).toBe('H4O2');
+    expect([...m.atoms.values()].map((a) => implicitHydrogens(m, a))).toEqual([1, 0, 2]);
+    expect((await analyse(m))!.smiles).toBe('O.[H]O');
+  });
+  it('render as dashes or dots and survive .csz; MOL keeps them as hydrogen bonds', () => {
+    const style = STYLES[0];
+    for (const kind of ['dashed', 'dotted'] as const) {
+      const { m, hb } = dimer(kind);
+      expect(renderSvgDocument(m, { style, colors: 'mono', dativeArrows: true })).toContain('stroke-dasharray');
+      expect(parseCsz(serializeCsz(m)).molecule.bonds.get(hb)!.kind).toBe(kind);
+      const back = fromMolfileV3000(toMolfileV3000(m));
+      expect([...back.bonds.values()].map((b) => b.kind).sort()).toEqual(['covalent', 'dashed']);
+    }
+  });
+});

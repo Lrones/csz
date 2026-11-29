@@ -4,7 +4,8 @@ import type { Atom, Molecule } from './molecule';
 
 /**
  * Sum of bond orders that count towards the atom's own valence.
- * - A dative bond counts for neither partner (NH3 stays NH3 in H3N->Pt).
+ * - A dative bond counts for neither partner (NH3 stays NH3 in H3N->Pt), nor does a dashed or
+ *   dotted bond (hydrogen bond, partial bond).
  * - An η^n attachment counts 1 for an atom drawn without a multiple bond, so the π system
  *   comes out right however it is drawn: Cp with a circle or Kekulé lines is C5H5 either way,
  *   η2-ethylene drawn as C=C stays CH2=CH2, η3-allyl is C3H5.

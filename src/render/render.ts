@@ -155,8 +155,8 @@ function bondColor(ctx: Ctx, atom: Atom, bond?: Bond, other?: Atom): string {
 }
 
 /** Line from p to q; split into two colour halves when the end colours differ. */
-function line(ctx: Ctx, p: Point, q: Point, cp: string, cq: string, width = ctx.o.style.lineWidth): void {
-  const attrs = `stroke-width="${fmt(width)}" stroke-linecap="round"`;
+function line(ctx: Ctx, p: Point, q: Point, cp: string, cq: string, width = ctx.o.style.lineWidth, dash = ''): void {
+  const attrs = `stroke-width="${fmt(width)}" stroke-linecap="${dash ? 'butt' : 'round'}"${dash}`;
   if (cp === cq) {
     ctx.out.push(`<line x1="${fmt(p.x)}" y1="${fmt(p.y)}" x2="${fmt(q.x)}" y2="${fmt(q.y)}" stroke="${cp}" ${attrs}/>`);
     return;
@@ -231,6 +231,23 @@ function drawBond(ctx: Ctx, bond: Bond): void {
   const nx = -uy;
   const ny = ux;
   const d = s.bondSpacing * s.bondLength;
+
+  if (bond.kind === 'dashed' || bond.kind === 'dotted') {
+    // Dashes start and end with a full dash; dots are round dots of line width.
+    const l = Math.hypot(pb.x - pa.x, pb.y - pa.y);
+    if (bond.kind === 'dashed') {
+      // At least two dashes, even on a short bond between two labels.
+      const dashLen = Math.min(s.lineWidth * 4, l / 2.7);
+      const n = Math.max(2, Math.round((l + dashLen * 0.7) / (dashLen * 1.7)));
+      const gap = (l - n * dashLen) / (n - 1);
+      return line(ctx, pa, pb, ca, cb, s.lineWidth, ` stroke-dasharray="${fmt(dashLen)} ${fmt(Math.max(gap, 0.1))}"`);
+    }
+    const n = Math.max(2, Math.round(l / (s.lineWidth * 3)));
+    const step = l / n;
+    return void ctx.out.push(
+      `<line x1="${fmt(pa.x)}" y1="${fmt(pa.y)}" x2="${fmt(pb.x)}" y2="${fmt(pb.y)}" stroke="${ca}" stroke-width="${fmt(s.lineWidth * 1.3)}" stroke-linecap="round" stroke-dasharray="0 ${fmt(step)}"/>`,
+    );
+  }
 
   if (bond.kind === 'dative') {
     if (!o.dativeArrows) return line(ctx, pa, pb, ca, cb);

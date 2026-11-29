@@ -107,7 +107,9 @@ export async function expandAbbreviations(mol: Molecule): Promise<Molecule> {
 export async function analyse(mol: Molecule): Promise<Analysis | null> {
   if (mol.atoms.size === 0) return { smiles: '', atomCip: new Map(), bondCip: new Map() };
   const R = await loadRDKit();
-  const full = await expandAbbreviations(mol);
+  const full = (await expandAbbreviations(mol)).clone();
+  // Dashed / dotted bonds (hydrogen bonds, partial bonds) are not part of the structure.
+  for (const b of [...full.bonds.values()]) if (b.kind === 'dashed' || b.kind === 'dotted') full.removeBond(b.id);
   const rd = R.get_mol(toMolfileV3000(full));
   if (!rd) return null;
   try {

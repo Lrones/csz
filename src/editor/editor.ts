@@ -5,6 +5,7 @@ import { isElementSymbol } from '../model/elements';
 import { Molecule, dist, distToSegment, type Atom, type BondOrder, type Point } from '../model/molecule';
 import { renderBody } from '../render/render';
 import { styleById, type DrawingStyle } from '../render/style';
+import { eraseAlong, eraseAt, removeBondTidy } from './erase';
 import { ElementKeys } from './keys';
 import {
   addRing,
@@ -52,6 +53,7 @@ export class Editor {
   private view = { ox: -6, oy: -5, s: PX_PER_BOND };
   private gesture:
     | { mode: 'stroke'; points: Point[] }
+    | { mode: 'erase'; last: Point; changed: boolean }
     | { mode: 'drag'; atoms: number[]; last: Point; moved: boolean }
     | { mode: 'pan'; last: { x: number; y: number } }
     | null = null;
@@ -361,6 +363,13 @@ export class Editor {
       this.gesture = { mode: 'drag', atoms, last: p, moved: false };
       return;
     }
+    if (this.tool === 'erase') {
+      // The eraser removes everything it touches while the button is held.
+      const changed = eraseAt(this.mol, p);
+      this.gesture = { mode: 'erase', last: p, changed };
+      if (changed) this.afterErase();
+      return;
+    }
     this.gesture = { mode: 'stroke', points: [p] };
   }
 
@@ -370,6 +379,14 @@ export class Editor {
     const g = this.gesture;
     if (!g) {
       this.setHover(this.hitTest(p));
+      return;
+    }
+    if (g.mode === 'erase') {
+      if (eraseAlong(this.mol, g.last, p)) {
+        g.changed = true;
+        this.afterErase();
+      }
+      g.last = p;
       return;
     }
     if (g.mode === 'pan') {
@@ -402,6 +419,11 @@ export class Editor {
       return;
     }
     if (g.mode === 'pan') return;
+    if (g.mode === 'erase') {
+      if (g.changed) this.commit();
+      this.setHover(this.hitTest(p));
+      return;
+    }
     const pts = g.points;
     const length = pts.reduce((s, q, i) => (i ? s + dist(pts[i - 1], q) : 0), 0);
     if (length < 0.3) this.click(pts[0]);
@@ -524,17 +546,16 @@ export class Editor {
     if (a.isotope) a.isotope = undefined;
   }
 
+  /** Live redraw while erasing; the undo step is recorded once when the button is released. */
+  private afterErase(): void {
+    this.hover = null;
+    this.render();
+  }
+
   private deleteItem(h: NonNullable<Hover>): void {
     if (h.type === 'atom') this.mol.removeAtom(h.id);
-    else if (h.type === 'bond') {
-      const b = this.mol.bonds.get(h.id)!;
-      this.mol.removeBond(h.id);
-      // Remove carbons left without any connection.
-      for (const id of [b.a, b.b]) {
-        const a = this.mol.atoms.get(id);
-        if (a && a.el === 'C' && !a.charge && this.mol.bondsOf(id).length === 0 && this.mol.hapticsOf(id).length === 0) this.mol.removeAtom(id);
-      }
-    } else this.mol.haptics.delete(h.id);
+    else if (h.type === 'bond') removeBondTidy(this.mol, h.id);
+    else this.mol.haptics.delete(h.id);
     this.hover = null;
     this.commit();
   }

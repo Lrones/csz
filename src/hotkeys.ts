@@ -52,6 +52,7 @@ export const HOTKEYS: HotkeyGroup[] = [
       { keys: ['Metal → ring'], action: 'η bond' },
       { keys: ['Click atom'], action: 'New bond in the free direction' },
       { keys: ['Click bond'], action: 'Cycle single → double → triple' },
+      { keys: ['Click wedge / hash'], action: 'Flip its direction (style stays)' },
       { keys: ['Double tool', 'Click double bond'], action: 'Second line: one side → centred → other side' },
     ],
   },

@@ -569,7 +569,11 @@ export class Editor {
       applyBondTool(bond, this.bondTool);
     } else if (h?.type === 'bond') {
       const b = this.mol.bonds.get(h.id)!;
-      if (this.bondTool === 'single') {
+      const stereoTool = this.bondTool === 'single' || this.bondTool === 'wedge' || this.bondTool === 'hash';
+      if (b.stereo !== 'none' && stereoTool) {
+        // Clicking a wedge or hashed wedge flips its direction and keeps its style.
+        [b.a, b.b] = [b.b, b.a];
+      } else if (this.bondTool === 'single') {
         b.stereo = 'none';
         b.kind = 'covalent';
         b.order = ((b.order % 3) + 1) as BondOrder;

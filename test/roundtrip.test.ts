@@ -1,0 +1,74 @@
+import { describe, expect, it } from 'vitest';
+import { parseCsz, serializeCsz } from '../src/io/csz';
+import { fromMolfileV3000, toMolfileV3000 } from '../src/io/molfile';
+import { cszMetadata, extractCszFromSvg } from '../src/io/svg-embed';
+import { Molecule } from '../src/model/molecule';
+import { formula } from '../src/model/chemistry';
+import { renderSvgDocument } from '../src/render/render';
+import { STYLES } from '../src/render/style';
+import { addRing } from '../src/editor/sketch';
+
+/** A drawing that exercises every model feature: charge, isotope, partial charge, stereo, dative, η5. */
+function sample(): Molecule {
+  const m = new Molecule();
+  const fe = m.addAtom('Fe', 3, 0, { charge: 1 });
+  const ring = addRing(m, 5, { center: { x: 3, y: -1.6 } });
+  m.addHaptic(fe.id, ring.map((a) => a.id));
+  const c1 = m.addAtom('C', 0, 0, { isotope: 13 });
+  const c2 = m.addAtom('C', 0.87, 0.5);
+  const o = m.addAtom('O', -0.87, 0.5, { partial: 'δ−' });
+  const n = m.addAtom('N', 1.8, 0.4);
+  m.addBond(c1.id, c2.id, 1, { stereo: 'wedge' });
+  m.addBond(c1.id, o.id, 2);
+  m.addBond(c2.id, n.id);
+  m.addBond(n.id, fe.id, 1, { kind: 'dative' });
+  return m;
+}
+
+/** Order-independent description of the structure. */
+function signature(m: Molecule): string[] {
+  const atom = (id: number) => {
+    const a = m.atom(id);
+    return `${a.isotope ?? ''}${a.el}${a.charge || ''}`;
+  };
+  const bonds = [...m.bonds.values()].map((b) => `${atom(b.a)}-${b.order}${b.kind}${b.stereo}-${atom(b.b)}`);
+  const haptics = [...m.haptics.values()].map((h) => `${atom(h.metal)}:eta${h.atoms.length}`);
+  return [...bonds, ...haptics].sort();
+}
+
+describe('.csz round-trip', () => {
+  it('keeps every atom and bond property', () => {
+    const m = sample();
+    const { molecule, settings } = parseCsz(serializeCsz(m, { style: 'acs' }));
+    expect(settings).toEqual({ style: 'acs' });
+    expect(serializeCsz(molecule)).toBe(serializeCsz(m));
+  });
+  it('rejects foreign JSON', () => {
+    expect(() => parseCsz('{"format":"other"}')).toThrow();
+  });
+});
+
+describe('Molfile V3000 round-trip', () => {
+  it('keeps structure, dative and η bonds, isotopes, charges and stereo', () => {
+    const m = sample();
+    const back = fromMolfileV3000(toMolfileV3000(m));
+    expect(signature(back)).toEqual(signature(m));
+    expect(formula(back).formula).toBe(formula(m).formula);
+    // Coordinates survive (normalised to bond length 1, same orientation).
+    const a = [...m.atoms.values()][0];
+    const b = [...back.atoms.values()][0];
+    expect(b.x).toBeCloseTo(a.x * 1, 1);
+    expect(b.y).toBeCloseTo(a.y * 1, 1);
+  });
+});
+
+describe('SVG export with embedded CSZ', () => {
+  it('reopens the exact drawing from the SVG', () => {
+    const m = sample();
+    const json = serializeCsz(m);
+    const svg = renderSvgDocument(m, { style: STYLES[0], colors: 'jmol', dativeArrows: true }, cszMetadata(json));
+    expect(svg).toContain('<svg');
+    expect(extractCszFromSvg(svg)).toBe(json);
+    expect(extractCszFromSvg('<svg></svg>')).toBeNull();
+  });
+});

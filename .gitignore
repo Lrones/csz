@@ -36,3 +36,4 @@ test-results/
 
 # Never commit user drawings used for local testing
 *.private.*
+dist-single/

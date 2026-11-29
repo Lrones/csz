@@ -1,0 +1,194 @@
+/**
+ * CSZ document model. Coordinates are in units of the standard bond length
+ * (1 = one bond), y pointing down like the screen. Journal styles scale this on output.
+ */
+
+export type BondOrder = 1 | 2 | 3;
+export type BondStereo = 'none' | 'wedge' | 'hash' | 'wavy';
+/** 'dative': coordination bond, drawn from donor (a) to acceptor (b). */
+export type BondKind = 'covalent' | 'dative';
+
+export interface Atom {
+  id: number;
+  el: string;
+  x: number;
+  y: number;
+  charge: number;
+  /** Mass number for isotope labels, undefined = natural abundance. */
+  isotope?: number;
+  /** Partial charge label, e.g. 'δ+' or 'δ−'. Purely annotative. */
+  partial?: 'δ+' | 'δ−';
+  /** Explicit hydrogen count overriding the automatic one. */
+  hCount?: number;
+}
+
+export interface Bond {
+  id: number;
+  a: number;
+  b: number;
+  order: BondOrder;
+  kind: BondKind;
+  /** Stereo bond; narrow end at atom a. */
+  stereo: BondStereo;
+}
+
+/** Multicentre η^n bond from a metal to a π system (e.g. Cp in ferrocene). */
+export interface Haptic {
+  id: number;
+  metal: number;
+  atoms: number[];
+}
+
+export interface Point {
+  x: number;
+  y: number;
+}
+
+export class Molecule {
+  atoms = new Map<number, Atom>();
+  bonds = new Map<number, Bond>();
+  haptics = new Map<number, Haptic>();
+  private nextId = 1;
+
+  newId(): number {
+    return this.nextId++;
+  }
+
+  addAtom(el: string, x: number, y: number, extra: Partial<Atom> = {}): Atom {
+    const atom: Atom = { id: this.newId(), el, x, y, charge: 0, ...extra };
+    this.atoms.set(atom.id, atom);
+    return atom;
+  }
+
+  addBond(a: number, b: number, order: BondOrder = 1, extra: Partial<Bond> = {}): Bond {
+    const existing = this.bondBetween(a, b);
+    if (existing) return existing;
+    const bond: Bond = { id: this.newId(), a, b, order, kind: 'covalent', stereo: 'none', ...extra };
+    this.bonds.set(bond.id, bond);
+    return bond;
+  }
+
+  addHaptic(metal: number, atoms: number[]): Haptic {
+    const h: Haptic = { id: this.newId(), metal, atoms: [...atoms] };
+    this.haptics.set(h.id, h);
+    return h;
+  }
+
+  removeAtom(id: number): void {
+    this.atoms.delete(id);
+    for (const b of [...this.bonds.values()]) if (b.a === id || b.b === id) this.bonds.delete(b.id);
+    for (const h of [...this.haptics.values()]) {
+      if (h.metal === id) this.haptics.delete(h.id);
+      else if (h.atoms.includes(id)) {
+        h.atoms = h.atoms.filter((x) => x !== id);
+        if (h.atoms.length < 2) this.haptics.delete(h.id);
+      }
+    }
+  }
+
+  removeBond(id: number): void {
+    this.bonds.delete(id);
+  }
+
+  bondBetween(a: number, b: number): Bond | undefined {
+    for (const bond of this.bonds.values()) {
+      if ((bond.a === a && bond.b === b) || (bond.a === b && bond.b === a)) return bond;
+    }
+    return undefined;
+  }
+
+  bondsOf(id: number): Bond[] {
+    return [...this.bonds.values()].filter((b) => b.a === id || b.b === id);
+  }
+
+  neighbors(id: number): Atom[] {
+    return this.bondsOf(id).map((b) => this.atoms.get(b.a === id ? b.b : b.a)!);
+  }
+
+  hapticsOf(id: number): Haptic[] {
+    return [...this.haptics.values()].filter((h) => h.atoms.includes(id));
+  }
+
+  atom(id: number): Atom {
+    const a = this.atoms.get(id);
+    if (!a) throw new Error(`no atom ${id}`);
+    return a;
+  }
+
+  clone(): Molecule {
+    const m = new Molecule();
+    for (const a of this.atoms.values()) m.atoms.set(a.id, { ...a });
+    for (const b of this.bonds.values()) m.bonds.set(b.id, { ...b });
+    for (const h of this.haptics.values()) m.haptics.set(h.id, { ...h, atoms: [...h.atoms] });
+    m.nextId = this.nextId;
+    return m;
+  }
+
+  /** Ensures newly created ids never collide after loading external data. */
+  syncNextId(): void {
+    let max = 0;
+    for (const map of [this.atoms, this.bonds, this.haptics]) for (const k of map.keys()) max = Math.max(max, k);
+    this.nextId = max + 1;
+  }
+
+  /** Centroid of a set of atoms. */
+  centroid(ids: number[]): Point {
+    let x = 0;
+    let y = 0;
+    for (const id of ids) {
+      const a = this.atom(id);
+      x += a.x;
+      y += a.y;
+    }
+    return { x: x / ids.length, y: y / ids.length };
+  }
+
+  /** Smallest set of smallest rings (simple approach: shortest cycle through each bond). */
+  rings(): number[][] {
+    const rings: number[][] = [];
+    const seen = new Set<string>();
+    for (const bond of this.bonds.values()) {
+      const path = this.shortestPath(bond.b, bond.a, bond.id);
+      if (!path || path.length > 12) continue;
+      const key = [...path].sort((p, q) => p - q).join(',');
+      if (seen.has(key)) continue;
+      seen.add(key);
+      rings.push(path);
+    }
+    return rings;
+  }
+
+  private shortestPath(from: number, to: number, skipBond: number): number[] | null {
+    const prev = new Map<number, number>([[from, -1]]);
+    const queue = [from];
+    while (queue.length) {
+      const cur = queue.shift()!;
+      if (cur === to) break;
+      for (const b of this.bondsOf(cur)) {
+        if (b.id === skipBond) continue;
+        const nb = b.a === cur ? b.b : b.a;
+        if (!prev.has(nb)) {
+          prev.set(nb, cur);
+          queue.push(nb);
+        }
+      }
+    }
+    if (!prev.has(to)) return null;
+    const path: number[] = [];
+    for (let c = to; c !== -1; c = prev.get(c)!) path.push(c);
+    return path;
+  }
+}
+
+export function dist(p: Point, q: Point): number {
+  return Math.hypot(p.x - q.x, p.y - q.y);
+}
+
+export function distToSegment(p: Point, a: Point, b: Point): number {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const len2 = dx * dx + dy * dy;
+  if (len2 === 0) return dist(p, a);
+  const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / len2));
+  return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy));
+}

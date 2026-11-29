@@ -1,0 +1,73 @@
+import { Molecule, type Atom, type Bond, type Haptic } from '../model/molecule';
+
+/**
+ * The .csz format: plain JSON, the source of truth for every drawing.
+ * Version 0 is the prototype schema and may still change before 1.0.
+ */
+export const CSZ_FORMAT = 'csz';
+export const CSZ_VERSION = 0;
+
+export interface CszDocument {
+  format: typeof CSZ_FORMAT;
+  version: number;
+  molecule: {
+    atoms: Atom[];
+    bonds: Bond[];
+    haptics: Haptic[];
+  };
+  /** Free-form view settings (style, colour scheme...). */
+  settings?: Record<string, unknown>;
+}
+
+const round = (v: number) => Math.round(v * 1e4) / 1e4;
+
+/** Canonical key order so that saved files diff cleanly. Optional fields are omitted when unset. */
+function atomOut(a: Atom): Atom {
+  const out: Atom = { id: a.id, el: a.el, x: round(a.x), y: round(a.y), charge: a.charge ?? 0 };
+  if (a.isotope !== undefined) out.isotope = a.isotope;
+  if (a.partial !== undefined) out.partial = a.partial;
+  if (a.hCount !== undefined) out.hCount = a.hCount;
+  return out;
+}
+
+function bondOut(b: Bond): Bond {
+  return { id: b.id, a: b.a, b: b.b, order: b.order ?? 1, kind: b.kind ?? 'covalent', stereo: b.stereo ?? 'none' };
+}
+
+export function toCsz(mol: Molecule, settings?: Record<string, unknown>): CszDocument {
+  return {
+    format: CSZ_FORMAT,
+    version: CSZ_VERSION,
+    molecule: {
+      atoms: [...mol.atoms.values()].map(atomOut),
+      bonds: [...mol.bonds.values()].map(bondOut),
+      haptics: [...mol.haptics.values()].map((h) => ({ id: h.id, metal: h.metal, atoms: [...h.atoms] })),
+    },
+    ...(settings ? { settings } : {}),
+  };
+}
+
+export function serializeCsz(mol: Molecule, settings?: Record<string, unknown>): string {
+  return JSON.stringify(toCsz(mol, settings), null, 1);
+}
+
+export function parseCsz(text: string): { molecule: Molecule; settings?: Record<string, unknown> } {
+  const doc = JSON.parse(text) as CszDocument;
+  if (doc.format !== CSZ_FORMAT) throw new Error('Not a CSZ document');
+  if (doc.version > CSZ_VERSION) throw new Error(`CSZ version ${doc.version} is newer than this app supports`);
+  const mol = new Molecule();
+  for (const a of doc.molecule.atoms) {
+    if (typeof a.id !== 'number' || typeof a.el !== 'string') throw new Error('Invalid atom');
+    mol.atoms.set(a.id, atomOut(a));
+  }
+  for (const b of doc.molecule.bonds) {
+    if (!mol.atoms.has(b.a) || !mol.atoms.has(b.b)) throw new Error('Bond refers to a missing atom');
+    mol.bonds.set(b.id, bondOut(b));
+  }
+  for (const h of doc.molecule.haptics ?? []) {
+    if (!mol.atoms.has(h.metal) || !h.atoms.every((x) => mol.atoms.has(x))) throw new Error('Invalid haptic bond');
+    mol.haptics.set(h.id, { id: h.id, metal: h.metal, atoms: [...h.atoms] });
+  }
+  mol.syncNextId();
+  return { molecule: mol, settings: doc.settings };
+}

@@ -1,0 +1,719 @@
+import { analyse, isRDKitLoaded, loadRDKit } from '../chem/rdkit';
+import { parseCsz, serializeCsz } from '../io/csz';
+import { formula, implicitHydrogens } from '../model/chemistry';
+import { isElementSymbol } from '../model/elements';
+import { Molecule, dist, distToSegment, type Atom, type BondOrder, type Point } from '../model/molecule';
+import { renderBody } from '../render/render';
+import { styleById, type DrawingStyle } from '../render/style';
+import { ElementKeys } from './keys';
+import {
+  addRing,
+  applyBondTool,
+  applyStroke,
+  freeDirection,
+  nearestAtom,
+  nearestBond,
+  type BondTool,
+} from './sketch';
+
+export type Tool = 'draw' | 'move' | 'erase';
+export type Template = { kind: 'bond' } | { kind: 'ring'; n: number; aromatic: boolean } | { kind: 'element'; el: string };
+type Hover = { type: 'atom'; id: number } | { type: 'bond'; id: number } | { type: 'haptic'; id: number } | null;
+
+export interface ViewSettings {
+  style: string;
+  colors: 'mono' | 'jmol';
+  dativeArrows: boolean;
+  showCip: boolean;
+}
+
+export interface EditorCallbacks {
+  onChange?: (info: { formula: string; mw: string; exact: string; smiles: string; note: string }) => void;
+  onStatus?: (text: string) => void;
+}
+
+const PX_PER_BOND = 44;
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+export class Editor {
+  mol = new Molecule();
+  tool: Tool = 'draw';
+  bondTool: BondTool = 'single';
+  template: Template = { kind: 'bond' };
+  settings: ViewSettings = { style: 'acs', colors: 'mono', dativeArrows: true, showCip: true };
+
+  private history: string[] = [serializeCsz(this.mol)];
+  private historyIndex = 0;
+  private hover: Hover = null;
+  private cursor: Point = { x: 0, y: 0 };
+  private keys = new ElementKeys();
+  /** Atom that received the last element key (target of a two-letter upgrade). */
+  private keyTarget: number | null = null;
+  private view = { ox: -6, oy: -5, s: PX_PER_BOND };
+  private gesture:
+    | { mode: 'stroke'; points: Point[] }
+    | { mode: 'drag'; atoms: number[]; last: Point; moved: boolean }
+    | { mode: 'pan'; last: { x: number; y: number } }
+    | null = null;
+  private atomCip = new Map<number, string>();
+  private bondCip = new Map<number, string>();
+  private smiles = '';
+  private note = '';
+  private analysisTimer: number | undefined;
+  private analysisSeq = 0;
+  private bodyLayer: SVGGElement;
+  private overlayLayer: SVGGElement;
+  private underLayer: SVGGElement;
+
+  constructor(
+    private readonly svg: SVGSVGElement,
+    private readonly menu: HTMLElement,
+    private readonly cb: EditorCallbacks = {},
+  ) {
+    this.underLayer = this.layer();
+    this.bodyLayer = this.layer();
+    this.overlayLayer = this.layer();
+    svg.addEventListener('pointerdown', (e) => this.onPointerDown(e));
+    svg.addEventListener('pointermove', (e) => this.onPointerMove(e));
+    svg.addEventListener('pointerup', (e) => this.onPointerUp(e));
+    svg.addEventListener('pointerleave', () => this.setHover(null));
+    svg.addEventListener('wheel', (e) => this.onWheel(e), { passive: false });
+    svg.addEventListener('contextmenu', (e) => this.onContextMenu(e));
+    window.addEventListener('keydown', (e) => this.onKey(e));
+    window.addEventListener('resize', () => this.render());
+    document.addEventListener('pointerdown', (e) => {
+      if (!this.menu.hidden && !this.menu.contains(e.target as Node)) this.closeMenu();
+    });
+    this.render();
+    this.emitChange();
+  }
+
+  private layer(): SVGGElement {
+    const g = document.createElementNS(SVG_NS, 'g');
+    this.svg.appendChild(g);
+    return g;
+  }
+
+  get style(): DrawingStyle {
+    return styleById(this.settings.style);
+  }
+
+  // ---------------------------------------------------------------- document
+
+  setMolecule(mol: Molecule, fit = true): void {
+    this.mol = mol;
+    this.commit();
+    if (fit) this.fit();
+  }
+
+  /** Adds a molecule next to the current drawing. */
+  insert(other: Molecule): void {
+    if (this.mol.atoms.size === 0) return this.setMolecule(other);
+    let maxX = -Infinity;
+    let minY = Infinity;
+    for (const a of this.mol.atoms.values()) {
+      maxX = Math.max(maxX, a.x);
+      minY = Math.min(minY, a.y);
+    }
+    let oMinX = Infinity;
+    let oMinY = Infinity;
+    for (const a of other.atoms.values()) {
+      oMinX = Math.min(oMinX, a.x);
+      oMinY = Math.min(oMinY, a.y);
+    }
+    const map = new Map<number, number>();
+    for (const a of other.atoms.values()) {
+      const n = this.mol.addAtom(a.el, a.x - oMinX + maxX + 2, a.y - oMinY + minY, {
+        charge: a.charge,
+        isotope: a.isotope,
+        partial: a.partial,
+        hCount: a.hCount,
+      });
+      map.set(a.id, n.id);
+    }
+    for (const b of other.bonds.values()) this.mol.addBond(map.get(b.a)!, map.get(b.b)!, b.order, { kind: b.kind, stereo: b.stereo });
+    for (const h of other.haptics.values()) this.mol.addHaptic(map.get(h.metal)!, h.atoms.map((x) => map.get(x)!));
+    this.commit();
+    this.fit();
+  }
+
+  serialize(): string {
+    return serializeCsz(this.mol, { ...this.settings });
+  }
+
+  commit(): void {
+    const snap = serializeCsz(this.mol);
+    if (snap !== this.history[this.historyIndex]) {
+      this.history = this.history.slice(0, this.historyIndex + 1);
+      this.history.push(snap);
+      this.historyIndex++;
+    }
+    this.atomCip.clear();
+    this.bondCip.clear();
+    this.render();
+    this.emitChange();
+  }
+
+  undo(): void {
+    if (this.historyIndex === 0) return;
+    this.historyIndex--;
+    this.mol = parseCsz(this.history[this.historyIndex]).molecule;
+    this.afterHistory();
+  }
+
+  redo(): void {
+    if (this.historyIndex >= this.history.length - 1) return;
+    this.historyIndex++;
+    this.mol = parseCsz(this.history[this.historyIndex]).molecule;
+    this.afterHistory();
+  }
+
+  private afterHistory(): void {
+    this.hover = null;
+    this.atomCip.clear();
+    this.bondCip.clear();
+    this.render();
+    this.emitChange();
+  }
+
+  updateSettings(s: Partial<ViewSettings>): void {
+    this.settings = { ...this.settings, ...s };
+    this.render();
+  }
+
+  fit(): void {
+    const rect = this.svg.getBoundingClientRect();
+    const w = rect.width || 800;
+    const h = rect.height || 600;
+    if (this.mol.atoms.size === 0) {
+      this.view = { ox: -w / 2 / PX_PER_BOND, oy: -h / 2 / PX_PER_BOND, s: PX_PER_BOND };
+      return this.render();
+    }
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (const a of this.mol.atoms.values()) {
+      minX = Math.min(minX, a.x);
+      minY = Math.min(minY, a.y);
+      maxX = Math.max(maxX, a.x);
+      maxY = Math.max(maxY, a.y);
+    }
+    const s = Math.min(PX_PER_BOND * 1.4, (w - 80) / (maxX - minX + 1.5), (h - 80) / (maxY - minY + 1.5));
+    this.view = { s, ox: (minX + maxX) / 2 - w / 2 / s, oy: (minY + maxY) / 2 - h / 2 / s };
+    this.render();
+  }
+
+  // ---------------------------------------------------------------- rendering
+
+  render(): void {
+    const rect = this.svg.getBoundingClientRect();
+    const bl = this.style.bondLength;
+    const { ox, oy, s } = this.view;
+    this.svg.setAttribute('viewBox', `${ox * bl} ${oy * bl} ${((rect.width || 800) / s) * bl} ${((rect.height || 600) / s) * bl}`);
+    this.bodyLayer.innerHTML = renderBody(this.mol, {
+      style: this.style,
+      colors: this.settings.colors,
+      dativeArrows: this.settings.dativeArrows,
+      atomCip: this.settings.showCip ? this.atomCip : undefined,
+      bondCip: this.settings.showCip ? this.bondCip : undefined,
+      editor: true,
+    });
+    this.renderOverlay();
+  }
+
+  private renderOverlay(): void {
+    const bl = this.style.bondLength;
+    const lw = this.style.lineWidth;
+    let under = '';
+    const h = this.hover;
+    if (h?.type === 'atom' && this.mol.atoms.has(h.id)) {
+      const a = this.mol.atom(h.id);
+      under = `<circle cx="${a.x * bl}" cy="${a.y * bl}" r="${0.3 * bl}" fill="#dbe6fe"/>`;
+    } else if (h?.type === 'bond' && this.mol.bonds.has(h.id)) {
+      const b = this.mol.bonds.get(h.id)!;
+      const p = this.mol.atom(b.a);
+      const q = this.mol.atom(b.b);
+      under = `<line x1="${p.x * bl}" y1="${p.y * bl}" x2="${q.x * bl}" y2="${q.y * bl}" stroke="#dbe6fe" stroke-width="${0.3 * bl}" stroke-linecap="round"/>`;
+    } else if (h?.type === 'haptic' && this.mol.haptics.has(h.id)) {
+      const hp = this.mol.haptics.get(h.id)!;
+      const m = this.mol.atom(hp.metal);
+      const c = this.mol.centroid(hp.atoms);
+      under = `<line x1="${m.x * bl}" y1="${m.y * bl}" x2="${c.x * bl}" y2="${c.y * bl}" stroke="#dbe6fe" stroke-width="${0.25 * bl}" stroke-linecap="round"/>`;
+    }
+    this.underLayer.innerHTML = under;
+    let over = '';
+    if (this.gesture?.mode === 'stroke' && this.gesture.points.length > 1) {
+      const pts = this.gesture.points.map((p) => `${p.x * bl},${p.y * bl}`).join(' ');
+      over = `<polyline points="${pts}" fill="none" stroke="#2563eb" stroke-opacity="0.55" stroke-width="${lw * 2.2}" stroke-linecap="round" stroke-linejoin="round"/>`;
+    }
+    this.overlayLayer.innerHTML = over;
+  }
+
+  // ---------------------------------------------------------------- analysis
+
+  private emitChange(): void {
+    this.emitInfoOnly();
+    window.clearTimeout(this.analysisTimer);
+    this.analysisTimer = window.setTimeout(() => void this.runAnalysis(), 250);
+  }
+
+  private async runAnalysis(): Promise<void> {
+    const seq = ++this.analysisSeq;
+    if (this.mol.atoms.size === 0) {
+      this.smiles = '';
+      this.note = '';
+      return this.emitInfoOnly();
+    }
+    if (!isRDKitLoaded()) this.cb.onStatus?.('Loading chemistry core (RDKit, local)…');
+    try {
+      await loadRDKit();
+      const res = await analyse(this.mol);
+      if (seq !== this.analysisSeq) return;
+      if (!res) {
+        this.smiles = '';
+        this.note = 'RDKit could not interpret this structure (check valences).';
+      } else {
+        this.smiles = res.smiles;
+        this.note = res.warning ?? '';
+        this.atomCip = res.atomCip;
+        this.bondCip = res.bondCip;
+      }
+      this.cb.onStatus?.('');
+      this.render();
+      this.emitInfoOnly();
+    } catch (err) {
+      this.note = `Chemistry core failed to load: ${(err as Error).message}`;
+      this.emitInfoOnly();
+    }
+  }
+
+  private emitInfoOnly(): void {
+    const f = formula(this.mol);
+    const sub = (s: string) => s.replace(/\^(\d+)/g, '<sup>$1</sup>').replace(/([A-Za-z\]])(\d+)/g, '$1<sub>$2</sub>');
+    this.cb.onChange?.({
+      formula: this.mol.atoms.size ? sub(f.formula.replace(/(\d*[+−])$/, '<sup>$1</sup>')) : '–',
+      mw: this.mol.atoms.size ? f.mw.toFixed(3) : '–',
+      exact: this.mol.atoms.size ? f.exactMass.toFixed(4) : '–',
+      smiles: this.smiles || '–',
+      note: this.note,
+    });
+  }
+
+  // ---------------------------------------------------------------- pointer
+
+  private toModel(e: { clientX: number; clientY: number }): Point {
+    const r = this.svg.getBoundingClientRect();
+    return { x: this.view.ox + (e.clientX - r.left) / this.view.s, y: this.view.oy + (e.clientY - r.top) / this.view.s };
+  }
+
+  private hitTest(p: Point): Hover {
+    const a = nearestAtom(this.mol, p, 0.32);
+    if (a) return { type: 'atom', id: a.id };
+    const b = nearestBond(this.mol, p, 0.18);
+    if (b) return { type: 'bond', id: b.id };
+    for (const h of this.mol.haptics.values()) {
+      if (distToSegment(p, this.mol.atom(h.metal), this.mol.centroid(h.atoms)) < 0.15) return { type: 'haptic', id: h.id };
+    }
+    return null;
+  }
+
+  private setHover(h: Hover): void {
+    const same = h?.type === this.hover?.type && h?.id === this.hover?.id;
+    if (same) return;
+    this.hover = h;
+    this.keys.reset();
+    this.keyTarget = null;
+    this.renderOverlay();
+    this.cb.onStatus?.(this.describeHover());
+  }
+
+  private describeHover(): string {
+    const h = this.hover;
+    if (!h) return '';
+    if (h.type === 'atom') {
+      const a = this.mol.atom(h.id);
+      const hc = implicitHydrogens(this.mol, a);
+      return `Atom ${a.isotope ?? ''}${a.el}${hc ? `H${hc > 1 ? hc : ''}` : ''}${a.charge ? ` (charge ${a.charge > 0 ? '+' : ''}${a.charge})` : ''} · type a symbol, +/− for charge, right-click for more`;
+    }
+    if (h.type === 'bond') return 'Bond · 1/2/3 order, W wedge, H hash, D dative, F flip, Del delete';
+    return 'η bond · Del delete';
+  }
+
+  private onPointerDown(e: PointerEvent): void {
+    if (e.button === 2) return;
+    this.closeMenu();
+    this.svg.setPointerCapture(e.pointerId);
+    const p = this.toModel(e);
+    if (e.button === 1 || (this.tool === 'move' && !this.hover) || (e.button === 0 && e.altKey)) {
+      this.gesture = { mode: 'pan', last: { x: e.clientX, y: e.clientY } };
+      return;
+    }
+    if (this.tool === 'move' && this.hover) {
+      const atoms =
+        this.hover.type === 'atom'
+          ? e.shiftKey
+            ? this.fragmentOf(this.hover.id)
+            : [this.hover.id]
+          : this.hover.type === 'bond'
+            ? [this.mol.bonds.get(this.hover.id)!.a, this.mol.bonds.get(this.hover.id)!.b]
+            : this.fragmentOf(this.mol.haptics.get(this.hover.id)!.metal);
+      this.gesture = { mode: 'drag', atoms, last: p, moved: false };
+      return;
+    }
+    this.gesture = { mode: 'stroke', points: [p] };
+  }
+
+  private onPointerMove(e: PointerEvent): void {
+    const p = this.toModel(e);
+    this.cursor = p;
+    const g = this.gesture;
+    if (!g) {
+      this.setHover(this.hitTest(p));
+      return;
+    }
+    if (g.mode === 'pan') {
+      this.view.ox -= (e.clientX - g.last.x) / this.view.s;
+      this.view.oy -= (e.clientY - g.last.y) / this.view.s;
+      g.last = { x: e.clientX, y: e.clientY };
+      this.render();
+    } else if (g.mode === 'drag') {
+      for (const id of g.atoms) {
+        const a = this.mol.atom(id);
+        a.x += p.x - g.last.x;
+        a.y += p.y - g.last.y;
+      }
+      g.last = p;
+      g.moved = true;
+      this.render();
+    } else {
+      g.points.push(p);
+      this.renderOverlay();
+    }
+  }
+
+  private onPointerUp(e: PointerEvent): void {
+    const g = this.gesture;
+    this.gesture = null;
+    if (!g) return;
+    const p = this.toModel(e);
+    if (g.mode === 'drag') {
+      if (g.moved) this.commit();
+      return;
+    }
+    if (g.mode === 'pan') return;
+    const pts = g.points;
+    const length = pts.reduce((s, q, i) => (i ? s + dist(pts[i - 1], q) : 0), 0);
+    if (length < 0.3) this.click(pts[0]);
+    else if (this.tool === 'draw') {
+      applyStroke(this.mol, pts, this.bondTool);
+      this.commit();
+    }
+    this.renderOverlay();
+    this.setHover(this.hitTest(p));
+  }
+
+  private onWheel(e: WheelEvent): void {
+    e.preventDefault();
+    const p = this.toModel(e);
+    const factor = Math.exp(-e.deltaY * 0.0015);
+    const s = Math.max(8, Math.min(200, this.view.s * factor));
+    const r = this.svg.getBoundingClientRect();
+    this.view = { s, ox: p.x - (e.clientX - r.left) / s, oy: p.y - (e.clientY - r.top) / s };
+    this.render();
+  }
+
+  private fragmentOf(id: number): number[] {
+    const seen = new Set([id]);
+    const stack = [id];
+    while (stack.length) {
+      const cur = stack.pop()!;
+      const next = [
+        ...this.mol.neighbors(cur).map((a) => a.id),
+        ...this.mol.hapticsOf(cur).map((h) => h.metal),
+        ...[...this.mol.haptics.values()].filter((h) => h.metal === cur).flatMap((h) => h.atoms),
+      ];
+      for (const n of next) if (!seen.has(n)) {
+        seen.add(n);
+        stack.push(n);
+      }
+    }
+    return [...seen];
+  }
+
+  // ---------------------------------------------------------------- clicks
+
+  private click(p: Point): void {
+    const h = this.hitTest(p);
+    if (this.tool === 'erase') {
+      if (h) this.deleteItem(h);
+      return;
+    }
+    if (this.tool !== 'draw') return;
+    const t = this.template;
+    if (t.kind === 'element') {
+      if (h?.type === 'atom') this.setElement(h.id, t.el);
+      else if (!h) this.mol.addAtom(t.el, p.x, p.y);
+      this.commit();
+      return;
+    }
+    if (t.kind === 'ring') {
+      let atoms: Atom[];
+      if (h?.type === 'atom') atoms = addRing(this.mol, t.n, { vertex: this.mol.atom(h.id) });
+      else if (h?.type === 'bond') {
+        const b = this.mol.bonds.get(h.id)!;
+        // Fuse on the side away from the existing substituents.
+        const pa = this.mol.atom(b.a);
+        const pb = this.mol.atom(b.b);
+        const others = [...this.mol.neighbors(b.a), ...this.mol.neighbors(b.b)].filter((x) => x.id !== b.a && x.id !== b.b);
+        const m = { x: (pa.x + pb.x) / 2, y: (pa.y + pb.y) / 2 };
+        const nx = -(pb.y - pa.y);
+        const ny = pb.x - pa.x;
+        const side = others.reduce((s, o) => s + Math.sign((o.x - m.x) * nx + (o.y - m.y) * ny), 0);
+        const dir = side > 0 ? -1 : 1;
+        atoms = addRing(this.mol, t.n, { edge: [pa, pb], towards: { x: m.x + nx * dir, y: m.y + ny * dir } });
+      } else atoms = addRing(this.mol, t.n, { center: p });
+      if (t.aromatic) {
+        for (let i = 0; i < atoms.length; i += 2) {
+          const b = this.mol.bondBetween(atoms[i].id, atoms[(i + 1) % atoms.length].id)!;
+          const busy = (id: number) => this.mol.bondsOf(id).some((x) => x !== b && x.order > 1);
+          if (!busy(b.a) && !busy(b.b)) b.order = 2;
+        }
+      }
+      this.commit();
+      return;
+    }
+    if (h?.type === 'atom') {
+      const a = this.mol.atom(h.id);
+      const ang = freeDirection(this.mol, a);
+      const q = { x: a.x + Math.cos(ang), y: a.y + Math.sin(ang) };
+      const target = nearestAtom(this.mol, q, 0.3, new Set([a.id])) ?? this.mol.addAtom('C', q.x, q.y);
+      const bond = this.mol.addBond(a.id, target.id);
+      applyBondTool(bond, this.bondTool);
+    } else if (h?.type === 'bond') {
+      const b = this.mol.bonds.get(h.id)!;
+      if (this.bondTool === 'single') {
+        b.stereo = 'none';
+        b.kind = 'covalent';
+        b.order = ((b.order % 3) + 1) as BondOrder;
+      } else this.applyBondKey(h.id, this.bondTool);
+    } else if (h?.type === 'haptic') {
+      return;
+    } else {
+      const a = this.mol.addAtom('C', p.x, p.y);
+      const ang = -Math.PI / 6;
+      const b = this.mol.addAtom('C', p.x + Math.cos(ang), p.y + Math.sin(ang));
+      applyBondTool(this.mol.addBond(a.id, b.id), this.bondTool);
+    }
+    this.commit();
+  }
+
+  /** Applies a bond type; applying the same stereo/dative type again flips its direction. */
+  private applyBondKey(id: number, tool: BondTool): void {
+    const b = this.mol.bonds.get(id)!;
+    const same =
+      (tool === 'wedge' && b.stereo === 'wedge') || (tool === 'hash' && b.stereo === 'hash') || (tool === 'dative' && b.kind === 'dative');
+    if (same) [b.a, b.b] = [b.b, b.a];
+    else applyBondTool(b, tool);
+  }
+
+  private setElement(id: number, el: string): void {
+    const a = this.mol.atom(id);
+    a.el = el;
+    a.hCount = undefined;
+    if (a.isotope) a.isotope = undefined;
+  }
+
+  private deleteItem(h: NonNullable<Hover>): void {
+    if (h.type === 'atom') this.mol.removeAtom(h.id);
+    else if (h.type === 'bond') {
+      const b = this.mol.bonds.get(h.id)!;
+      this.mol.removeBond(h.id);
+      // Remove carbons left without any connection.
+      for (const id of [b.a, b.b]) {
+        const a = this.mol.atoms.get(id);
+        if (a && a.el === 'C' && !a.charge && this.mol.bondsOf(id).length === 0 && this.mol.hapticsOf(id).length === 0) this.mol.removeAtom(id);
+      }
+    } else this.mol.haptics.delete(h.id);
+    this.hover = null;
+    this.commit();
+  }
+
+  // ---------------------------------------------------------------- keyboard
+
+  private onKey(e: KeyboardEvent): void {
+    const target = e.target as HTMLElement;
+    if (target.closest('input, select, textarea')) return;
+    const mod = e.ctrlKey || e.metaKey;
+    if (mod) {
+      const k = e.key.toLowerCase();
+      if (k === 'z' && !e.shiftKey) this.undo();
+      else if (k === 'y' || (k === 'z' && e.shiftKey)) this.redo();
+      else return;
+      e.preventDefault();
+      return;
+    }
+    if (e.altKey) return;
+    if (e.key === 'Escape') {
+      this.closeMenu();
+      this.keys.reset();
+      return;
+    }
+    const h = this.hover;
+    if (e.key === 'Delete' || e.key === 'Backspace') {
+      if (h) this.deleteItem(h);
+      e.preventDefault();
+      return;
+    }
+    if (h?.type === 'bond') {
+      const b = this.mol.bonds.get(h.id)!;
+      const k = e.key.toLowerCase();
+      if (k === '1' || k === '2' || k === '3') {
+        b.order = Number(k) as BondOrder;
+        b.kind = 'covalent';
+        b.stereo = 'none';
+      } else if (k === 'w') this.applyBondKey(h.id, 'wedge');
+      else if (k === 'h') this.applyBondKey(h.id, 'hash');
+      else if (k === 'd') this.applyBondKey(h.id, 'dative');
+      else if (k === 'f') [b.a, b.b] = [b.b, b.a];
+      else return;
+      e.preventDefault();
+      this.commit();
+      return;
+    }
+    if (h?.type === 'haptic') return;
+    if (h?.type === 'atom' && (e.key === '+' || e.key === '=' || e.key === '-' || e.key === '0')) {
+      const a = this.mol.atom(h.id);
+      a.charge = e.key === '0' ? 0 : a.charge + (e.key === '-' ? -1 : 1);
+      e.preventDefault();
+      this.commit();
+      return;
+    }
+    const res = this.keys.press(e.key, performance.now());
+    if (!res) return;
+    e.preventDefault();
+    if (res.type === 'pending') {
+      this.cb.onStatus?.(`${res.prefix}… type the second letter (e.g. ${this.examplesFor(res.prefix)})`);
+      return;
+    }
+    if (res.upgrade && this.keyTarget !== null && this.mol.atoms.has(this.keyTarget)) {
+      this.setElement(this.keyTarget, res.el);
+    } else if (h?.type === 'atom') {
+      this.setElement(h.id, res.el);
+      this.keyTarget = h.id;
+    } else {
+      // Empty space: create the atom under the cursor and keep it as the hover target.
+      const a = this.mol.addAtom(res.el, this.cursor.x, this.cursor.y);
+      this.hover = { type: 'atom', id: a.id };
+      this.keyTarget = a.id;
+    }
+    this.commit();
+    this.cb.onStatus?.(this.describeHover());
+  }
+
+  private examplesFor(prefix: string): string {
+    return [...'abcdefghiklmnorstuvy']
+      .map((c) => prefix + c)
+      .filter(isElementSymbol)
+      .slice(0, 4)
+      .join(', ');
+  }
+
+  // ---------------------------------------------------------------- context menu
+
+  private onContextMenu(e: MouseEvent): void {
+    e.preventDefault();
+    const h = this.hitTest(this.toModel(e));
+    if (!h || h.type === 'haptic') return this.closeMenu();
+    const wrap = this.svg.parentElement!.getBoundingClientRect();
+    this.menu.style.left = `${e.clientX - wrap.left + 4}px`;
+    this.menu.style.top = `${e.clientY - wrap.top + 4}px`;
+    this.menu.hidden = false;
+    if (h.type === 'atom') this.atomMenu(h.id);
+    else this.bondMenu(h.id);
+  }
+
+  closeMenu(): void {
+    this.menu.hidden = true;
+    this.menu.innerHTML = '';
+  }
+
+  private atomMenu(id: number): void {
+    const a = this.mol.atom(id);
+    this.menu.innerHTML = `
+      <div class="row"><span>Element</span><input data-f="el" value="${a.el}" maxlength="3"/></div>
+      <div class="row"><span>Charge</span><button data-c="-1">−</button><b data-f="charge">${a.charge > 0 ? '+' : ''}${a.charge}</b><button data-c="1">+</button></div>
+      <div class="row"><span>Partial</span><button data-p="δ+">δ+</button><button data-p="δ−">δ−</button><button data-p="">none</button></div>
+      <div class="row"><span>Isotope</span><input data-f="iso" type="number" min="1" max="300" placeholder="natural" value="${a.isotope ?? ''}"/></div>
+      <div class="row"><span>H count</span><input data-f="h" type="number" min="0" max="4" placeholder="auto" value="${a.hCount ?? ''}"/></div>
+      <div class="row"><button data-del>Delete atom</button></div>`;
+    const apply = () => {
+      const el = (this.menu.querySelector('[data-f=el]') as HTMLInputElement).value.trim();
+      const norm = el.charAt(0).toUpperCase() + el.slice(1).toLowerCase();
+      if (isElementSymbol(norm) && norm !== a.el) this.setElement(id, norm);
+      const iso = (this.menu.querySelector('[data-f=iso]') as HTMLInputElement).value;
+      a.isotope = iso ? Number(iso) : undefined;
+      const hc = (this.menu.querySelector('[data-f=h]') as HTMLInputElement).value;
+      a.hCount = hc === '' ? undefined : Number(hc);
+      this.commit();
+    };
+    this.menu.querySelectorAll('input').forEach((inp) => {
+      inp.addEventListener('change', apply);
+      inp.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter') {
+          apply();
+          this.closeMenu();
+        }
+      });
+    });
+    this.menu.querySelectorAll<HTMLButtonElement>('[data-c]').forEach((btn) =>
+      btn.addEventListener('click', () => {
+        a.charge += Number(btn.dataset.c);
+        this.commit();
+        this.atomMenu(id);
+      }),
+    );
+    this.menu.querySelectorAll<HTMLButtonElement>('[data-p]').forEach((btn) =>
+      btn.addEventListener('click', () => {
+        a.partial = (btn.dataset.p || undefined) as Atom['partial'];
+        this.commit();
+        this.closeMenu();
+      }),
+    );
+    this.menu.querySelector('[data-del]')!.addEventListener('click', () => {
+      this.deleteItem({ type: 'atom', id });
+      this.closeMenu();
+    });
+  }
+
+  private bondMenu(id: number): void {
+    const items: [string, string][] = [
+      ['single', 'Single'],
+      ['double', 'Double'],
+      ['triple', 'Triple'],
+      ['wedge', 'Wedge'],
+      ['hash', 'Hashed wedge'],
+      ['dative', 'Dative →'],
+    ];
+    this.menu.innerHTML =
+      `<div class="row" style="flex-wrap:wrap">${items.map(([k, l]) => `<button data-b="${k}">${l}</button>`).join('')}</div>` +
+      `<div class="row"><button data-flip>Flip direction</button><button data-del>Delete bond</button></div>`;
+    this.menu.querySelectorAll<HTMLButtonElement>('[data-b]').forEach((btn) =>
+      btn.addEventListener('click', () => {
+        applyBondTool(this.mol.bonds.get(id)!, btn.dataset.b as BondTool);
+        this.commit();
+        this.closeMenu();
+      }),
+    );
+    this.menu.querySelector('[data-flip]')!.addEventListener('click', () => {
+      const b = this.mol.bonds.get(id)!;
+      [b.a, b.b] = [b.b, b.a];
+      this.commit();
+      this.closeMenu();
+    });
+    this.menu.querySelector('[data-del]')!.addEventListener('click', () => {
+      this.deleteItem({ type: 'bond', id });
+      this.closeMenu();
+    });
+  }
+}

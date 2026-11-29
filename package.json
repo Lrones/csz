@@ -1,0 +1,30 @@
+{
+  "name": "csz",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Browser-based editor for correct, beautiful chemical structures (prototype M0).",
+  "license": "Apache-2.0",
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/lrones/csz.git"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "build:single": "vite build --mode single",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "gen:elements": "node scripts/gen-elements.mjs"
+  },
+  "dependencies": {
+    "@rdkit/rdkit": "2026.9.3"
+  },
+  "devDependencies": {
+    "typescript": "^7.0.2",
+    "vite": "^8.4.0",
+    "vite-plugin-singlefile": "^2.3.4",
+    "vitest": "^5.1.2"
+  }
+}

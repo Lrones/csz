@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- CSP is injected at build time (see vite.config.ts); it blocks all outbound connections. -->
+    <title>CSZ prototype</title>
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">CSZ <span class="tag">prototype M0</span></div>
+      <div class="group">
+        <button data-cmd="new" title="New drawing">New</button>
+        <button data-cmd="open" title="Open .csz or CSZ-SVG">Open…</button>
+        <button data-cmd="save" title="Save as .csz">Save .csz</button>
+        <button data-cmd="export-svg" title="Export SVG (with embedded CSZ data)">Export SVG</button>
+        <button data-cmd="export-mol" title="Export Molfile V3000">Export MOL</button>
+        <input type="file" id="file-input" accept=".csz,.json,.svg" hidden />
+      </div>
+      <div class="group">
+        <label>Style <select id="style-select"></select></label>
+        <label>Colours
+          <select id="color-select">
+            <option value="mono">Monochrome</option>
+            <option value="jmol">Element colours</option>
+          </select>
+        </label>
+        <label><input type="checkbox" id="dative-arrows" checked /> Dative arrows</label>
+        <label><input type="checkbox" id="show-cip" checked /> R/S, E/Z</label>
+        <label><input type="checkbox" id="show-toolbar" checked /> Toolbar</label>
+      </div>
+    </header>
+
+    <main>
+      <aside class="toolbar" id="toolbar">
+        <section>
+          <h3>Tool</h3>
+          <div class="grid">
+            <button data-tool="draw" class="active" title="Draw: click, drag or sketch freehand">✎ Draw</button>
+            <button data-tool="move" title="Move atoms; drag the background to pan">✥ Move</button>
+            <button data-tool="erase" title="Erase atoms and bonds">⌫ Erase</button>
+          </div>
+        </section>
+        <section>
+          <h3>Bond</h3>
+          <div class="grid">
+            <button data-bond="single" class="active" title="Single">—</button>
+            <button data-bond="double" title="Double">=</button>
+            <button data-bond="triple" title="Triple">≡</button>
+            <button data-bond="wedge" title="Wedge">◀</button>
+            <button data-bond="hash" title="Hashed wedge">⫶</button>
+            <button data-bond="dative" title="Dative (donor → acceptor)">→</button>
+          </div>
+        </section>
+        <section>
+          <h3>Ring</h3>
+          <div class="grid">
+            <button data-ring="3">3</button>
+            <button data-ring="4">4</button>
+            <button data-ring="5">5</button>
+            <button data-ring="6">6</button>
+            <button data-ring="benzene" title="Benzene">⌬</button>
+            <button data-ring="7">7</button>
+          </div>
+        </section>
+        <section>
+          <h3>Element</h3>
+          <div class="grid" id="element-buttons"></div>
+        </section>
+        <section>
+          <h3>Examples</h3>
+          <div class="stack">
+            <button data-example="ferrocene">Ferrocene (η⁵)</button>
+            <button data-example="cisplatin">Cisplatin</button>
+            <button data-example="hexaamminecobalt">[Co(NH₃)₆]³⁺</button>
+            <button data-example="wilkinson">Wilkinson's catalyst</button>
+            <button data-example="zeise">Zeise's anion (η²)</button>
+            <button data-example="alanine">(S)-Alanine</button>
+          </div>
+        </section>
+      </aside>
+
+      <div class="canvas-wrap">
+        <svg id="canvas" xmlns="http://www.w3.org/2000/svg"></svg>
+        <div id="status" class="status"></div>
+        <div id="context-menu" class="context-menu" hidden></div>
+      </div>
+
+      <aside class="panel">
+        <section>
+          <h3>Properties</h3>
+          <dl class="props">
+            <dt>Formula</dt><dd id="p-formula">–</dd>
+            <dt>Mol. weight</dt><dd id="p-mw">–</dd>
+            <dt>Exact mass</dt><dd id="p-exact">–</dd>
+            <dt>SMILES</dt><dd id="p-smiles" class="mono">–</dd>
+          </dl>
+          <p id="p-note" class="note"></p>
+        </section>
+        <section>
+          <h3>SMILES input</h3>
+          <form id="smiles-form">
+            <input id="smiles-input" type="text" placeholder="e.g. N->[Pt](Cl)(Cl)<-N" spellcheck="false" autocomplete="off" />
+            <button type="submit">Insert</button>
+          </form>
+        </section>
+        <section class="help">
+          <h3>How to draw</h3>
+          <ul>
+            <li><b>Drag</b> = bond (30° steps). <b>Sketch</b> a zigzag = chain, a closed shape = ring.</li>
+            <li>Sketch over a bond = higher order; a small circle inside a ring = aromatic.</li>
+            <li>Line from a metal into a ring = η bond (e.g. ferrocene).</li>
+            <li><b>Click</b> atom = new bond, click bond = cycle order.</li>
+            <li><b>Hover + key</b> sets the element: N, O, S… Two quick keys for two letters: C l = Cl, B r = Br, F e = Fe, P t = Pt.</li>
+            <li>Hover atom: <kbd>+</kbd>/<kbd>-</kbd> charge. Hover bond: <kbd>1</kbd>–<kbd>3</kbd> order, <kbd>W</kbd> wedge, <kbd>H</kbd> hash, <kbd>D</kbd> dative (again = flip).</li>
+            <li><kbd>Del</kbd> deletes, right-click for more, <kbd>Ctrl</kbd>+<kbd>Z</kbd>/<kbd>Y</kbd> undo/redo, wheel zooms.</li>
+          </ul>
+          <p class="note">Everything runs locally in this browser. Nothing is uploaded.</p>
+        </section>
+      </aside>
+    </main>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

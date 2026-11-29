@@ -1,0 +1,108 @@
+import { ELEMENT_ROWS, ISOTOPE_ROWS } from './element-data';
+
+export interface ElementInfo {
+  symbol: string;
+  number: number;
+  /** Standard atomic weight. */
+  weight: number;
+  /** Mass of the most abundant isotope. */
+  monoisotopic: number;
+}
+
+const BY_SYMBOL = new Map<string, ElementInfo>(
+  ELEMENT_ROWS.map(([symbol, number, weight, monoisotopic]) => [symbol, { symbol, number, weight, monoisotopic }]),
+);
+
+const ISOTOPE_MASS = new Map<string, number>(ISOTOPE_ROWS.map(([s, a, m]) => [`${a}${s}`, m]));
+
+export function element(symbol: string): ElementInfo | undefined {
+  return BY_SYMBOL.get(symbol);
+}
+
+export function isElementSymbol(s: string): boolean {
+  return BY_SYMBOL.has(s);
+}
+
+/** Exact mass of a given isotope; falls back to the mass number when unknown. */
+export function isotopeMass(symbol: string, massNumber: number): number {
+  return ISOTOPE_MASS.get(`${massNumber}${symbol}`) ?? massNumber;
+}
+
+/**
+ * Elements that receive implicit hydrogens (the usual "organic subset").
+ * Value: allowed neutral valences, smallest first.
+ */
+const VALENCES: Record<string, number[]> = {
+  B: [3], C: [4], N: [3], O: [2], F: [1], Si: [4], P: [3, 5], S: [2, 4, 6], Cl: [1], Se: [2, 4, 6],
+  Br: [1], I: [1, 3, 5], As: [3, 5], H: [1],
+};
+
+/** Valence electrons for the isoelectronic shift of charged main-group atoms. */
+const VALENCE_ELECTRONS: Record<string, number> = {
+  H: 1, B: 3, C: 4, Si: 4, N: 5, P: 5, As: 5, O: 6, S: 6, Se: 6, F: 7, Cl: 7, Br: 7, I: 7,
+};
+
+const ELECTRONS_TO_VALENCE: Record<number, number> = { 1: 1, 2: 2, 3: 3, 4: 4, 5: 3, 6: 2, 7: 1 };
+
+/**
+ * Allowed valences of an atom with the given charge, or null when the element never
+ * gets implicit hydrogens (metals, noble gases...).
+ * Charged first-row atoms follow their isoelectronic neutral (N+ like C, O- like F, C- like N...).
+ */
+export function allowedValences(symbol: string, charge: number): number[] | null {
+  const base = VALENCES[symbol];
+  if (!base) return null;
+  if (charge === 0) return base;
+  const e = VALENCE_ELECTRONS[symbol] - charge;
+  const v = ELECTRONS_TO_VALENCE[e];
+  if (v === undefined) return [0];
+  // Heavier atoms keep their expanded valences shifted by the same amount.
+  const shift = v - base[0];
+  return base.map((x) => x + shift).filter((x) => x >= 0);
+}
+
+export function isMetal(symbol: string): boolean {
+  const info = element(symbol);
+  if (!info) return false;
+  const nonMetals = new Set(['H', 'He', 'B', 'C', 'N', 'O', 'F', 'Ne', 'Si', 'P', 'S', 'Cl', 'Ar', 'Ge', 'As', 'Se', 'Br',
+    'Kr', 'Sb', 'Te', 'I', 'Xe', 'At', 'Rn', 'Og', 'Ts']);
+  return !nonMetals.has(symbol);
+}
+
+/** Jmol colours (CC0), used by the "Jmol" element colour scheme. */
+const JMOL: Record<string, string> = {
+  H: '#FFFFFF', He: '#D9FFFF', Li: '#CC80FF', Be: '#C2FF00', B: '#FFB5B5', C: '#909090', N: '#3050F8', O: '#FF0D0D',
+  F: '#90E050', Ne: '#B3E3F5', Na: '#AB5CF2', Mg: '#8AFF00', Al: '#BFA6A6', Si: '#F0C8A0', P: '#FF8000', S: '#FFFF30',
+  Cl: '#1FF01F', Ar: '#80D1E3', K: '#8F40D4', Ca: '#3DFF00', Sc: '#E6E6E6', Ti: '#BFC2C7', V: '#A6A6AB', Cr: '#8A99C7',
+  Mn: '#9C7AC7', Fe: '#E06633', Co: '#F090A0', Ni: '#50D050', Cu: '#C88033', Zn: '#7D80B0', Ga: '#C28F8F',
+  Ge: '#668F8F', As: '#BD80E3', Se: '#FFA100', Br: '#A62929', Kr: '#5CB8D1', Rb: '#702EB0', Sr: '#00FF00',
+  Y: '#94FFFF', Zr: '#94E0E0', Nb: '#73C2C9', Mo: '#54B5B5', Tc: '#3B9E9E', Ru: '#248F8F', Rh: '#0A7D8C',
+  Pd: '#006985', Ag: '#C0C0C0', Cd: '#FFD98F', In: '#A67573', Sn: '#668080', Sb: '#9E63B5', Te: '#D47A00',
+  I: '#940094', Xe: '#429EB0', Cs: '#57178F', Ba: '#00C900', La: '#70D4FF', Hf: '#4DC2FF', Ta: '#4DA6FF',
+  W: '#2194D6', Re: '#267DAB', Os: '#266696', Ir: '#175487', Pt: '#D0D0E0', Au: '#FFD123', Hg: '#B8B8D0',
+  Tl: '#A6544D', Pb: '#575961', Bi: '#9E4FB5', U: '#008FFF',
+};
+
+/**
+ * Colour for an element label/bond half on a white page. Pale Jmol colours are darkened
+ * until they reach a readable contrast (WCAG ratio >= 3 against white).
+ */
+export function elementColor(symbol: string, scheme: 'mono' | 'jmol'): string {
+  if (scheme === 'mono' || symbol === 'C' || symbol === 'H') return '#000000';
+  const hex = JMOL[symbol];
+  if (!hex) return '#000000';
+  let [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+  for (let i = 0; i < 20 && contrastOnWhite(r, g, b) < 3; i++) {
+    r *= 0.9; g *= 0.9; b *= 0.9;
+  }
+  return '#' + [r, g, b].map((c) => Math.round(c).toString(16).padStart(2, '0')).join('');
+}
+
+function contrastOnWhite(r: number, g: number, b: number): number {
+  const lin = (c: number) => {
+    const s = c / 255;
+    return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+  };
+  const l = 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+  return 1.05 / (l + 0.05);
+}

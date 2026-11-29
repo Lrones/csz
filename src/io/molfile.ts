@@ -9,7 +9,7 @@ import { Molecule, type BondOrder, type BondStereo } from '../model/molecule';
  */
 const SCALE = 1.5; // bond length in molfile units (Å-like)
 
-const STEREO_TO_CFG: Record<BondStereo, number> = { none: 0, wedge: 1, wavy: 2, hash: 3 };
+const STEREO_TO_CFG: Record<BondStereo, number> = { none: 0, wedge: 1, wavy: 2, hash: 3, bold: 0 };
 
 export function toMolfileV3000(mol: Molecule, title = ''): string {
   const index = new Map<number, number>();

@@ -2,7 +2,7 @@ import { isMetal } from '../model/elements';
 import { dist, distToSegment, type Atom, type Bond, type BondOrder, type Molecule, type Point } from '../model/molecule';
 
 /** Bond type chosen in the toolbar; applies to straight single-bond strokes. */
-export type BondTool = 'single' | 'double' | 'triple' | 'wedge' | 'hash' | 'dative' | 'dashed' | 'dotted';
+export type BondTool = 'single' | 'double' | 'triple' | 'wedge' | 'hash' | 'bold' | 'dative' | 'dashed' | 'dotted';
 
 export const SNAP_ATOM = 0.35;
 const CLICK_LENGTH = 0.3;
@@ -92,7 +92,7 @@ export function snapAngle(angle: number): number {
 
 export function applyBondTool(bond: Bond, tool: BondTool): void {
   bond.kind = tool === 'dative' || tool === 'dashed' || tool === 'dotted' ? tool : 'covalent';
-  bond.stereo = tool === 'wedge' ? 'wedge' : tool === 'hash' ? 'hash' : 'none';
+  bond.stereo = tool === 'wedge' || tool === 'hash' || tool === 'bold' ? tool : 'none';
   bond.order = (tool === 'double' ? 2 : tool === 'triple' ? 3 : 1) as BondOrder;
   bond.position = undefined;
 }

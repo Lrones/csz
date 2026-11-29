@@ -8,6 +8,7 @@ import { PeriodicPicker } from './editor/periodic-picker';
 import { FIXED_ELEMENTS, RecentElements } from './editor/recent-elements';
 import { parseCsz, serializeCsz } from './io/csz';
 import { toMolfileV3000 } from './io/molfile';
+import { customElementColors, defaultElementColor, elementColor, setCustomElementColors } from './model/elements';
 import { Molecule } from './model/molecule';
 import { cszMetadata, extractCszFromSvg } from './io/svg-embed';
 import { renderSvgDocument } from './render/render';
@@ -147,7 +148,30 @@ function pickElement(el: string): void {
 const otherBtn = document.createElement('button');
 otherBtn.textContent = '…';
 otherBtn.title = 'All elements (periodic table)';
-const periodic = new PeriodicPicker($('#periodic'), (el) => pickElement(el));
+// Custom element colours live in the browser only (localStorage), like the element usage.
+const COLOR_KEY = 'csz.elementColors.v1';
+try {
+  setCustomElementColors(JSON.parse(localStorage.getItem(COLOR_KEY) ?? '{}'));
+} catch {
+  /* storage unavailable or corrupt: keep the defaults */
+}
+const periodic = new PeriodicPicker($('#periodic'), (el) => pickElement(el), {
+  get: (el) => elementColor(el, 'jmol'),
+  set: (el, hex) => {
+    const all = customElementColors();
+    if (hex === null || hex.toLowerCase() === defaultElementColor(el)) delete all[el];
+    else all[el] = hex;
+    setCustomElementColors(all);
+    try {
+      localStorage.setItem(COLOR_KEY, JSON.stringify(all));
+    } catch {
+      /* not persisted */
+    }
+    // A colour only shows with element colours, so switch them on.
+    colorSelect.value = 'jmol';
+    editor.updateSettings({ colors: 'jmol' });
+  },
+});
 otherBtn.addEventListener('click', () => periodic.toggle());
 renderElementButtons();
 

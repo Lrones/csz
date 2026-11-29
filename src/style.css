@@ -320,8 +320,21 @@ table.hotkeys td:first-child {
   margin-bottom: 8px;
 }
 
-.periodic-head input {
-  width: 220px;
+.periodic-color {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  font-size: 13px;
+}
+
+.periodic-color input[type='color'] {
+  width: 36px;
+  height: 26px;
+  padding: 0 2px;
+}
+
+.periodic:focus {
+  outline: none;
 }
 
 .periodic-info {

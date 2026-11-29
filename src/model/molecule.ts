@@ -4,7 +4,8 @@
  */
 
 export type BondOrder = 1 | 2 | 3;
-export type BondStereo = 'none' | 'wedge' | 'hash' | 'wavy';
+/** 'bold': thick line (perspective, front edge), not a stereo descriptor. */
+export type BondStereo = 'none' | 'wedge' | 'hash' | 'wavy' | 'bold';
 /**
  * 'dative': coordination bond, drawn from donor (a) to acceptor (b).
  * 'dashed' / 'dotted': non-covalent or partial bond (hydrogen bond, bond forming or breaking

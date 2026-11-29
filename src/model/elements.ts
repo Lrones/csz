@@ -87,8 +87,30 @@ const JMOL: Record<string, string> = {
  * Colour for an element label/bond half on a white page. Pale Jmol colours are darkened
  * until they reach a readable contrast (WCAG ratio >= 3 against white).
  */
+/** User-chosen element colours (#rrggbb) that override the scheme; set from the periodic table. */
+const customColors = new Map<string, string>();
+
+export function setCustomElementColors(colors: Record<string, string>): void {
+  customColors.clear();
+  for (const [el, hex] of Object.entries(colors)) if (/^#[0-9a-f]{6}$/i.test(hex)) customColors.set(el, hex.toLowerCase());
+}
+
+export function customElementColors(): Record<string, string> {
+  return Object.fromEntries(customColors);
+}
+
+/** Default colour of an element in the element-colour scheme (no custom colour applied). */
+export function defaultElementColor(symbol: string): string {
+  return schemeColor(symbol);
+}
+
 export function elementColor(symbol: string, scheme: 'mono' | 'jmol'): string {
-  if (scheme === 'mono' || symbol === 'C' || symbol === 'H') return '#000000';
+  if (scheme === 'mono') return '#000000';
+  return customColors.get(symbol) ?? schemeColor(symbol);
+}
+
+function schemeColor(symbol: string): string {
+  if (symbol === 'C' || symbol === 'H') return '#000000';
   const hex = JMOL[symbol];
   if (!hex) return '#000000';
   let [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));

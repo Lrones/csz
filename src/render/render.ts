@@ -262,6 +262,11 @@ function drawBond(ctx: Ctx, bond: Bond): void {
     return;
   }
 
+  if (bond.stereo === 'bold' && bond.order === 1) {
+    // Bold bond: a thick line of the bold width, square ends so it meets ring bonds cleanly.
+    return line(ctx, pa, pb, ca, cb, Math.max(s.boldWidth, s.lineWidth));
+  }
+
   if (bond.stereo === 'wedge' && bond.order === 1) {
     // The narrow end is exactly as wide as a normal line, never thinner; the wide end is the bold width.
     const w0 = s.lineWidth / 2;

@@ -171,3 +171,26 @@ describe('dashed and dotted bonds', () => {
     }
   });
 });
+
+import { defaultElementColor, elementColor, setCustomElementColors } from '../src/model/elements';
+
+describe('bold bonds and custom element colours', () => {
+  it('draws a bold bond with the bold width and keeps it in .csz', () => {
+    const style = STYLES[0];
+    const m = new Molecule();
+    const a = m.addAtom('C', 0, 0);
+    const b = m.addAtom('C', 1, 0);
+    const bond = m.addBond(a.id, b.id, 1, { stereo: 'bold' });
+    const svg = renderSvgDocument(m, { style, colors: 'mono', dativeArrows: true });
+    expect(svg).toContain(`stroke-width="${Math.round(Math.max(style.boldWidth, style.lineWidth) * 100) / 100}"`);
+    expect(parseCsz(serializeCsz(m)).molecule.bonds.get(bond.id)!.stereo).toBe('bold');
+  });
+  it('uses custom element colours with element colours only', () => {
+    setCustomElementColors({ O: '#00AA00', C: '#333399' });
+    expect(elementColor('O', 'jmol')).toBe('#00aa00');
+    expect(elementColor('C', 'jmol')).toBe('#333399');
+    expect(elementColor('O', 'mono')).toBe('#000000');
+    setCustomElementColors({});
+    expect(elementColor('O', 'jmol')).toBe(defaultElementColor('O'));
+  });
+});

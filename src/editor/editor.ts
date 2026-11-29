@@ -381,7 +381,7 @@ export class Editor {
       const hc = implicitHydrogens(this.mol, a);
       return `Atom ${a.isotope ?? ''}${a.el}${hc ? `H${hc > 1 ? hc : ''}` : ''}${a.charge ? ` (charge ${a.charge > 0 ? '+' : ''}${a.charge})` : ''} · type a symbol or group (OMe, Ph...), +/− for charge, right-click for more`;
     }
-    if (h.type === 'bond') return 'Bond · 1/2/3 order, W wedge, H hash, D dative, - dashed, . dotted, F flip, Del delete';
+    if (h.type === 'bond') return 'Bond · 1/2/3 order, W wedge, H hash, B bold, D dative, - dashed, . dotted, F flip, Del delete';
     return 'η bond · Del delete, right-click for more';
   }
 
@@ -695,6 +695,7 @@ export class Editor {
         b.stereo = 'none';
       } else if (k === 'w') this.applyBondKey(h.id, 'wedge');
       else if (k === 'h') this.applyBondKey(h.id, 'hash');
+      else if (k === 'b') applyBondTool(b, 'bold');
       else if (k === 'd') this.applyBondKey(h.id, 'dative');
       else if (k === '-') applyBondTool(b, 'dashed');
       else if (k === '.') applyBondTool(b, 'dotted');
@@ -862,6 +863,7 @@ export class Editor {
       ['triple', 'Triple'],
       ['wedge', 'Wedge'],
       ['hash', 'Hashed wedge'],
+      ['bold', 'Bold'],
       ['dative', 'Dative →'],
       ['dashed', 'Dashed'],
       ['dotted', 'Dotted'],

@@ -115,13 +115,27 @@ describe('wedges and bond colours', () => {
     const bond = m.addBond(c.id, o.id);
     const red = (mol: Molecule) => (renderSvgDocument(mol, { style, colors: 'jmol', dativeArrows: true }).match(/<line[^>]*stroke="#(?!000000)/g) ?? []).length;
     expect(red(m)).toBe(0);
-    o.colorBonds = true;
+    o.colorBonds = 'half';
     expect(red(m)).toBe(1);
-    bond.colored = false;
+    bond.colored = 'no';
     expect(red(m)).toBe(0);
     o.colorBonds = undefined;
-    bond.colored = true;
+    bond.colored = 'half';
     expect(red(m)).toBe(1);
-    expect(parseCsz(serializeCsz(m)).molecule.bonds.get(bond.id)!.colored).toBe(true);
+    expect(parseCsz(serializeCsz(m)).molecule.bonds.get(bond.id)!.colored).toBe('half');
+    // 'full': the whole bond in the atom's colour.
+    bond.colored = undefined;
+    o.colorBonds = 'full';
+    const black = (mol: Molecule) => (renderSvgDocument(mol, { style, colors: 'jmol', dativeArrows: true }).match(/<line[^>]*stroke="#000000"/g) ?? []).length;
+    expect([red(m), black(m)]).toEqual([1, 0]);
+    expect(parseCsz(serializeCsz(m)).molecule.atom(o.id).colorBonds).toBe('full');
+    // Both ends full: the heteroatom wins over carbon.
+    bond.colored = 'full';
+    expect([red(m), black(m)]).toEqual([1, 0]);
+    // Early prototype files stored booleans.
+    const legacy = serializeCsz(m).replace('"colorBonds": "full"', '"colorBonds": true').replace('"colored": "full"', '"colored": false');
+    const back = parseCsz(legacy).molecule;
+    expect(back.atom(o.id).colorBonds).toBe('half');
+    expect(back.bonds.get(bond.id)!.colored).toBe('no');
   });
 });

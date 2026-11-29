@@ -439,3 +439,12 @@ table.hotkeys td:first-child {
   border-radius: 10px;
   white-space: nowrap;
 }
+
+/* Bond tool icons: single, double and triple drawn with the same length. */
+.bond-icon {
+  display: block;
+  margin: auto;
+  stroke: currentColor;
+  stroke-width: 1.4;
+  stroke-linecap: round;
+}

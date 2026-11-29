@@ -3,7 +3,18 @@ import { parseCsz, serializeCsz } from '../io/csz';
 import { formula, implicitHydrogens } from '../model/chemistry';
 import { ABBREVIATIONS, abbreviation, attachmentElement, findAbbreviation } from '../model/abbreviations';
 import { isElementSymbol } from '../model/elements';
-import { Molecule, dist, distToSegment, type Atom, type BondOrder, type Point } from '../model/molecule';
+import { Molecule, dist, distToSegment, type Atom, type BondColoring, type BondOrder, type Point } from '../model/molecule';
+
+/** Buttons no / half / full (bonds also "as atoms") for the colored-bond setting. */
+function coloringButtons(current: BondColoring | 'auto', withAuto: boolean): string {
+  const items: [BondColoring | 'auto', string][] = [
+    ...(withAuto ? [['auto', 'as atoms'] as [BondColoring | 'auto', string]] : []),
+    ['no', 'no'],
+    ['half', 'half'],
+    ['full', 'full'],
+  ];
+  return items.map(([k, l]) => `<button data-col="${k}" class="${k === current ? 'active' : ''}">${l}</button>`).join('');
+}
 import { doubleBondPlacement, renderBody } from '../render/render';
 import { styleById, type DrawingStyle } from '../render/style';
 import { eraseAlong, eraseAt, removeBondTidy } from './erase';
@@ -787,7 +798,7 @@ export class Editor {
       <div class="row"><span>Partial</span><button data-p="δ+">δ+</button><button data-p="δ−">δ−</button><button data-p="">none</button></div>
       <div class="row"><span>Isotope</span><input data-f="iso" type="number" min="1" max="300" placeholder="natural" value="${a.isotope ?? ''}"/></div>
       <div class="row"><span>H count</span><input data-f="h" type="number" min="0" max="4" placeholder="auto" value="${a.hCount ?? ''}"/></div>
-      ${this.settings.colors === 'jmol' ? `<div class="row"><span>Bonds</span><label><input type="checkbox" data-cb ${a.colorBonds ? 'checked' : ''}/> half in element colour</label></div>` : ''}
+      ${this.settings.colors === 'jmol' ? `<div class="row"><span>Colored bond</span>${coloringButtons(a.colorBonds ?? 'no', false)}</div>` : ''}
       <div class="row"><button data-del>Delete atom</button></div>`;
     const apply = () => {
       const el = (this.menu.querySelector('[data-f=el]') as HTMLInputElement).value.trim();
@@ -805,11 +816,15 @@ export class Editor {
       a.hCount = hc === '' ? undefined : Number(hc);
       this.commit();
     };
-    this.menu.querySelector<HTMLInputElement>('[data-cb]')?.addEventListener('change', (ev) => {
-      a.colorBonds = (ev.target as HTMLInputElement).checked || undefined;
-      this.commit();
-    });
-    this.menu.querySelectorAll<HTMLInputElement>('input:not([data-cb])').forEach((inp) => {
+    this.menu.querySelectorAll<HTMLButtonElement>('[data-col]').forEach((btn) =>
+      btn.addEventListener('click', () => {
+        const v = btn.dataset.col as BondColoring;
+        a.colorBonds = v === 'no' ? undefined : v;
+        this.commit();
+        this.closeMenu();
+      }),
+    );
+    this.menu.querySelectorAll<HTMLInputElement>('input').forEach((inp) => {
       inp.addEventListener('change', apply);
       inp.addEventListener('keydown', (ev) => {
         if (ev.key === 'Enter') {
@@ -851,19 +866,7 @@ export class Editor {
       `<div class="row" style="flex-wrap:wrap">${items.map(([k, l]) => `<button data-b="${k}">${l}</button>`).join('')}</div>` +
       `<div class="row"><button data-flip>Flip direction</button><button data-del>Delete bond</button></div>` +
       (this.settings.colors === 'jmol'
-        ? `<div class="row"><span>Colour</span>${(
-            [
-              ['auto', 'As atoms'],
-              ['on', 'Half-coloured'],
-              ['off', 'Black'],
-            ] as const
-          )
-            .map(([k, l]) => {
-              const cur = this.mol.bonds.get(id)!.colored;
-              const active = (k === 'auto' && cur === undefined) || (k === 'on' && cur === true) || (k === 'off' && cur === false);
-              return `<button data-col="${k}" class="${active ? 'active' : ''}">${l}</button>`;
-            })
-            .join('')}</div>`
+        ? `<div class="row"><span>Colored bond</span>${coloringButtons(this.mol.bonds.get(id)!.colored ?? 'auto', true)}</div>`
         : '');
     this.menu.querySelectorAll<HTMLButtonElement>('[data-b]').forEach((btn) =>
       btn.addEventListener('click', () => {
@@ -875,7 +878,7 @@ export class Editor {
     this.menu.querySelectorAll<HTMLButtonElement>('[data-col]').forEach((btn) =>
       btn.addEventListener('click', () => {
         const b = this.mol.bonds.get(id)!;
-        b.colored = btn.dataset.col === 'auto' ? undefined : btn.dataset.col === 'on';
+        b.colored = btn.dataset.col === 'auto' ? undefined : (btn.dataset.col as BondColoring);
         this.commit();
         this.closeMenu();
       }),

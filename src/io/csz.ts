@@ -1,4 +1,4 @@
-import { Molecule, type Atom, type Bond, type Haptic } from '../model/molecule';
+import { Molecule, type Atom, type Bond, type BondColoring, type Haptic } from '../model/molecule';
 
 /**
  * The .csz format: plain JSON, the source of truth for every drawing.
@@ -19,6 +19,13 @@ export interface CszDocument {
   settings?: Record<string, unknown>;
 }
 
+/** Bond colouring; early prototype files stored booleans (true = half, false = no). */
+function coloring(v: unknown): BondColoring | undefined {
+  if (v === true) return 'half';
+  if (v === false) return 'no';
+  return v === 'no' || v === 'half' || v === 'full' ? v : undefined;
+}
+
 const round = (v: number) => Math.round(v * 1e4) / 1e4;
 
 /** Canonical key order so that saved files diff cleanly. Optional fields are omitted when unset. */
@@ -28,14 +35,16 @@ function atomOut(a: Atom): Atom {
   if (a.isotope !== undefined) out.isotope = a.isotope;
   if (a.partial !== undefined) out.partial = a.partial;
   if (a.hCount !== undefined) out.hCount = a.hCount;
-  if (a.colorBonds) out.colorBonds = true;
+  const cb = coloring(a.colorBonds);
+  if (cb && cb !== 'no') out.colorBonds = cb;
   return out;
 }
 
 function bondOut(b: Bond): Bond {
   const out: Bond = { id: b.id, a: b.a, b: b.b, order: b.order ?? 1, kind: b.kind ?? 'covalent', stereo: b.stereo ?? 'none' };
   if (b.position !== undefined && out.order === 2) out.position = b.position;
-  if (b.colored !== undefined) out.colored = b.colored;
+  const col = coloring(b.colored);
+  if (col !== undefined) out.colored = col;
   return out;
 }
 

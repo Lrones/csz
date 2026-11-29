@@ -145,9 +145,13 @@ function color(ctx: Ctx, atom: Atom): string {
  * Colour of a bond half at `atom`. Bonds are black by default; with element colours an atom
  * can colour its bond halves (colorBonds), and a bond can override that (colored).
  */
-function bondColor(ctx: Ctx, atom: Atom, bond?: Bond): string {
-  const on = bond?.colored ?? atom.colorBonds ?? false;
-  return on ? color(ctx, atom) : '#000000';
+function bondColor(ctx: Ctx, atom: Atom, bond?: Bond, other?: Atom): string {
+  const mode = (x: Atom) => bond?.colored ?? x.colorBonds ?? 'no';
+  const own = mode(atom);
+  const theirs = other ? mode(other) : 'no';
+  // A 'full' atom paints the whole bond; when both ends are 'full', a heteroatom wins over carbon.
+  if (other && theirs === 'full' && (own !== 'full' || (atom.el === 'C' && other.el !== 'C'))) return color(ctx, other);
+  return own !== 'no' ? color(ctx, atom) : '#000000';
 }
 
 /** Line from p to q; split into two colour halves when the end colours differ. */
@@ -219,8 +223,8 @@ function drawBond(ctx: Ctx, bond: Bond): void {
   const bb = ctx.boxes.get(b.id) ?? null;
   const pa = clipAt(pa0, pb0, ba);
   const pb = clipAt(pb0, pa0, bb);
-  const ca = bondColor(ctx, a, bond);
-  const cb = bondColor(ctx, b, bond);
+  const ca = bondColor(ctx, a, bond, b);
+  const cb = bondColor(ctx, b, bond, a);
   const len = Math.hypot(pb0.x - pa0.x, pb0.y - pa0.y) || 1;
   const ux = (pb0.x - pa0.x) / len;
   const uy = (pb0.y - pa0.y) / len;

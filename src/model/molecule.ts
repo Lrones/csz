@@ -7,6 +7,11 @@ export type BondOrder = 1 | 2 | 3;
 export type BondStereo = 'none' | 'wedge' | 'hash' | 'wavy';
 /** 'dative': coordination bond, drawn from donor (a) to acceptor (b). */
 export type BondKind = 'covalent' | 'dative';
+/**
+ * Bond colouring with element colours: 'no' = black, 'half' = the atom's half of the bond in its
+ * element colour, 'full' = the whole bond in the atom's colour.
+ */
+export type BondColoring = 'no' | 'half' | 'full';
 
 export interface Atom {
   id: number;
@@ -26,7 +31,7 @@ export interface Atom {
    */
   abbr?: string;
   /** With element colours: colour this atom's half of its bonds (default: bonds stay black). */
-  colorBonds?: boolean;
+  colorBonds?: BondColoring;
 }
 
 export interface Bond {
@@ -42,8 +47,8 @@ export interface Bond {
    * -1 = right. Undefined = automatic (inside the ring / towards the substituents).
    */
   position?: -1 | 0 | 1;
-  /** With element colours: true/false overrides the atoms' colorBonds setting for this bond. */
-  colored?: boolean;
+  /** With element colours: overrides the atoms' colorBonds setting for this bond. */
+  colored?: BondColoring;
 }
 
 /** Multicentre η^n bond from a metal to a π system (e.g. Cp in ferrocene). */

@@ -1,6 +1,7 @@
 import { analyse, isRDKitLoaded, loadRDKit } from '../chem/rdkit';
 import { parseCsz, serializeCsz } from '../io/csz';
 import { formula, implicitHydrogens } from '../model/chemistry';
+import { ABBREVIATIONS, abbreviation, attachmentElement, findAbbreviation } from '../model/abbreviations';
 import { isElementSymbol } from '../model/elements';
 import { Molecule, dist, distToSegment, type Atom, type BondOrder, type Point } from '../model/molecule';
 import { doubleBondPlacement, renderBody } from '../render/render';
@@ -53,6 +54,8 @@ export class Editor {
   private keys = new ElementKeys();
   /** Atom that received the last element key (target of a two-letter upgrade). */
   private keyTarget: number | null = null;
+  /** Whether the last key press applied an element (not a group), for the element usage stats. */
+  private lastKeyWasElement = false;
   private view = { ox: -6, oy: -5, s: PX_PER_BOND };
   private gesture:
     | { mode: 'stroke'; points: Point[] }
@@ -353,8 +356,9 @@ export class Editor {
     if (!h) return '';
     if (h.type === 'atom') {
       const a = this.mol.atom(h.id);
+      if (a.abbr) return `Group ${a.abbr} · type a symbol or abbreviation, right-click for more`;
       const hc = implicitHydrogens(this.mol, a);
-      return `Atom ${a.isotope ?? ''}${a.el}${hc ? `H${hc > 1 ? hc : ''}` : ''}${a.charge ? ` (charge ${a.charge > 0 ? '+' : ''}${a.charge})` : ''} · type a symbol, +/− for charge, right-click for more`;
+      return `Atom ${a.isotope ?? ''}${a.el}${hc ? `H${hc > 1 ? hc : ''}` : ''}${a.charge ? ` (charge ${a.charge > 0 ? '+' : ''}${a.charge})` : ''} · type a symbol or group (OMe, Ph...), +/− for charge, right-click for more`;
     }
     if (h.type === 'bond') return 'Bond · 1/2/3 order, W wedge, H hash, D dative, F flip, Del delete';
     return 'η bond · Del delete';
@@ -604,8 +608,20 @@ export class Editor {
   private setElement(id: number, el: string): void {
     const a = this.mol.atom(id);
     a.el = el;
+    a.abbr = undefined;
     a.hCount = undefined;
     if (a.isotope) a.isotope = undefined;
+  }
+
+  /** Sets an element symbol or a group abbreviation (the atom becomes the group's attachment atom). */
+  private setLabel(id: number, label: string, abbr: boolean): void {
+    if (!abbr) return this.setElement(id, label);
+    const group = abbreviation(label)!;
+    this.setElement(id, attachmentElement(group));
+    const a = this.mol.atom(id);
+    a.abbr = group.label;
+    a.charge = 0;
+    a.partial = undefined;
   }
 
   /** Live redraw while erasing; the undo step is recorded once when the button is released. */
@@ -677,33 +693,39 @@ export class Editor {
     if (!res) return;
     e.preventDefault();
     if (res.type === 'pending') {
-      this.cb.onStatus?.(`${res.prefix}… type the second letter (e.g. ${this.examplesFor(res.prefix)})`);
+      const ex = this.examplesFor(res.prefix);
+      this.cb.onStatus?.(`${res.prefix}… keep typing${ex ? ` (e.g. ${ex})` : ''}`);
       return;
     }
+    // Only element symbols count towards the adaptive element buttons.
+    const used = (replacesLast: boolean) => {
+      if (!res.abbr) this.cb.onElementUsed?.(res.label, replacesLast);
+    };
     if (res.upgrade && this.keyTarget !== null && this.mol.atoms.has(this.keyTarget)) {
-      this.setElement(this.keyTarget, res.el);
-      this.cb.onElementUsed?.(res.el, true);
+      this.setLabel(this.keyTarget, res.label, res.abbr);
+      used(this.lastKeyWasElement);
     } else if (h?.type === 'atom') {
-      this.setElement(h.id, res.el);
-      this.cb.onElementUsed?.(res.el, false);
+      this.setLabel(h.id, res.label, res.abbr);
+      used(false);
       this.keyTarget = h.id;
     } else {
       // Empty space: create the atom under the cursor and keep it as the hover target.
-      const a = this.mol.addAtom(res.el, this.cursor.x, this.cursor.y);
-      this.cb.onElementUsed?.(res.el, false);
+      const a = this.mol.addAtom('C', this.cursor.x, this.cursor.y);
+      this.setLabel(a.id, res.label, res.abbr);
+      used(false);
       this.hover = { type: 'atom', id: a.id };
       this.keyTarget = a.id;
     }
+    this.lastKeyWasElement = !res.abbr;
     this.commit();
     this.cb.onStatus?.(this.describeHover());
   }
 
   private examplesFor(prefix: string): string {
-    return [...'abcdefghiklmnorstuvy']
-      .map((c) => prefix + c)
-      .filter(isElementSymbol)
-      .slice(0, 4)
-      .join(', ');
+    const p = prefix.toLowerCase();
+    const elements = [...'abcdefghiklmnorstuvy'].map((c) => p.charAt(0).toUpperCase() + p.slice(1) + c).filter(isElementSymbol);
+    const groups = ABBREVIATIONS.map((g) => g.label).filter((l) => l.toLowerCase().startsWith(p) && l.length > p.length);
+    return [...elements, ...groups].slice(0, 4).join(', ');
   }
 
   // ---------------------------------------------------------------- context menu
@@ -728,7 +750,7 @@ export class Editor {
   private atomMenu(id: number): void {
     const a = this.mol.atom(id);
     this.menu.innerHTML = `
-      <div class="row"><span>Element</span><input data-f="el" value="${a.el}" maxlength="3"/></div>
+      <div class="row"><span>Label</span><input data-f="el" value="${a.abbr ?? a.el}" maxlength="6" title="Element symbol or group abbreviation (OMe, Ph, Boc...)"/></div>
       <div class="row"><span>Charge</span><button data-c="-1">−</button><b data-f="charge">${a.charge > 0 ? '+' : ''}${a.charge}</b><button data-c="1">+</button></div>
       <div class="row"><span>Partial</span><button data-p="δ+">δ+</button><button data-p="δ−">δ−</button><button data-p="">none</button></div>
       <div class="row"><span>Isotope</span><input data-f="iso" type="number" min="1" max="300" placeholder="natural" value="${a.isotope ?? ''}"/></div>
@@ -738,7 +760,10 @@ export class Editor {
     const apply = () => {
       const el = (this.menu.querySelector('[data-f=el]') as HTMLInputElement).value.trim();
       const norm = el.charAt(0).toUpperCase() + el.slice(1).toLowerCase();
-      if (isElementSymbol(norm) && norm !== a.el) {
+      const group = isElementSymbol(el) || isElementSymbol(norm) ? undefined : findAbbreviation(el);
+      if (group) {
+        if (group.label !== a.abbr) this.setLabel(id, group.label, true);
+      } else if (isElementSymbol(norm) && (norm !== a.el || a.abbr)) {
         this.setElement(id, norm);
         this.cb.onElementUsed?.(norm, false);
       }

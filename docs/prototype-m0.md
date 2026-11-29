@@ -2,7 +2,7 @@
 
 Goal of M0: test the two biggest risks before building the real editor, and choose the chemistry core.
 
-1. **Easy drawing**: freehand sketch → structure, and element entry by hovering an atom and pressing a key (two quick keys for two-letter symbols: `C` `l` → Cl).
+1. **Easy drawing**: freehand sketch → structure, and element entry by hovering an atom and pressing a key (two quick keys for two-letter symbols: `C` `l` → Cl). Group abbreviations as recommended by IUPAC (GR-2.3) are typed the same way (`o` `m` `e` → OMe, `c` `o` `2` `m` `e` → CO2Me, `t` `m` `s` → TMS); they count fully in formula and mass, are written reversed when the bond comes from the right (MeO, MeO2C) and are expanded to the full structure for SMILES and MOL export. Typed `Ac` and `Pr` mean acetyl and propyl; actinium and praseodymium are in the periodic table.
 2. **Metal complexes**: dative (coordination) bonds, η^n (haptic) bonds such as ferrocene, correct formulas and masses, and a readable 2D layout of coordination centres.
 
 ## Chemistry core decision: RDKit.js

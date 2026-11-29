@@ -1,4 +1,5 @@
 import { allowedValences, element, isotopeMass } from './elements';
+import { abbreviation } from './abbreviations';
 import type { Atom, Molecule } from './molecule';
 
 /**
@@ -21,6 +22,8 @@ export function valenceUsed(mol: Molecule, atomId: number): number {
 }
 
 export function implicitHydrogens(mol: Molecule, atom: Atom): number {
+  // A group abbreviation carries its own hydrogens (see formula()); none are drawn.
+  if (atom.abbr) return 0;
   if (atom.hCount !== undefined) return atom.hCount;
   const valences = allowedValences(atom.el, atom.charge);
   if (!valences) return 0;
@@ -31,6 +34,8 @@ export function implicitHydrogens(mol: Molecule, atom: Atom): number {
 
 /** True when an atom exceeds every allowed valence (drawn with a warning). */
 export function isOverValent(mol: Molecule, atom: Atom): boolean {
+  // Abbreviated groups (all single-attachment) take exactly one bond.
+  if (atom.abbr) return valenceUsed(mol, atom.id) > 1;
   const valences = allowedValences(atom.el, atom.charge);
   if (!valences) return false;
   return valenceUsed(mol, atom.id) > valences[valences.length - 1];
@@ -56,7 +61,20 @@ export function formula(mol: Molecule): FormulaResult {
   let exact = 0;
   let charge = 0;
   const add = (key: string, n: number) => counts.set(key, (counts.get(key) ?? 0) + n);
+  const addElement = (el: string, n: number) => {
+    const info = element(el)!;
+    add(el, n);
+    mw += n * info.weight;
+    exact += n * info.monoisotopic;
+  };
   for (const atom of mol.atoms.values()) {
+    const group = atom.abbr ? abbreviation(atom.abbr) : undefined;
+    if (group) {
+      for (const [el, n] of Object.entries(group.formula)) addElement(el, n);
+      // A group drawn on its own is the free molecule (OMe alone = methanol).
+      if (valenceUsed(mol, atom.id) === 0) addElement('H', 1);
+      continue;
+    }
     const info = element(atom.el);
     if (!info) continue;
     charge += atom.charge;

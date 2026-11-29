@@ -20,6 +20,11 @@ export interface Atom {
   partial?: 'δ+' | 'δ−';
   /** Explicit hydrogen count overriding the automatic one. */
   hCount?: number;
+  /**
+   * Group abbreviation (superatom) such as 'OMe' or 'Ph', see model/abbreviations.ts. `el` is then
+   * the group's attachment atom; the rest of the group is implicit until expanded.
+   */
+  abbr?: string;
   /** With element colours: colour this atom's half of its bonds (default: bonds stay black). */
   colorBonds?: boolean;
 }

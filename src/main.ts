@@ -1,5 +1,5 @@
 import './style.css';
-import { smilesToMolecule } from './chem/rdkit';
+import { expandAbbreviations, smilesToMolecule } from './chem/rdkit';
 import { Editor, type Tool } from './editor/editor';
 import type { BondTool } from './editor/sketch';
 import { ferrocene, SMILES_EXAMPLES, zeise } from './examples';
@@ -245,7 +245,9 @@ const commands: Record<string, () => void> = {
     );
     download('structure.svg', svg, 'image/svg+xml');
   },
-  'export-mol': () => download('structure.mol', toMolfileV3000(editor.mol, 'CSZ export'), 'chemical/x-mdl-molfile'),
+  // Group abbreviations are written out in full (needs RDKit for their layout).
+  'export-mol': async () =>
+    download('structure.mol', toMolfileV3000(await expandAbbreviations(editor.mol), 'CSZ export'), 'chemical/x-mdl-molfile'),
 };
 document.querySelectorAll<HTMLButtonElement>('[data-cmd]').forEach((btn) =>
   btn.addEventListener('click', () => commands[btn.dataset.cmd!]()),

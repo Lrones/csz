@@ -18,11 +18,12 @@ export const HOTKEYS: HotkeyGroup[] = [
     items: [
       { keys: ['C', 'N', 'O', 'S', '…'], action: 'Set element (on empty space: new atom)' },
       { keys: ['C', 'l'], action: 'Two quick keys for two-letter symbols: Cl, Br, Fe, Pt, Zn…' },
+      { keys: ['O', 'M', 'e'], action: 'Type a group abbreviation quickly: Me, Et, iPr, tBu, Ph, Bn, Ac, OMe, CO2Me, CF3, Boc, Ts, TMS, TBS…' },
       { keys: ['+'], action: 'Charge +1' },
       { keys: ['-'], action: 'Charge −1' },
       { keys: ['0'], action: 'Remove charge' },
       { keys: ['Del'], action: 'Delete atom' },
-      { keys: ['Right-click'], action: 'Atom menu: element, charge, δ+/δ−, isotope, H count' },
+      { keys: ['Right-click'], action: 'Atom menu: element or group label, charge, δ+/δ−, isotope, H count' },
     ],
   },
   {

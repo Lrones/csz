@@ -24,6 +24,7 @@ const round = (v: number) => Math.round(v * 1e4) / 1e4;
 /** Canonical key order so that saved files diff cleanly. Optional fields are omitted when unset. */
 function atomOut(a: Atom): Atom {
   const out: Atom = { id: a.id, el: a.el, x: round(a.x), y: round(a.y), charge: a.charge ?? 0 };
+  if (a.abbr !== undefined) out.abbr = a.abbr;
   if (a.isotope !== undefined) out.isotope = a.isotope;
   if (a.partial !== undefined) out.partial = a.partial;
   if (a.hCount !== undefined) out.hCount = a.hCount;

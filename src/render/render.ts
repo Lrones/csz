@@ -1,4 +1,5 @@
 import { implicitHydrogens, isOverValent } from '../model/chemistry';
+import { abbreviation } from '../model/abbreviations';
 import { elementColor, isMetal } from '../model/elements';
 import type { Atom, Bond, Molecule, Point } from '../model/molecule';
 import type { DrawingStyle } from './style';
@@ -39,7 +40,7 @@ function textWidth(s: string, size: number): number {
 }
 
 export function hasLabel(mol: Molecule, atom: Atom): boolean {
-  if (atom.el !== 'C') return true;
+  if (atom.el !== 'C' || atom.abbr) return true;
   if (atom.charge || atom.isotope || atom.hCount !== undefined) return true;
   return mol.bondsOf(atom.id).length === 0 && mol.hapticsOf(atom.id).length === 0;
 }
@@ -47,7 +48,69 @@ export function hasLabel(mol: Molecule, atom: Atom): boolean {
 export function labelBox(mol: Molecule, atom: Atom, style: DrawingStyle): LabelBox | null {
   if (!hasLabel(mol, atom)) return null;
   const fs = style.fontSize;
+  const group = groupLabel(mol, atom, style);
+  // Bonds end at the character of the attachment atom.
+  if (group) return { hw: group.anchorW / 2 + style.margin, hh: fs * 0.36 + style.margin };
   return { hw: textWidth(atom.el, fs) / 2 + style.margin, hh: fs * 0.36 + style.margin };
+}
+
+interface Run {
+  text: string;
+  kind: 'normal' | 'sub' | 'italic';
+  width: number;
+}
+
+/** Layout of a group abbreviation label (OMe, MeO2C, tBu...) in pt, relative to the atom. */
+export interface GroupLabel {
+  /** Label as written: the reversed form (MeO, MeO2C) when the bond comes from the right. */
+  text: string;
+  runs: Run[];
+  /** x of the start of the text relative to the atom; the attachment character is centred on it. */
+  startX: number;
+  width: number;
+  /** Width of the attachment character. */
+  anchorW: number;
+}
+
+/**
+ * Splits a label into runs: digits as subscripts (CO2Me, NMe2), the isomer prefixes of iPr,
+ * sBu, tBu in italics (IUPAC GR-2.3), everything else upright.
+ */
+function labelRuns(text: string, fs: number): Run[] {
+  const runs: Run[] = [];
+  const sub = fs * 0.7;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    const kind: Run['kind'] = /[0-9]/.test(ch) ? 'sub' : /[ist]/.test(ch) && /^(Pr|Bu)/.test(text.slice(i + 1)) ? 'italic' : 'normal';
+    const width = textWidth(ch, kind === 'sub' ? sub : fs);
+    const last = runs[runs.length - 1];
+    if (last && last.kind === kind) {
+      last.text += ch;
+      last.width += width;
+    } else runs.push({ text: ch, kind, width });
+  }
+  return runs;
+}
+
+/** Whether the neighbours of an atom lie (on average) to its right. */
+function bondsFromRight(mol: Molecule, atom: Atom): boolean {
+  const neighbors = mol.neighbors(atom.id);
+  return neighbors.length > 0 && neighbors.reduce((acc, n) => acc + (n.x - atom.x), 0) > 0.01;
+}
+
+export function groupLabel(mol: Molecule, atom: Atom, style: DrawingStyle): GroupLabel | null {
+  const group = atom.abbr ? abbreviation(atom.abbr) : undefined;
+  if (!group) return null;
+  const fs = style.fontSize;
+  const reversed = bondsFromRight(mol, atom);
+  const text = reversed ? (group.reversed ?? group.label) : group.label;
+  const runs = labelRuns(text, fs);
+  const width = runs.reduce((acc, r) => acc + r.width, 0);
+  // The attachment atom is the first character, or the last one when written reversed.
+  const anchorChar = reversed ? text[text.length - 1] : text[0];
+  const anchorW = textWidth(anchorChar, /[0-9]/.test(anchorChar) ? fs * 0.7 : fs);
+  const startX = reversed ? -width + anchorW / 2 : -anchorW / 2;
+  return { text, runs, startX, width, anchorW };
 }
 
 /** Shortens segment p->q so it starts outside the label box around p. */
@@ -265,11 +328,39 @@ function chargeText(charge: number): string {
   return (n > 1 ? String(n) : '') + (charge > 0 ? '+' : '−');
 }
 
+function drawGroupLabel(ctx: Ctx, atom: Atom, g: GroupLabel): void {
+  const s = ctx.o.style;
+  const fs = s.fontSize;
+  const p = ctx.pos(atom);
+  const col = color(ctx, atom);
+  let dy = 0;
+  const spans = g.runs.map((r) => {
+    const shift = (r.kind === 'sub' ? fs * 0.22 : 0) - dy;
+    dy += shift;
+    const attrs = [
+      shift ? `dy="${fmt(shift)}"` : '',
+      r.kind === 'sub' ? `font-size="${fmt(fs * 0.7)}"` : '',
+      r.kind === 'italic' ? 'font-style="italic"' : '',
+    ].filter(Boolean);
+    return `<tspan${attrs.length ? ' ' + attrs.join(' ') : ''}>${esc(r.text)}</tspan>`;
+  });
+  ctx.out.push(
+    `<text x="${fmt(p.x + g.startX)}" y="${fmt(p.y + fs * 0.36)}" font-size="${fmt(fs)}" font-family="${s.fontFamily}" fill="${col}" data-abbr="${esc(atom.abbr!)}">${spans.join('')}</text>`,
+  );
+  if (ctx.o.editor && isOverValent(ctx.mol, atom)) {
+    ctx.out.push(
+      `<circle cx="${fmt(p.x)}" cy="${fmt(p.y)}" r="${fmt(fs * 0.75)}" fill="none" stroke="#d00" stroke-width="${fmt(s.lineWidth)}" stroke-dasharray="1 1"/>`,
+    );
+  }
+}
+
 function drawLabel(ctx: Ctx, atom: Atom): void {
   const { mol, o } = ctx;
   const s = o.style;
   const fs = s.fontSize;
   const p = ctx.pos(atom);
+  const group = groupLabel(mol, atom, s);
+  if (group) return drawGroupLabel(ctx, atom, group);
   const col = color(ctx, atom);
   const h = isMetal(atom.el) ? 0 : implicitHydrogens(mol, atom);
   const neighbors = mol.neighbors(atom.id);
@@ -387,8 +478,9 @@ export function bounds(mol: Molecule, style: DrawingStyle): { x: number; y: numb
     const x = a.x * style.bondLength;
     const y = a.y * style.bondLength;
     const pad = hasLabel(mol, a) ? style.fontSize * 1.6 : style.lineWidth * 2;
-    minX = Math.min(minX, x - pad);
-    maxX = Math.max(maxX, x + pad);
+    const g = groupLabel(mol, a, style);
+    minX = Math.min(minX, x - pad + (g ? Math.min(0, g.startX) : 0));
+    maxX = Math.max(maxX, x + pad + (g ? Math.max(0, g.startX + g.width) : 0));
     minY = Math.min(minY, y - pad);
     maxY = Math.max(maxY, y + pad);
   }

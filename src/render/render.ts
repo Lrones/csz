@@ -19,6 +19,12 @@ export interface RenderOptions {
    * heteroaromatic rings drawn with alternating bonds, and π systems bound by an η bond.
    */
   aromaticCircles?: boolean;
+  /**
+   * η-bound rings when aromatic circles are off: charge-separated (default; cyclopentadienide
+   * rings with localised double bonds and "−", the metal carrying the matching positive
+   * charge, no metal–ring lines), or dashed lines from the metal to every ring atom.
+   */
+  hapticStyle?: 'dashed' | 'ionic';
   /** Lone pairs: not shown, as two dots (:) or as a bar (Lewis notation). Atoms can override. */
   lonePairs?: 'off' | 'dots' | 'bar';
   /** Padding around the drawing in pt for exports. */
@@ -208,6 +214,16 @@ function line(ctx: Ctx, p: Point, q: Point, cp: string, cq: string, width = ctx.
   ctx.out.push(`<line x1="${fmt(m.x)}" y1="${fmt(m.y)}" x2="${fmt(q.x)}" y2="${fmt(q.y)}" stroke="${cq}" ${attrs}/>`);
 }
 
+/** Dashed line that starts and ends with a full dash (at least two dashes). */
+function dashedLine(ctx: Ctx, pa: Point, pb: Point, ca: string, cb: string): void {
+  const s = ctx.o.style;
+  const l = Math.hypot(pb.x - pa.x, pb.y - pa.y);
+  const dashLen = Math.min(s.lineWidth * 4, l / 2.7);
+  const n = Math.max(2, Math.round((l + dashLen * 0.7) / (dashLen * 1.7)));
+  const gap = (l - n * dashLen) / (n - 1);
+  line(ctx, pa, pb, ca, cb, s.lineWidth, ` stroke-dasharray="${fmt(dashLen)} ${fmt(Math.max(gap, 0.1))}"`);
+}
+
 function ringFor(ctx: Ctx, bond: Bond): number[] | undefined {
   let best: number[] | undefined;
   for (const r of ctx.rings) {
@@ -277,13 +293,7 @@ function drawBond(ctx: Ctx, bond: Bond): void {
   if (bond.kind === 'dashed' || bond.kind === 'dotted') {
     // Dashes start and end with a full dash; dots are round dots of line width.
     const l = Math.hypot(pb.x - pa.x, pb.y - pa.y);
-    if (bond.kind === 'dashed') {
-      // At least two dashes, even on a short bond between two labels.
-      const dashLen = Math.min(s.lineWidth * 4, l / 2.7);
-      const n = Math.max(2, Math.round((l + dashLen * 0.7) / (dashLen * 1.7)));
-      const gap = (l - n * dashLen) / (n - 1);
-      return line(ctx, pa, pb, ca, cb, s.lineWidth, ` stroke-dasharray="${fmt(dashLen)} ${fmt(Math.max(gap, 0.1))}"`);
-    }
+    if (bond.kind === 'dashed') return dashedLine(ctx, pa, pb, ca, cb);
     const n = Math.max(2, Math.round(l / (s.lineWidth * 3)));
     const step = l / n;
     return void ctx.out.push(
@@ -390,10 +400,23 @@ function drawHaptic(ctx: Ctx, h: { metal: number; atoms: number[] }): void {
   const pc = ctx.pos({ ...metal, x: c.x, y: c.y });
   const pm0 = ctx.pos(metal);
   const pm = clipAt(pm0, pc, ctx.boxes.get(metal.id) ?? null);
-  line(ctx, pm, pc, bondColor(ctx, metal), bondColor(ctx, metal));
   // A closed ring drawn with single bonds only is shown as a delocalised π system.
   const ring = ctx.rings.find((r) => r.length === h.atoms.length && r.every((x) => h.atoms.includes(x)));
-  if (o.aromaticCircles !== false && ring && ring.every((id, i) => mol.bondBetween(id, ring[(i + 1) % ring.length])?.order === 1)) {
+  const delocalised = !!ring && ring.every((id, i) => mol.bondBetween(id, ring[(i + 1) % ring.length])?.order === 1);
+  if (delocalised && o.aromaticCircles === false) {
+    // Without the circle, a line to the ring centre would read as a bond to nothing:
+    // dashed lines to every ring atom instead.
+    const col = bondColor(ctx, metal);
+    for (const id of ring) {
+      const pa = ctx.pos(mol.atom(id));
+      const from = clipAt(pm0, pa, ctx.boxes.get(metal.id) ?? null);
+      const box = ctx.boxes.get(id) ?? null;
+      dashedLine(ctx, from, box ? clipAt(pa, from, box) : pa, col, col);
+    }
+    return;
+  }
+  line(ctx, pm, pc, bondColor(ctx, metal), bondColor(ctx, metal));
+  if (o.aromaticCircles !== false && delocalised) {
     const r = Math.min(...ring.map((id) => Math.hypot(ctx.pos(mol.atom(id)).x - pc.x, ctx.pos(mol.atom(id)).y - pc.y)));
     const inner = r * Math.cos(Math.PI / ring.length) * 0.62;
     ctx.out.push(
@@ -672,6 +695,17 @@ function boldEnd(ctx: Ctx, at: Atom, to: Atom, p: Point, bondId: number | null, 
 
 /** Renders the molecule body (no <svg> wrapper) in pt coordinates: model (x, y) -> (x, y) * bondLength. */
 export function renderBody(mol: Molecule, o: RenderOptions): string {
+  if (o.aromaticCircles === false && o.hapticStyle !== 'dashed') {
+    const ionic = chargeSeparated(mol);
+    if (ionic) {
+      const k = o.style.bondLength;
+      const fs = o.style.fontSize;
+      const minus = ionic.centres.map(
+        (c) => `<text x="${fmt(c.x * k)}" y="${fmt(c.y * k + fs * 0.36)}" font-size="${fmt(fs)}" font-family="${o.style.fontFamily}" text-anchor="middle" fill="#000">−</text>`,
+      );
+      return [renderBody(ionic.mol, { ...o, hapticStyle: 'dashed' }), ...minus].join('\n');
+    }
+  }
   const k = o.style.bondLength;
   const boxes = new Map<number, LabelBox | null>();
   for (const a of mol.atoms.values()) boxes.set(a.id, labelBox(mol, a, o.style));
@@ -686,6 +720,42 @@ export function renderBody(mol: Molecule, o: RenderOptions): string {
   for (const a of mol.atoms.values()) drawElectrons(ctx, a);
   drawAnnotations(ctx);
   return ctx.out.join('\n');
+}
+
+/**
+ * Charge-separated view of η5-cyclopentadienyl complexes: each Cp ring (five C, single bonds
+ * only) becomes a cyclopentadienide with two localised double bonds, its metal gets +1 per
+ * ring. Returns null when there is no such ring. The ring centres carry the "−".
+ */
+export function chargeSeparated(mol: Molecule): { mol: Molecule; centres: Point[] } | null {
+  const rings = mol.rings();
+  const cp: { metal: number; id: number; ring: number[] }[] = [];
+  for (const h of mol.haptics.values()) {
+    if (h.atoms.length !== 5 || !h.atoms.every((id) => mol.atom(id).el === 'C' && !mol.atom(id).charge)) continue;
+    const ring = rings.find((r) => r.length === 5 && r.every((x) => h.atoms.includes(x)));
+    if (ring && ring.every((id, i) => mol.bondBetween(id, ring[(i + 1) % 5])?.order === 1)) cp.push({ metal: h.metal, id: h.id, ring });
+  }
+  if (!cp.length) return null;
+  const out = mol.clone();
+  const centres: Point[] = [];
+  for (const { metal, id, ring } of cp) {
+    centres.push(mol.centroid(ring));
+    // The ring atom farthest from the metal keeps single bonds; the two double bonds sit
+    // on the metal side, symmetric.
+    const m = mol.atom(metal);
+    const far = ring.reduce((a, b) => (dist(mol.atom(b), m) > dist(mol.atom(a), m) ? b : a));
+    const i = ring.indexOf(far);
+    const r = [...ring.slice(i + 1), ...ring.slice(0, i + 1)];
+    out.haptics.delete(id);
+    out.bondBetween(r[0], r[1])!.order = 2;
+    out.bondBetween(r[2], r[3])!.order = 2;
+    out.atom(metal).charge = (out.atom(metal).charge ?? 0) + 1;
+  }
+  return { mol: out, centres };
+}
+
+function dist(a: { x: number; y: number }, b: { x: number; y: number }): number {
+  return Math.hypot(a.x - b.x, a.y - b.y);
 }
 
 /** Bounding box of the drawing in pt. */

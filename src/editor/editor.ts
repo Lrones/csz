@@ -43,6 +43,8 @@ export interface ViewSettings {
   aromaticCircles: boolean;
   /** Lone pairs: hidden, as dots or as bars. */
   lonePairs: 'off' | 'dots' | 'bar';
+  /** η-bound rings when circles are off: dashed lines to all ring atoms, or charge-separated. */
+  hapticStyle?: 'dashed' | 'ionic';
 }
 
 export interface EditorCallbacks {
@@ -258,6 +260,7 @@ export class Editor {
       dativeArrows: this.settings.dativeArrows,
       aromaticCircles: this.settings.aromaticCircles,
       lonePairs: this.settings.lonePairs,
+      hapticStyle: this.settings.hapticStyle,
       atomCip: this.settings.showCip ? this.atomCip : undefined,
       bondCip: this.settings.showCip ? this.bondCip : undefined,
       editor: true,

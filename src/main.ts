@@ -52,7 +52,12 @@ colorSelect.addEventListener('change', () => editor.updateSettings({ colors: col
 const dative = $<HTMLInputElement>('#dative-arrows');
 dative.addEventListener('change', () => editor.updateSettings({ dativeArrows: dative.checked }));
 const aroCircles = $<HTMLInputElement>('#aromatic-circles');
-aroCircles.addEventListener('change', () => editor.updateSettings({ aromaticCircles: aroCircles.checked }));
+const hapticSel = $<HTMLSelectElement>('#haptic-style');
+aroCircles.addEventListener('change', () => {
+  editor.updateSettings({ aromaticCircles: aroCircles.checked });
+  hapticSel.disabled = aroCircles.checked;
+});
+hapticSel.addEventListener('change', () => editor.updateSettings({ hapticStyle: hapticSel.value as 'dashed' | 'ionic' }));
 const lonePairSel = $<HTMLSelectElement>('#lone-pairs');
 lonePairSel.addEventListener('change', () => editor.updateSettings({ lonePairs: lonePairSel.value as 'off' | 'dots' | 'bar' }));
 const cip = $<HTMLInputElement>('#show-cip');
@@ -69,6 +74,8 @@ function syncSettingsUi(): void {
   dative.checked = editor.settings.dativeArrows;
   cip.checked = editor.settings.showCip;
   aroCircles.checked = editor.settings.aromaticCircles !== false;
+  hapticSel.value = editor.settings.hapticStyle ?? 'ionic';
+  hapticSel.disabled = aroCircles.checked;
   lonePairSel.value = editor.settings.lonePairs ?? 'off';
 }
 
@@ -422,7 +429,7 @@ const commands: Record<string, () => void> = {
     const json = serializeCsz(editor.mol, { ...editor.settings });
     const svg = renderSvgDocument(
       editor.mol,
-      { style: editor.style, colors: editor.settings.colors, dativeArrows: editor.settings.dativeArrows, aromaticCircles: editor.settings.aromaticCircles, lonePairs: editor.settings.lonePairs },
+      { style: editor.style, colors: editor.settings.colors, dativeArrows: editor.settings.dativeArrows, aromaticCircles: editor.settings.aromaticCircles, hapticStyle: editor.settings.hapticStyle, lonePairs: editor.settings.lonePairs },
       cszMetadata(json),
     );
     download('structure.svg', svg, 'image/svg+xml');

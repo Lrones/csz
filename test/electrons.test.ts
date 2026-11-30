@@ -4,7 +4,8 @@ import { fromMolfileV3000, toMolfileV3000 } from '../src/io/molfile';
 import { addRing } from '../src/editor/sketch';
 import { formula, implicitHydrogens, lonePairCount } from '../src/model/chemistry';
 import { Molecule } from '../src/model/molecule';
-import { aromaticRings, electronAngles, renderBody } from '../src/render/render';
+import { aromaticRings, chargeSeparated, electronAngles, renderBody } from '../src/render/render';
+import { ferrocene } from '../src/examples';
 import { STYLES } from '../src/render/style';
 
 const style = STYLES[0];
@@ -101,5 +102,31 @@ describe('lone pair placement', () => {
   });
   it('spreads pairs evenly around a free ion', () => {
     expect(deg(electronAngles([], 4))).toEqual([270, 0, 90, 180]);
+  });
+});
+
+describe('η rings without aromatic circles', () => {
+  const count = (svg: string, re: RegExp) => (svg.match(re) ?? []).length;
+  it('draws dashed lines from Fe to all ten Cp carbons', () => {
+    const svg = render(ferrocene(), { aromaticCircles: false, hapticStyle: 'dashed' });
+    expect(count(svg, /stroke-dasharray/g)).toBe(10);
+    expect(count(svg, /<circle/g)).toBe(0);
+  });
+  it('keeps the circle and one line per ring when circles are on', () => {
+    const svg = render(ferrocene());
+    expect(count(svg, /stroke-dasharray/g)).toBe(0);
+    expect(count(svg, /<circle/g)).toBe(2);
+  });
+  it('charge-separated: Fe2+ and two cyclopentadienide rings with two C=C each', () => {
+    const m = ferrocene();
+    const ionic = chargeSeparated(m)!;
+    expect(ionic.mol.haptics.size).toBe(0);
+    expect([...ionic.mol.bonds.values()].filter((b) => b.order === 2)).toHaveLength(4);
+    expect([...ionic.mol.atoms.values()].find((a) => a.el === 'Fe')!.charge).toBe(2);
+    expect(ionic.centres).toHaveLength(2);
+    expect(m.haptics.size).toBe(2); // the drawing itself is unchanged
+    const svg = render(m, { aromaticCircles: false }); // charge-separated is the default
+    expect(count(svg, />−</g)).toBe(2);
+    expect(svg).toContain('2+');
   });
 });

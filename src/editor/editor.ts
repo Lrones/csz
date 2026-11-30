@@ -768,8 +768,9 @@ export class Editor {
     if (this.tool !== 'draw') return;
     const t = this.template;
     if (t.kind === 'element') {
-      if (h?.type === 'atom') this.setElement(h.id, t.el);
-      else if (!h) this.mol.addAtom(t.el, p.x, p.y);
+      if (h?.type === 'atom') {
+        if (t.el !== 'C' || !this.toggleCarbonLabel(h.id)) this.setElement(h.id, t.el);
+      } else if (!h) this.mol.addAtom(t.el, p.x, p.y);
       if (!h || h.type === 'atom') this.cb.onElementUsed?.(t.el, false);
       this.commit();
       return;
@@ -845,8 +846,21 @@ export class Editor {
     const a = this.mol.atom(id);
     a.el = el;
     a.abbr = undefined;
+    a.showLabel = undefined;
     a.hCount = undefined;
     if (a.isotope) a.isotope = undefined;
+  }
+
+  /**
+   * "C" on a carbon: a bare skeletal vertex gets its explicit label with hydrogens (CH3,
+   * CH2...), a labelled one goes back to the skeletal vertex. Returns false for other atoms.
+   */
+  private toggleCarbonLabel(id: number): boolean {
+    const a = this.mol.atom(id);
+    if (a.el !== 'C' || a.abbr || a.charge || a.isotope || a.hCount !== undefined) return false;
+    if (!this.mol.bondsOf(id).length && !this.mol.hapticsOf(id).length) return false;
+    a.showLabel = a.showLabel ? undefined : true;
+    return true;
   }
 
   /** Sets an element symbol or a group abbreviation (the atom becomes the group's attachment atom). */
@@ -957,7 +971,7 @@ export class Editor {
       this.setLabel(this.keyTarget, res.label, res.abbr);
       used(this.lastKeyWasElement);
     } else if (h?.type === 'atom') {
-      this.setLabel(h.id, res.label, res.abbr);
+      if (res.label !== 'C' || res.abbr || !this.toggleCarbonLabel(h.id)) this.setLabel(h.id, res.label, res.abbr);
       used(false);
       this.keyTarget = h.id;
     } else {

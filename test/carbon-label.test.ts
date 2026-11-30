@@ -1,0 +1,39 @@
+import { describe, expect, it } from 'vitest';
+import { parseCsz, serializeCsz } from '../src/io/csz';
+import { Molecule } from '../src/model/molecule';
+import { hasLabel, renderBody } from '../src/render/render';
+import { STYLES } from '../src/render/style';
+
+describe('explicit carbon labels', () => {
+  const ethanol = () => {
+    const m = new Molecule();
+    const c1 = m.addAtom('C', 0, 0);
+    const c2 = m.addAtom('C', 0.87, -0.5);
+    const o = m.addAtom('O', 1.73, 0);
+    m.addBond(c1.id, c2.id);
+    m.addBond(c2.id, o.id);
+    return { m, c1, c2 };
+  };
+  it('draws a carbon with showLabel as CH3 / CH2 with automatic hydrogens', () => {
+    const { m, c1, c2 } = ethanol();
+    expect(hasLabel(m, c1)).toBe(false);
+    c1.showLabel = true;
+    c2.showLabel = true;
+    expect(hasLabel(m, c1)).toBe(true);
+    const svg = renderBody(m, { style: STYLES[0], colors: 'mono', dativeArrows: true });
+    const texts = svg.match(/<text[^>]*>.*?<\/text>/g)!.map((t) => t.replace(/<[^>]+>/g, ''));
+    expect(texts.filter((t) => t === 'C')).toHaveLength(2);
+    expect(texts).toContain('H3');
+    expect(texts).toContain('H2');
+    // Terminal CH3 bonded to the right: the hydrogens go on the left (H3C).
+    const hx = Number(svg.match(/<text x="([-\d.]+)"[^>]*>(?:<tspan[^>]*>)?H(?:<\/tspan>)?<tspan[^>]*>3/)?.[1] ?? NaN);
+    expect(hx).toBeLessThan(0);
+  });
+  it('round-trips through .csz', () => {
+    const { m, c1 } = ethanol();
+    c1.showLabel = true;
+    const back = parseCsz(serializeCsz(m)).molecule;
+    expect(back.atom(c1.id).showLabel).toBe(true);
+    expect([...back.atoms.values()].filter((a) => a.showLabel)).toHaveLength(1);
+  });
+});

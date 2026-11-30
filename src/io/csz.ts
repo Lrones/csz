@@ -36,6 +36,7 @@ function atomOut(a: Atom): Atom {
   if (a.partial !== undefined) out.partial = a.partial;
   if (a.radical) out.radical = a.radical;
   if (a.lonePairs !== undefined) out.lonePairs = a.lonePairs;
+  if (a.showLabel && a.el === 'C') out.showLabel = true;
   if (a.hCount !== undefined) out.hCount = a.hCount;
   const cb = coloring(a.colorBonds);
   if (cb && cb !== 'no') out.colorBonds = cb;

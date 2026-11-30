@@ -53,7 +53,7 @@ function textWidth(s: string, size: number): number {
 }
 
 export function hasLabel(mol: Molecule, atom: Atom): boolean {
-  if (atom.el !== 'C' || atom.abbr) return true;
+  if (atom.el !== 'C' || atom.abbr || atom.showLabel) return true;
   if (atom.charge || atom.isotope || atom.hCount !== undefined) return true;
   return mol.bondsOf(atom.id).length === 0 && mol.hapticsOf(atom.id).length === 0;
 }
@@ -457,6 +457,31 @@ function drawGroupLabel(ctx: Ctx, atom: Atom, g: GroupLabel): void {
   }
 }
 
+/**
+ * Where the H of a label goes: away from the bonds horizontally (right by default, left when
+ * the bonds point right); when bonds leave on both sides, above or below, whichever is freer.
+ */
+export function hSide(mol: Molecule, atom: Atom): 'left' | 'right' | 'up' | 'down' {
+  const neighbors = mol.neighbors(atom.id);
+  if (neighbors.length === 0 && mol.hapticsOf(atom.id).length === 0) {
+    return ['O', 'S', 'Se', 'Te', 'F', 'Cl', 'Br', 'I'].includes(atom.el) ? 'left' : 'right';
+  }
+  const angles = neighbors.map((n) => Math.atan2(n.y - atom.y, n.x - atom.x));
+  for (const h of mol.hapticsOf(atom.id)) {
+    const c = mol.centroid(h.atoms);
+    angles.push(Math.atan2(c.y - atom.y, c.x - atom.x));
+  }
+  const clearance = (dir: number) => Math.min(...angles.map((a) => Math.abs(Math.atan2(Math.sin(a - dir), Math.cos(a - dir)))));
+  const blocked = (dir: number) => clearance(dir) < (50 * Math.PI) / 180;
+  const right = blocked(0);
+  const left = blocked(Math.PI);
+  if (right && !left) return 'left';
+  if (left && !right) return 'right';
+  if (right && left && neighbors.length >= 2) return clearance(-Math.PI / 2) >= clearance(Math.PI / 2) ? 'up' : 'down';
+  const mx = neighbors.reduce((acc, n) => acc + (n.x - atom.x), 0);
+  return mx > 0.01 ? 'left' : 'right';
+}
+
 function drawLabel(ctx: Ctx, atom: Atom): void {
   const { mol, o } = ctx;
   const s = o.style;
@@ -466,14 +491,8 @@ function drawLabel(ctx: Ctx, atom: Atom): void {
   if (group) return drawGroupLabel(ctx, atom, group);
   const col = color(ctx, atom);
   const h = isMetal(atom.el) ? 0 : implicitHydrogens(mol, atom);
-  const neighbors = mol.neighbors(atom.id);
-  let hLeft: boolean;
-  if (neighbors.length === 0 && mol.hapticsOf(atom.id).length === 0) {
-    hLeft = ['O', 'S', 'Se', 'Te', 'F', 'Cl', 'Br', 'I'].includes(atom.el);
-  } else {
-    const mx = neighbors.reduce((acc, n) => acc + (ctx.pos(n).x - p.x), 0);
-    hLeft = mx > 0.01 && neighbors.length > 0;
-  }
+  const side = hSide(mol, atom);
+  const hLeft = side === 'left';
   const base = p.y + fs * 0.36;
   const sub = fs * 0.7;
   const elW = textWidth(atom.el, fs);
@@ -486,7 +505,11 @@ function drawLabel(ctx: Ctx, atom: Atom): void {
   if (h > 0) {
     const hText = `<tspan>H</tspan>${h > 1 ? `<tspan font-size="${fmt(sub)}" dy="${fmt(fs * 0.22)}">${h}</tspan>` : ''}`;
     const hW = textWidth('H', fs) + (h > 1 ? textWidth(String(h), sub) : 0);
-    if (hLeft) {
+    if (side === 'up' || side === 'down') {
+      // Bonds on both sides: H above or below the symbol, centred.
+      const y = base + (side === 'up' ? -1 : 1) * fs * 0.95;
+      parts.push(`<text x="${fmt(p.x - textWidth('H', fs) / 2)}" y="${fmt(y)}" font-size="${fmt(fs)}" ${font} fill="${col}">${hText}</text>`);
+    } else if (hLeft) {
       parts.push(`<text x="${fmt(left - hW)}" y="${fmt(base)}" font-size="${fmt(fs)}" ${font} fill="${col}">${hText}</text>`);
       left -= hW;
     } else {
@@ -560,8 +583,7 @@ function drawElectrons(ctx: Ctx, atom: Atom): void {
     taken.push(Math.atan2(c.y - atom.y, c.x - atom.x));
   }
   if (labelled && implicitHydrogens(mol, atom) > 0) {
-    const mx = mol.neighbors(atom.id).reduce((acc, n) => acc + (n.x - atom.x), 0);
-    taken.push(mx > 0.01 ? Math.PI : 0);
+    taken.push({ right: 0, left: Math.PI, up: -Math.PI / 2, down: Math.PI / 2 }[hSide(mol, atom)]);
   }
   // The charge sits upper right; with no bonds the even layout already leaves that free.
   if (atom.charge && taken.length) taken.push(-Math.PI / 4);

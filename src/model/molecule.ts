@@ -32,6 +32,8 @@ export interface Atom {
   radical?: 1 | 2;
   /** Lone pairs on this atom: true/false overrides the view setting. */
   lonePairs?: boolean;
+  /** Carbon drawn with its label (e.g. CH3) instead of as a bare skeletal vertex. */
+  showLabel?: boolean;
   /** Explicit hydrogen count overriding the automatic one. */
   hCount?: number;
   /**

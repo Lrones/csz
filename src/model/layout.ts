@@ -112,3 +112,98 @@ function clashes(mol: Molecule, trees: Set<number>[]): boolean {
   }
   return false;
 }
+
+/** Connected parts of `ids` (bonds and η bonds between them count as connections). */
+export function components(mol: Molecule, ids: Iterable<number>): number[][] {
+  const keep = new Set(ids);
+  const adj = new Map<number, number[]>();
+  const link = (a: number, b: number) => {
+    if (!keep.has(a) || !keep.has(b)) return;
+    adj.set(a, [...(adj.get(a) ?? []), b]);
+    adj.set(b, [...(adj.get(b) ?? []), a]);
+  };
+  for (const b of mol.bonds.values()) link(b.a, b.b);
+  for (const h of mol.haptics.values()) for (const x of h.atoms) link(h.metal, x);
+  const seen = new Set<number>();
+  const out: number[][] = [];
+  for (const start of keep) {
+    if (seen.has(start)) continue;
+    const comp: number[] = [];
+    const stack = [start];
+    seen.add(start);
+    while (stack.length) {
+      const cur = stack.pop()!;
+      comp.push(cur);
+      for (const n of adj.get(cur) ?? []) if (!seen.has(n)) {
+        seen.add(n);
+        stack.push(n);
+      }
+    }
+    out.push(comp);
+  }
+  return out;
+}
+
+type Pt = { x: number; y: number };
+
+/**
+ * Rigid placement (rotation + translation, no reflection) of `fresh` that best matches
+ * `old` (least squares, same order). Keeps a cleaned fragment where and roughly how it was.
+ */
+export function alignRigid(old: Pt[], fresh: Pt[]): Pt[] {
+  const n = old.length;
+  const mean = (ps: Pt[]) => ({ x: ps.reduce((s, p) => s + p.x, 0) / n, y: ps.reduce((s, p) => s + p.y, 0) / n });
+  const co = mean(old);
+  const cf = mean(fresh);
+  let sxx = 0;
+  let sxy = 0;
+  for (let i = 0; i < n; i++) {
+    const a = { x: fresh[i].x - cf.x, y: fresh[i].y - cf.y };
+    const b = { x: old[i].x - co.x, y: old[i].y - co.y };
+    sxx += a.x * b.x + a.y * b.y;
+    sxy += a.x * b.y - a.y * b.x;
+  }
+  const t = n > 1 ? Math.atan2(sxy, sxx) : 0;
+  const [c, s] = [Math.cos(t), Math.sin(t)];
+  return fresh.map((p) => {
+    const x = p.x - cf.x;
+    const y = p.y - cf.y;
+    return { x: co.x + x * c - y * s, y: co.y + x * s + y * c };
+  });
+}
+
+/**
+ * Pushes the parts apart until no atom of one part is closer than `gap` (bond lengths) to
+ * an atom of another. The largest part stays put; smaller ones move away from it.
+ */
+export function separateParts(mol: Molecule, parts: number[][], gap = 1.2): void {
+  const sorted = [...parts].sort((a, b) => b.length - a.length);
+  const placed: number[] = [];
+  for (const part of sorted) {
+    for (let iter = 0; iter < 50; iter++) {
+      let worst: { d: number; a: Pt; b: Pt } | null = null;
+      for (const id of part) {
+        const a = mol.atom(id);
+        for (const other of placed) {
+          const b = mol.atom(other);
+          const d = Math.hypot(a.x - b.x, a.y - b.y);
+          if (d < gap && (!worst || d < worst.d)) worst = { d, a, b };
+        }
+      }
+      if (!worst) break;
+      // Move the whole part along the line from the clash partner, a bit beyond the gap.
+      let dx = worst.a.x - worst.b.x;
+      let dy = worst.a.y - worst.b.y;
+      const l = Math.hypot(dx, dy);
+      if (l < 1e-6) [dx, dy] = [1, 0];
+      else [dx, dy] = [dx / l, dy / l];
+      const step = gap - worst.d + 0.1;
+      for (const id of part) {
+        const a = mol.atom(id);
+        a.x += dx * step;
+        a.y += dy * step;
+      }
+    }
+    placed.push(...part);
+  }
+}

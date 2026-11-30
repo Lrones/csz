@@ -6,7 +6,7 @@ import type { MainModule as RDKitModule } from '@rdkit/rdkit';
 import { Molecule } from '../model/molecule';
 import { fromMolfileV3000, toMolfileV3000 } from '../io/molfile';
 import { abbreviation } from '../model/abbreviations';
-import { tidyMetalCentres } from '../model/layout';
+import { alignRigid, components, separateParts, tidyMetalCentres } from '../model/layout';
 
 let modulePromise: Promise<RDKitModule> | null = null;
 
@@ -145,4 +145,76 @@ export async function smilesToMolecule(smiles: string): Promise<Molecule | null>
   } finally {
     rd.delete();
   }
+}
+
+/**
+ * "Clean structure": new 2D coordinates from RDKit (CoordGen) for the atoms `ids` (all
+ * atoms when omitted), part by part. Each cleaned part is turned and moved to match its old
+ * position as closely as possible; stereo wedges are re-placed by RDKit for the new layout,
+ * E/Z and R/S stay as drawn. Parts with η bonds are left as they are. Finally parts that
+ * now overlap are pushed apart. Returns how many parts were cleaned and skipped.
+ */
+export async function cleanStructure(mol: Molecule, ids?: Iterable<number>): Promise<{ cleaned: number; skipped: number }> {
+  const R = await loadRDKit();
+  const target = [...(ids ?? mol.atoms.keys())].filter((id) => mol.atoms.has(id));
+  const parts = components(mol, target);
+  let cleaned = 0;
+  let skipped = 0;
+  for (const part of parts) {
+    if (part.length < 2) continue;
+    const set = new Set(part);
+    if ([...mol.haptics.values()].some((h) => set.has(h.metal) || h.atoms.some((x) => set.has(x)))) {
+      skipped++;
+      continue;
+    }
+    const sub = mol.subset(part);
+    // Hydrogen bonds and other dashed/dotted bonds are not part of the structure.
+    for (const b of [...sub.bonds.values()]) if (b.kind === 'dashed' || b.kind === 'dotted') sub.removeBond(b.id);
+    const order = [...sub.atoms.keys()];
+    const rd = R.get_mol(toMolfileV3000(sub));
+    if (!rd) {
+      skipped++;
+      continue;
+    }
+    let fresh: Molecule;
+    try {
+      rd.set_new_coords(true);
+      fresh = fromMolfileV3000(rd.get_v3Kmolblock());
+    } finally {
+      rd.delete();
+    }
+    const freshAtoms = [...fresh.atoms.values()];
+    if (freshAtoms.length !== order.length) {
+      skipped++;
+      continue;
+    }
+    const idOf = new Map(freshAtoms.map((a, i) => [a.id, order[i]]));
+    // Metal centres get their ideal geometry in the fresh layout first.
+    const tmp = fresh.clone();
+    tidyMetalCentres(tmp);
+    const placed = alignRigid(
+      order.map((id) => mol.atom(id)),
+      freshAtoms.map((a) => tmp.atom(a.id)),
+    );
+    order.forEach((id, i) => {
+      const a = mol.atom(id);
+      a.x = placed[i].x;
+      a.y = placed[i].y;
+    });
+    // Wedges: RDKit chooses them for the new layout (only where wedges or hashes were drawn).
+    for (const fb of fresh.bonds.values()) {
+      const a = idOf.get(fb.a)!;
+      const b = idOf.get(fb.b)!;
+      const bond = mol.bondBetween(a, b);
+      if (!bond || (bond.stereo !== 'wedge' && bond.stereo !== 'hash' && fb.stereo === 'none')) continue;
+      if (bond.stereo !== 'wedge' && bond.stereo !== 'hash' && bond.stereo !== 'none') continue;
+      bond.stereo = fb.stereo === 'wedge' || fb.stereo === 'hash' ? fb.stereo : 'none';
+      if (bond.stereo !== 'none') [bond.a, bond.b] = [a, b];
+    }
+    cleaned++;
+  }
+  // Parts of the drawing that now touch are moved apart (only when cleaning everything,
+  // so a cleaned selection does not shove the rest around).
+  if (!ids) separateParts(mol, components(mol, mol.atoms.keys()));
+  return { cleaned, skipped };
 }

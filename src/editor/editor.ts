@@ -1,4 +1,4 @@
-import { analyse, isRDKitLoaded, loadRDKit } from '../chem/rdkit';
+import { analyse, cleanStructure, isRDKitLoaded, loadRDKit } from '../chem/rdkit';
 import { parseCsz, serializeCsz } from '../io/csz';
 import { formula, implicitHydrogens } from '../model/chemistry';
 import { ABBREVIATIONS, abbreviation, attachmentElement, findAbbreviation } from '../model/abbreviations';
@@ -238,6 +238,22 @@ export class Editor {
     this.commit();
     this.cb.onStatus?.(`Pasted ${ids.length} atom${ids.length === 1 ? '' : 's'} · drag to move`);
     return true;
+  }
+
+  /** Clean structure: the selection, or everything when nothing is selected. */
+  async clean(): Promise<void> {
+    if (!this.mol.atoms.size) return;
+    const ids = this.selection.size ? [...this.selection] : undefined;
+    this.cb.onStatus?.('Cleaning…');
+    try {
+      const r = await cleanStructure(this.mol, ids);
+      this.commit();
+      this.cb.onStatus?.(
+        r.skipped ? `Cleaned ${r.cleaned} part${r.cleaned === 1 ? '' : 's'}; ${r.skipped} with η bonds left as drawn` : 'Structure cleaned',
+      );
+    } catch (err) {
+      this.cb.onStatus?.(`Clean failed: ${(err as Error).message}`);
+    }
   }
 
   serialize(): string {
@@ -907,6 +923,11 @@ export class Editor {
       return;
     }
     if (e.altKey) return;
+    if (e.shiftKey && e.key.toLowerCase() === 'c') {
+      e.preventDefault();
+      void this.clean();
+      return;
+    }
     if (e.key === 'Escape') {
       this.closeMenu();
       this.keys.reset();

@@ -630,3 +630,7 @@ section.collapsed > :not(h3) {
 .periodic-info .title b {
   margin: 0 0 0 6px;
 }
+
+.grid .wide {
+  grid-column: 1 / -1;
+}

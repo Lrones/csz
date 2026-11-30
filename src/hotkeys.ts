@@ -77,6 +77,7 @@ export const HOTKEYS: HotkeyGroup[] = [
       { keys: ['Wheel'], action: 'Zoom' },
       { keys: ['Alt', 'Drag'], action: 'Pan (also middle mouse button, or Move tool on empty space)' },
       { keys: ['Shift', 'Drag'], action: 'Move tool: move the whole fragment' },
+      { keys: ['Shift', 'C'], action: 'Clean structure (selection, or everything)' },
       { keys: ['Ctrl', 'C'], action: 'Copy the selection (or everything)' },
       { keys: ['Ctrl', 'X'], action: 'Cut the selection' },
       { keys: ['Ctrl', 'V'], action: 'Paste (at the mouse pointer)' },

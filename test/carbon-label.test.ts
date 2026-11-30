@@ -49,3 +49,20 @@ describe('label colours', () => {
     expect(h[1]).toBe('#000');
   });
 });
+
+describe('bond colour gradient', () => {
+  it('blends a half-coloured bond with a short gradient instead of two halves', () => {
+    const m = new Molecule();
+    const c = m.addAtom('C', 0, 0);
+    const n = m.addAtom('N', 1, 0);
+    m.addBond(c.id, n.id, 1, { colored: 'half' });
+    const o = { style: STYLES[0], colors: 'jmol' as const, dativeArrows: true };
+    const hard = renderBody(m, o);
+    expect(hard).not.toContain('linearGradient');
+    expect((hard.match(/<line /g) ?? []).length).toBe(2);
+    const soft = renderBody(m, { ...o, bondGradient: true });
+    expect(soft).toContain('<linearGradient id="csz-g1" gradientUnits="userSpaceOnUse"');
+    expect((soft.match(/<line /g) ?? []).length).toBe(1);
+    expect(soft).toContain('stroke="url(#csz-g1)"');
+  });
+});

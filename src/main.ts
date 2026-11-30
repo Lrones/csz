@@ -50,6 +50,8 @@ for (const s of STYLES) styleSelect.add(new Option(s.name, s.id));
 styleSelect.addEventListener('change', () => editor.updateSettings({ style: styleSelect.value }));
 const colorSelect = $<HTMLSelectElement>('#color-select');
 colorSelect.addEventListener('change', () => editor.updateSettings({ colors: colorSelect.value as 'mono' | 'jmol' }));
+const gradient = $<HTMLInputElement>('#bond-gradient');
+gradient.addEventListener('change', () => editor.updateSettings({ bondGradient: gradient.checked }));
 const dative = $<HTMLInputElement>('#dative-arrows');
 dative.addEventListener('change', () => editor.updateSettings({ dativeArrows: dative.checked }));
 const aroCircles = $<HTMLInputElement>('#aromatic-circles');
@@ -73,6 +75,7 @@ function syncSettingsUi(): void {
   styleSelect.value = editor.settings.style;
   colorSelect.value = editor.settings.colors;
   dative.checked = editor.settings.dativeArrows;
+  gradient.checked = !!editor.settings.bondGradient;
   cip.checked = editor.settings.showCip;
   aroCircles.checked = editor.settings.aromaticCircles !== false;
   hapticSel.value = editor.settings.hapticStyle ?? 'ionic';
@@ -438,7 +441,7 @@ const commands: Record<string, () => void> = {
     const json = serializeCsz(editor.mol, { ...editor.settings });
     const svg = renderSvgDocument(
       editor.mol,
-      { style: editor.style, colors: editor.settings.colors, dativeArrows: editor.settings.dativeArrows, aromaticCircles: editor.settings.aromaticCircles, hapticStyle: editor.settings.hapticStyle, lonePairs: editor.settings.lonePairs },
+      { style: editor.style, colors: editor.settings.colors, dativeArrows: editor.settings.dativeArrows, aromaticCircles: editor.settings.aromaticCircles, hapticStyle: editor.settings.hapticStyle, bondGradient: editor.settings.bondGradient, lonePairs: editor.settings.lonePairs },
       cszMetadata(json),
     );
     download('structure.svg', svg, 'image/svg+xml');

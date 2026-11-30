@@ -19,6 +19,8 @@ export interface RenderOptions {
    * heteroaromatic rings drawn with alternating bonds, and π systems bound by an η bond.
    */
   aromaticCircles?: boolean;
+  /** Half-coloured bonds blend with a short gradient in the middle instead of a hard cut. */
+  bondGradient?: boolean;
   /**
    * η-bound rings when aromatic circles are off: charge-separated (default; cyclopentadienide
    * rings with localised double bonds and "−", the metal carrying the matching positive
@@ -150,6 +152,22 @@ interface Ctx {
   rings: number[][];
   /** Bonds of rings shown with an aromatic circle (drawn as single lines). */
   aroBonds: Set<number>;
+  /** Counter for unique gradient ids. */
+  grad?: number;
+}
+
+/**
+ * A short colour blend from p (colour cp) to q (colour cq) around the middle, as a paint
+ * reference. User-space coordinates, so it also works on perfectly horizontal lines.
+ */
+function gradientPaint(ctx: Ctx, p: Point, q: Point, cp: string, cq: string): string {
+  ctx.grad = (ctx.grad ?? 0) + 1;
+  const id = `csz-g${ctx.grad}`;
+  ctx.out.push(
+    `<linearGradient id="${id}" gradientUnits="userSpaceOnUse" x1="${fmt(p.x)}" y1="${fmt(p.y)}" x2="${fmt(q.x)}" y2="${fmt(q.y)}">` +
+      `<stop offset="0.4" stop-color="${cp}"/><stop offset="0.6" stop-color="${cq}"/></linearGradient>`,
+  );
+  return `url(#${id})`;
 }
 
 /**
@@ -266,6 +284,11 @@ function line(ctx: Ctx, p: Point, q: Point, cp: string, cq: string, width = ctx.
     ctx.out.push(`<line x1="${fmt(p.x)}" y1="${fmt(p.y)}" x2="${fmt(q.x)}" y2="${fmt(q.y)}" stroke="${cp}" ${attrs}/>`);
     return;
   }
+  if (ctx.o.bondGradient) {
+    const paint = gradientPaint(ctx, p, q, cp, cq);
+    ctx.out.push(`<line x1="${fmt(p.x)}" y1="${fmt(p.y)}" x2="${fmt(q.x)}" y2="${fmt(q.y)}" stroke="${paint}" ${attrs}/>`);
+    return;
+  }
   const m = { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 };
   ctx.out.push(`<line x1="${fmt(p.x)}" y1="${fmt(p.y)}" x2="${fmt(m.x)}" y2="${fmt(m.y)}" stroke="${cp}" ${attrs}/>`);
   ctx.out.push(`<line x1="${fmt(m.x)}" y1="${fmt(m.y)}" x2="${fmt(q.x)}" y2="${fmt(q.y)}" stroke="${cq}" ${attrs}/>`);
@@ -380,6 +403,7 @@ function drawBond(ctx: Ctx, bond: Bond): void {
     const poly = (pts: Point[], fill: string) =>
       ctx.out.push(`<path d="M${pts.map((q) => `${fmt(q.x)} ${fmt(q.y)}`).join(' L')} Z" fill="${fill}"/>`);
     if (ca === cb) poly([a1, b1, ...extra(bm), b2, a2, ...extra(am)], ca);
+    else if (o.bondGradient) poly([a1, b1, ...extra(bm), b2, a2, ...extra(am)], gradientPaint(ctx, pa, pb, ca, cb));
     else {
       const mid = (p: Point, q: Point) => ({ x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 });
       poly([a1, mid(a1, b1), mid(a2, b2), a2, ...extra(am)], ca);

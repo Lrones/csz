@@ -460,7 +460,8 @@ function drawHaptic(ctx: Ctx, h: { metal: number; atoms: number[] }): void {
   // A closed ring drawn with single bonds only is shown as a delocalised π system.
   const ring = ctx.rings.find((r) => r.length === h.atoms.length && r.every((x) => h.atoms.includes(x)));
   const delocalised = !!ring && ring.every((id, i) => mol.bondBetween(id, ring[(i + 1) % ring.length])?.order === 1);
-  if (delocalised && o.aromaticCircles === false) {
+  const ellipse = delocalised ? ringEllipse(ring.map((id) => ctx.pos(mol.atom(id)))) : null;
+  if (delocalised && (o.aromaticCircles === false || !ellipse)) {
     // Without the circle, a line to the ring centre would read as a bond to nothing:
     // dashed lines to every ring atom instead.
     const col = bondColor(ctx, metal);
@@ -474,8 +475,7 @@ function drawHaptic(ctx: Ctx, h: { metal: number; atoms: number[] }): void {
   }
   line(ctx, pm, pc, bondColor(ctx, metal), bondColor(ctx, metal));
   if (o.aromaticCircles !== false && delocalised) {
-    const e = ringEllipse(ring.map((id) => ctx.pos(mol.atom(id))));
-    if (e) ctx.out.push(ellipseSvg(e, o.style.lineWidth));
+    ctx.out.push(ellipseSvg(ellipse!, o.style.lineWidth));
   }
 }
 
@@ -787,7 +787,10 @@ export function renderBody(mol: Molecule, o: RenderOptions): string {
   for (const a of mol.atoms.values()) boxes.set(a.id, labelBox(mol, a, o.style));
   const rings = mol.rings();
   const ctx: Ctx = { mol, o, pos: (a) => ({ x: a.x * k, y: a.y * k }), boxes, out: [], rings, aroBonds: new Set() };
-  const aro = o.aromaticCircles === false ? [] : aromaticRings(mol, rings);
+  // A ring too distorted for an ellipse keeps its drawn (Kekulé) double bonds instead.
+  const aro = (o.aromaticCircles === false ? [] : aromaticRings(mol, rings)).filter(
+    (ring) => ringEllipse(ring.map((id) => ctx.pos(mol.atom(id)))) !== null,
+  );
   for (const ring of aro) ring.forEach((id, i) => ctx.aroBonds.add(mol.bondBetween(id, ring[(i + 1) % ring.length])!.id));
   for (const h of mol.haptics.values()) drawHaptic(ctx, h);
   for (const b of mol.bonds.values()) drawBond(ctx, ctx.aroBonds.has(b.id) ? { ...b, order: 1, position: undefined } : b);

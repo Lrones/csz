@@ -155,6 +155,19 @@ describe('aromatic ring in a distorted ring', () => {
       }
     }
   });
+  it('a non-convex benzene shows its double bonds instead of the circle', () => {
+    const m = new Molecule();
+    const ring = addRing(m, 6, { center: { x: 0, y: 0 } });
+    ring.forEach((a, i) => (m.bondBetween(a.id, ring[(i + 1) % 6].id)!.order = i % 2 ? 1 : 2));
+    const regular = render(m);
+    expect((regular.match(/<circle/g) ?? []).length).toBe(1);
+    // Push one corner into the ring: no longer convex.
+    ring[0].x *= -0.1;
+    ring[0].y *= -0.1;
+    const svg = render(m);
+    expect(svg).not.toMatch(/<circle|<ellipse/);
+    expect((svg.match(/<line/g) ?? []).length).toBe(9);
+  });
   it('is dropped for a non-convex ring', () => {
     const pts = hexagon();
     pts[0] = { x: -0.2, y: 0 };

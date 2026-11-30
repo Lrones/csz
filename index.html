@@ -82,15 +82,31 @@
 
         </section>
         <section>
-          <h3>Examples</h3>
-          <div class="stack">
-            <button data-example="ferrocene">Ferrocene (η⁵)</button>
-            <button data-example="cisplatin">Cisplatin</button>
-            <button data-example="hexaamminecobalt">[Co(NH₃)₆]³⁺</button>
-            <button data-example="wilkinson">Wilkinson's catalyst</button>
-            <button data-example="zeise">Zeise's anion (η²)</button>
-            <button data-example="alanine">(S)-Alanine</button>
+          <h3>Templates</h3>
+          <div class="template-opts">
+            <label>Metal <select id="tpl-metal"></select></label>
+            <label>Ligand <select id="tpl-ligand"></select></label>
           </div>
+          <div class="grid geo-grid" id="geo-buttons"></div>
+          <label class="tpl-list">Molecules
+            <select id="tpl-molecule">
+              <option value="">Insert a molecule…</option>
+              <optgroup label="Metal complexes">
+                <option value="ferrocene">Ferrocene (η⁵)</option>
+                <option value="zeise">Zeise's anion (η²)</option>
+                <option value="cisplatin">Cisplatin</option>
+                <option value="hexaamminecobalt">[Co(NH₃)₆]³⁺</option>
+                <option value="wilkinson">Wilkinson's catalyst</option>
+              </optgroup>
+              <optgroup label="Organic">
+                <option value="alanine">(S)-Alanine</option>
+                <option value="benzene">Benzene</option>
+                <option value="aspirin">Aspirin</option>
+                <option value="caffeine">Caffeine</option>
+                <option value="glucose">β-D-Glucopyranose</option>
+              </optgroup>
+            </select>
+          </label>
         </section>
       </aside>
 

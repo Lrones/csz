@@ -3,6 +3,7 @@ import { expandAbbreviations, smilesToMolecule } from './chem/rdkit';
 import { Editor, type Tool } from './editor/editor';
 import type { BondTool } from './editor/sketch';
 import { ferrocene, SMILES_EXAMPLES, zeise } from './examples';
+import { buildGeometry, GEOMETRIES, geometryIcon, TEMPLATE_LIGANDS, TEMPLATE_METALS } from './templates';
 import { hotkeysHtml } from './hotkeys';
 import { PeriodicPicker } from './editor/periodic-picker';
 import { FIXED_ELEMENTS, RecentElements } from './editor/recent-elements';
@@ -369,14 +370,34 @@ async function insertSmiles(smiles: string, replace: boolean): Promise<boolean> 
   }
 }
 
-document.querySelectorAll<HTMLButtonElement>('[data-example]').forEach((btn) =>
-  btn.addEventListener('click', () => {
-    const name = btn.dataset.example!;
-    if (name === 'ferrocene') editor.setMolecule(ferrocene());
-    else if (name === 'zeise') editor.setMolecule(zeise());
-    else void insertSmiles(SMILES_EXAMPLES[name], true);
-  }),
-);
+// Template library: coordination geometries (with a chosen metal and ligand) and molecules.
+const tplMetal = $<HTMLSelectElement>('#tpl-metal');
+for (const el of TEMPLATE_METALS) tplMetal.add(new Option(el, el));
+tplMetal.value = 'Co';
+const tplLigand = $<HTMLSelectElement>('#tpl-ligand');
+for (const l of TEMPLATE_LIGANDS) tplLigand.add(new Option(l.label, l.id));
+for (const g of GEOMETRIES) {
+  const btn = document.createElement('button');
+  btn.title = `${g.name} (CN ${g.cn})`;
+  btn.innerHTML = `${geometryIcon(g)}<span>${g.name}</span>`;
+  btn.addEventListener('click', () => editor.insertTemplate(buildGeometry(g.id, tplMetal.value, tplLigand.value)));
+  $('#geo-buttons').appendChild(btn);
+}
+$<HTMLSelectElement>('#tpl-molecule').addEventListener('change', async (e) => {
+  const sel = e.target as HTMLSelectElement;
+  const name = sel.value;
+  sel.value = '';
+  if (!name) return;
+  let mol: Molecule | null;
+  if (name === 'ferrocene') mol = ferrocene();
+  else if (name === 'zeise') mol = zeise();
+  else {
+    statusEl.textContent = 'Loading chemistry core…';
+    mol = await smilesToMolecule(SMILES_EXAMPLES[name]);
+    statusEl.textContent = '';
+  }
+  if (mol) editor.insertTemplate(mol);
+});
 
 $('#smiles-form').addEventListener('submit', async (e) => {
   e.preventDefault();

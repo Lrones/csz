@@ -257,6 +257,32 @@ export class Editor {
     return true;
   }
 
+  /**
+   * Inserts a template next to the drawing (or in view when the drawing is empty), keeping
+   * every property, and selects it so it can be dragged or rotated right away.
+   */
+  insertTemplate(part: Molecule): void {
+    if (!part.atoms.size) return;
+    const xs = [...part.atoms.values()].map((a) => a.x);
+    const ys = [...part.atoms.values()].map((a) => a.y);
+    let dx: number;
+    let dy: number;
+    if (this.mol.atoms.size) {
+      const mx = Math.max(...[...this.mol.atoms.values()].map((a) => a.x));
+      const my = [...this.mol.atoms.values()].reduce((s, a) => s + a.y, 0) / this.mol.atoms.size;
+      dx = mx + 2 - Math.min(...xs);
+      dy = my - (Math.min(...ys) + Math.max(...ys)) / 2;
+    } else {
+      dx = -(Math.min(...xs) + Math.max(...xs)) / 2;
+      dy = -(Math.min(...ys) + Math.max(...ys)) / 2;
+    }
+    const ids = this.mol.merge(part, dx, dy);
+    this.selection = new Set(ids);
+    this.hover = null;
+    this.commit();
+    this.fit();
+  }
+
   /** Clean structure: the selection, or everything when nothing is selected. */
   async clean(): Promise<void> {
     if (!this.mol.atoms.size) return;

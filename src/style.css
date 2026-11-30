@@ -686,3 +686,57 @@ section.collapsed > :not(h3) {
   stroke: #fff;
   stroke-width: 3px;
 }
+
+/* Template library */
+.template-opts {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.template-opts label {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+
+.template-opts select,
+.tpl-list select {
+  width: 100%;
+  min-height: 30px;
+}
+
+.geo-grid {
+  grid-template-columns: repeat(3, 1fr);
+}
+
+.geo-grid button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 2px;
+  font-size: 10px;
+  line-height: 1.15;
+  min-height: 52px;
+}
+
+.geo-icon {
+  stroke: currentColor;
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  fill: none;
+}
+
+.tpl-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--muted);
+}

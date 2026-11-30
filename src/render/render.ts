@@ -351,6 +351,11 @@ function doubleBondSide(ctx: Ctx, bond: Bond): number {
 }
 
 function drawBond(ctx: Ctx, bond: Bond): void {
+  // A dative bond drawn in perspective is shown as a wedge/hash starting at the acceptor
+  // (the metal, the stereocentre) instead of an arrow.
+  if (bond.kind === 'dative' && (bond.stereo === 'wedge' || bond.stereo === 'hash') && bond.order === 1) {
+    return drawBond(ctx, { ...bond, a: bond.b, b: bond.a, kind: 'covalent' });
+  }
   const { mol, o } = ctx;
   const s = o.style;
   const a = mol.atom(bond.a);

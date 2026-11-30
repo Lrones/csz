@@ -7,6 +7,10 @@ export const SMILES_EXAMPLES: Record<string, string> = {
   hexaamminecobalt: 'N->[Co+3](<-N)(<-N)(<-N)(<-N)<-N',
   wilkinson: 'Cl[Rh](<-P(c1ccccc1)(c1ccccc1)c1ccccc1)(<-P(c1ccccc1)(c1ccccc1)c1ccccc1)<-P(c1ccccc1)(c1ccccc1)c1ccccc1',
   alanine: 'C[C@@H](C(=O)O)N',
+  benzene: 'C1=CC=CC=C1',
+  aspirin: 'CC(=O)OC1=CC=CC=C1C(=O)O',
+  caffeine: 'CN1C=NC2=C1C(=O)N(C)C(=O)N2C',
+  glucose: 'OC[C@H]1O[C@@H](O)[C@H](O)[C@@H](O)[C@@H]1O',
 };
 
 export function ferrocene(): Molecule {

@@ -4,7 +4,7 @@ import { fromMolfileV3000, toMolfileV3000 } from '../src/io/molfile';
 import { addRing } from '../src/editor/sketch';
 import { formula, implicitHydrogens, lonePairCount } from '../src/model/chemistry';
 import { Molecule } from '../src/model/molecule';
-import { aromaticRings, chargeSeparated, electronAngles, renderBody } from '../src/render/render';
+import { aromaticRings, chargeSeparated, electronAngles, renderBody, ringEllipse } from '../src/render/render';
 import { ferrocene } from '../src/examples';
 import { STYLES } from '../src/render/style';
 
@@ -128,5 +128,36 @@ describe('η rings without aromatic circles', () => {
     const svg = render(m, { aromaticCircles: false }); // charge-separated is the default
     expect(count(svg, />−</g)).toBe(2);
     expect(svg).toContain('2+');
+  });
+});
+
+describe('aromatic ring in a distorted ring', () => {
+  const hexagon = (sx = 1, sy = 1) =>
+    Array.from({ length: 6 }, (_, i) => ({ x: Math.cos((i * Math.PI) / 3) * sx, y: Math.sin((i * Math.PI) / 3) * sy }));
+  it('is the usual circle in a regular ring', () => {
+    const e = ringEllipse(hexagon())!;
+    expect(e.rx).toBeCloseTo(Math.cos(Math.PI / 6) * 0.62, 6);
+    expect(e.ry).toBeCloseTo(e.rx, 6);
+  });
+  it('becomes an ellipse following the vertices, clear of every edge', () => {
+    const pts = hexagon(1.6, 0.8);
+    const e = ringEllipse(pts)!;
+    expect(e.rx / e.ry).toBeGreaterThan(1.5);
+    // Every edge keeps its distance: sample the ellipse and check it stays inside the polygon.
+    const t = (e.angle * Math.PI) / 180;
+    for (let k = 0; k < 72; k++) {
+      const a = (k * Math.PI) / 36;
+      const x = e.cx + e.rx * Math.cos(a) * Math.cos(t) - e.ry * Math.sin(a) * Math.sin(t);
+      const y = e.cy + e.rx * Math.cos(a) * Math.sin(t) + e.ry * Math.sin(a) * Math.cos(t);
+      for (let i = 0; i < 6; i++) {
+        const [p, q] = [pts[i], pts[(i + 1) % 6]];
+        expect((q.x - p.x) * (y - p.y) - (q.y - p.y) * (x - p.x)).toBeGreaterThan(0);
+      }
+    }
+  });
+  it('is dropped for a non-convex ring', () => {
+    const pts = hexagon();
+    pts[0] = { x: -0.2, y: 0 };
+    expect(ringEllipse(pts)).toBeNull();
   });
 });

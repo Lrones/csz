@@ -174,15 +174,72 @@ export function aromaticRings(mol: Molecule, rings = mol.rings()): number[][] {
   });
 }
 
+/**
+ * The delocalisation ring inside a polygon (vertices in ring order). A regular ring gets a
+ * circle of `fraction` of its inradius; a distorted one an ellipse defined by the vertices
+ * (axes from their second moments, same scale), shrunk until it keeps clear of every edge.
+ * Returns null for a non-convex ring, where no sensible ellipse exists.
+ */
+export function ringEllipse(pts: Point[], fraction = 0.62): { cx: number; cy: number; rx: number; ry: number; angle: number } | null {
+  const n = pts.length;
+  const cx = pts.reduce((s, p) => s + p.x, 0) / n;
+  const cy = pts.reduce((s, p) => s + p.y, 0) / n;
+  // Convex: all turns the same way.
+  let sign = 0;
+  for (let i = 0; i < n; i++) {
+    const [a, b, c] = [pts[i], pts[(i + 1) % n], pts[(i + 2) % n]];
+    const z = (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x);
+    if (Math.abs(z) < 1e-9) continue;
+    if (sign && Math.sign(z) !== sign) return null;
+    sign = Math.sign(z);
+  }
+  let sxx = 0;
+  let syy = 0;
+  let sxy = 0;
+  for (const p of pts) {
+    sxx += (p.x - cx) ** 2;
+    syy += (p.y - cy) ** 2;
+    sxy += (p.x - cx) * (p.y - cy);
+  }
+  [sxx, syy, sxy] = [sxx / n, syy / n, sxy / n];
+  const tr = (sxx + syy) / 2;
+  const d = Math.sqrt(((sxx - syy) / 2) ** 2 + sxy ** 2);
+  const l1 = tr + d;
+  const l2 = Math.max(tr - d, 1e-12);
+  const theta = 0.5 * Math.atan2(2 * sxy, sxx - syy);
+  // A regular n-gon with circumradius R has l1 = l2 = R²/2: map that onto the usual circle.
+  const scale = fraction * Math.cos(Math.PI / n) * Math.SQRT2;
+  let rx = Math.sqrt(l1) * scale;
+  let ry = Math.sqrt(l2) * scale;
+  // Keep a margin to every edge (as in the regular case): shrink while the ellipse gets closer.
+  const [c, s] = [Math.cos(theta), Math.sin(theta)];
+  const reach = (nx: number, ny: number) => Math.hypot(rx * (nx * c + ny * s), ry * (-nx * s + ny * c)); // support function
+  let factor = 1;
+  for (let i = 0; i < n; i++) {
+    const [a, b] = [pts[i], pts[(i + 1) % n]];
+    let nx = b.y - a.y;
+    let ny = a.x - b.x;
+    const l = Math.hypot(nx, ny) || 1;
+    [nx, ny] = [nx / l, ny / l];
+    const dist = Math.abs((a.x - cx) * nx + (a.y - cy) * ny);
+    const allowed = dist * fraction;
+    factor = Math.min(factor, allowed / reach(nx, ny));
+  }
+  rx *= factor;
+  ry *= factor;
+  return { cx, cy, rx, ry, angle: (theta * 180) / Math.PI };
+}
+
+function ellipseSvg(e: { cx: number; cy: number; rx: number; ry: number; angle: number }, lw: number): string {
+  if (Math.abs(e.rx - e.ry) < 0.02 * e.rx) {
+    return `<circle cx="${fmt(e.cx)}" cy="${fmt(e.cy)}" r="${fmt((e.rx + e.ry) / 2)}" fill="none" stroke="#000" stroke-width="${fmt(lw)}"/>`;
+  }
+  return `<ellipse cx="${fmt(e.cx)}" cy="${fmt(e.cy)}" rx="${fmt(e.rx)}" ry="${fmt(e.ry)}" transform="rotate(${fmt(e.angle)} ${fmt(e.cx)} ${fmt(e.cy)})" fill="none" stroke="#000" stroke-width="${fmt(lw)}"/>`;
+}
+
 function drawRingCircle(ctx: Ctx, ring: number[]): void {
-  const k = ctx.o.style.bondLength;
-  const c = ctx.mol.centroid(ring);
-  const pc = { x: c.x * k, y: c.y * k };
-  const r = Math.min(...ring.map((id) => Math.hypot(ctx.pos(ctx.mol.atom(id)).x - pc.x, ctx.pos(ctx.mol.atom(id)).y - pc.y)));
-  const inner = r * Math.cos(Math.PI / ring.length) * 0.62;
-  ctx.out.push(
-    `<circle cx="${fmt(pc.x)}" cy="${fmt(pc.y)}" r="${fmt(inner)}" fill="none" stroke="#000" stroke-width="${fmt(ctx.o.style.lineWidth)}"/>`,
-  );
+  const e = ringEllipse(ring.map((id) => ctx.pos(ctx.mol.atom(id))));
+  if (e) ctx.out.push(ellipseSvg(e, ctx.o.style.lineWidth));
 }
 
 function color(ctx: Ctx, atom: Atom): string {
@@ -417,11 +474,8 @@ function drawHaptic(ctx: Ctx, h: { metal: number; atoms: number[] }): void {
   }
   line(ctx, pm, pc, bondColor(ctx, metal), bondColor(ctx, metal));
   if (o.aromaticCircles !== false && delocalised) {
-    const r = Math.min(...ring.map((id) => Math.hypot(ctx.pos(mol.atom(id)).x - pc.x, ctx.pos(mol.atom(id)).y - pc.y)));
-    const inner = r * Math.cos(Math.PI / ring.length) * 0.62;
-    ctx.out.push(
-      `<circle cx="${fmt(pc.x)}" cy="${fmt(pc.y)}" r="${fmt(inner)}" fill="none" stroke="#000" stroke-width="${fmt(o.style.lineWidth)}"/>`,
-    );
+    const e = ringEllipse(ring.map((id) => ctx.pos(mol.atom(id))));
+    if (e) ctx.out.push(ellipseSvg(e, o.style.lineWidth));
   }
 }
 

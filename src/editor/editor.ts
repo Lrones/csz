@@ -50,12 +50,17 @@ export interface ViewSettings {
 export interface EditorCallbacks {
   onChange?: (info: { formula: string; mw: string; exact: string; smiles: string; note: string }) => void;
   onStatus?: (text: string) => void;
+  /** The app clipboard changed (copy or cut). */
+  onClipboard?: () => void;
   /** An element was placed by the user; `replacesLast` = two-key upgrade of the previous one. */
   onElementUsed?: (el: string, replacesLast: boolean) => void;
 }
 
 const PX_PER_BOND = 44;
 const SVG_NS = 'http://www.w3.org/2000/svg';
+
+/** The app's own clipboard (CSZ JSON), shared by all editors on the page. */
+let clipboard: { csz: string; pastes: number } | null = null;
 
 export class Editor {
   mol = new Molecule();
@@ -84,6 +89,8 @@ export class Editor {
   private longPress: { start: { x: number; y: number }; timer: number } | null = null;
   /** Selected atoms (select / lasso tools); a bond counts as selected when both its atoms are. */
   selection = new Set<number>();
+  /** Mouse position over the drawing (model units), for keyboard paste. */
+  private pointer: Point | null = null;
   private preview: { mol: Molecule; bonds: number[] } | null = null;
   private badge: HTMLDivElement;
   private atomCip = new Map<number, string>();
@@ -111,7 +118,10 @@ export class Editor {
     svg.addEventListener('pointerdown', (e) => this.onPointerDown(e));
     svg.addEventListener('pointermove', (e) => this.onPointerMove(e));
     svg.addEventListener('pointerup', (e) => this.onPointerUp(e));
-    svg.addEventListener('pointerleave', () => this.setHover(null));
+    svg.addEventListener('pointerleave', () => {
+      this.pointer = null;
+      this.setHover(null);
+    });
     svg.addEventListener('wheel', (e) => this.onWheel(e), { passive: false });
     svg.addEventListener('contextmenu', (e) => this.onContextMenu(e));
     window.addEventListener('keydown', (e) => this.onKey(e));
@@ -170,6 +180,64 @@ export class Editor {
     for (const h of other.haptics.values()) this.mol.addHaptic(map.get(h.metal)!, h.atoms.map((x) => map.get(x)!));
     this.commit();
     this.fit();
+  }
+
+  // ---------------------------------------------------------------- copy & paste
+
+  /** True when Paste has something to insert. */
+  get canPaste(): boolean {
+    return clipboard !== null;
+  }
+
+  /**
+   * Copies the selection (or the whole drawing when nothing is selected) to the app's own
+   * clipboard. It stays in this page; nothing goes to the system clipboard.
+   */
+  copy(): boolean {
+    const ids = this.selection.size ? [...this.selection].filter((id) => this.mol.atoms.has(id)) : [...this.mol.atoms.keys()];
+    if (!ids.length) return false;
+    clipboard = { csz: serializeCsz(this.mol.subset(ids)), pastes: 0 };
+    this.cb.onStatus?.(`Copied ${ids.length} atom${ids.length === 1 ? '' : 's'}`);
+    this.cb.onClipboard?.();
+    return true;
+  }
+
+  cut(): boolean {
+    if (!this.copy()) return false;
+    const ids = this.selection.size ? [...this.selection] : [...this.mol.atoms.keys()];
+    for (const id of ids) if (this.mol.atoms.has(id)) this.mol.removeAtom(id);
+    this.selection.clear();
+    this.hover = null;
+    this.commit();
+    return true;
+  }
+
+  /**
+   * Inserts the clipboard: centred on the pointer when it is over the drawing (keyboard
+   * paste), otherwise offset from where it was copied, a step further each time.
+   * The pasted atoms become the selection, ready to be dragged.
+   */
+  paste(at?: Point): boolean {
+    if (!clipboard) return false;
+    const part = parseCsz(clipboard.csz).molecule;
+    if (!part.atoms.size) return false;
+    let dx: number;
+    let dy: number;
+    if (at) {
+      const xs = [...part.atoms.values()].map((a) => a.x);
+      const ys = [...part.atoms.values()].map((a) => a.y);
+      dx = at.x - (Math.min(...xs) + Math.max(...xs)) / 2;
+      dy = at.y - (Math.min(...ys) + Math.max(...ys)) / 2;
+    } else {
+      clipboard.pastes++;
+      dx = dy = 1.5 * clipboard.pastes;
+    }
+    const ids = this.mol.merge(part, dx, dy);
+    this.selection = new Set(ids);
+    this.hover = null;
+    this.commit();
+    this.cb.onStatus?.(`Pasted ${ids.length} atom${ids.length === 1 ? '' : 's'} · drag to move`);
+    return true;
   }
 
   serialize(): string {
@@ -517,6 +585,7 @@ export class Editor {
 
   private onPointerMove(e: PointerEvent): void {
     const p = this.toModel(e);
+    if (e.pointerType === 'mouse') this.pointer = p;
     if (this.longPress && Math.hypot(e.clientX - this.longPress.start.x, e.clientY - this.longPress.start.y) > 8) {
       window.clearTimeout(this.longPress.timer);
       this.longPress = null;
@@ -814,6 +883,9 @@ export class Editor {
     if (mod) {
       const k = e.key.toLowerCase();
       if (k === 'a') this.selectAll();
+      else if (k === 'c') this.copy();
+      else if (k === 'x') this.cut();
+      else if (k === 'v') this.paste(this.pointer ?? undefined);
       else if (k === 'z' && !e.shiftKey) this.undo();
       else if (k === 'y' || (k === 'z' && e.shiftKey)) this.redo();
       else return;

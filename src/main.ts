@@ -34,6 +34,7 @@ const editor = new Editor($('#canvas') as unknown as SVGSVGElement, $('#context-
     queueMicrotask(updateUndoButtons); // also fires while the editor is being constructed
   },
   onStatus: (text) => (statusEl.textContent = text),
+  onClipboard: () => queueMicrotask(updateUndoButtons),
   onElementUsed: (el, replacesLast) => {
     const before = recent.dynamic().join();
     recent.use(el, replacesLast);
@@ -417,11 +418,18 @@ function updateUndoButtons(): void {
   const r = document.querySelector<HTMLButtonElement>('[data-cmd=redo]');
   if (u) u.disabled = !editor.canUndo;
   if (r) r.disabled = !editor.canRedo;
+  const p = document.querySelector<HTMLButtonElement>('[data-cmd=paste]');
+  if (p) p.disabled = !editor.canPaste;
+  const hasAtoms = editor.mol.atoms.size > 0;
+  document.querySelectorAll<HTMLButtonElement>('[data-cmd=copy], [data-cmd=cut]').forEach((b) => (b.disabled = !hasAtoms));
 }
 
 const commands: Record<string, () => void> = {
   undo: () => editor.undo(),
   redo: () => editor.redo(),
+  copy: () => editor.copy(),
+  cut: () => editor.cut(),
+  paste: () => editor.paste(),
   new: () => editor.setMolecule(new Molecule()),
   open: () => fileInput.click(),
   save: () => download('structure.csz', editor.serialize(), 'application/json'),

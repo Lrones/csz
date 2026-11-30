@@ -96,6 +96,25 @@ export class Molecule {
     return bond;
   }
 
+  /**
+   * Copies all atoms, bonds and η bonds of `other` (with every property) into this molecule,
+   * shifted by (dx, dy), under new ids. Returns the new atom ids.
+   */
+  merge(other: Molecule, dx = 0, dy = 0): number[] {
+    const map = new Map<number, number>();
+    for (const a of other.atoms.values()) {
+      const id = this.newId();
+      this.atoms.set(id, { ...a, id, x: a.x + dx, y: a.y + dy });
+      map.set(a.id, id);
+    }
+    for (const b of other.bonds.values()) {
+      const id = this.newId();
+      this.bonds.set(id, { ...b, id, a: map.get(b.a)!, b: map.get(b.b)! });
+    }
+    for (const h of other.haptics.values()) this.addHaptic(map.get(h.metal)!, h.atoms.map((x) => map.get(x)!));
+    return [...map.values()];
+  }
+
   addHaptic(metal: number, atoms: number[]): Haptic {
     const h: Haptic = { id: this.newId(), metal, atoms: [...atoms] };
     this.haptics.set(h.id, h);

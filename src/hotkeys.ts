@@ -66,6 +66,7 @@ export const HOTKEYS: HotkeyGroup[] = [
     items: [
       { keys: ['Drag'], action: 'Rectangle or lasso around atoms; Shift adds to the selection' },
       { keys: ['Drag selection'], action: 'Move the selected atoms' },
+      { keys: ['Hold', 'Drag'], action: 'Hold still on a selected atom or bond: rotate about it (inner ring snaps to 15°, outside free, wheel ±1°)' },
       { keys: ['Ctrl', 'A'], action: 'Select all' },
       { keys: ['Del'], action: 'Delete the selection' },
       { keys: ['Esc'], action: 'Clear the selection (Structure panel shows the whole drawing again)' },

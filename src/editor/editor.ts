@@ -62,6 +62,13 @@ const SVG_NS = 'http://www.w3.org/2000/svg';
 /** The app's own clipboard (CSZ JSON), shared by all editors on the page. */
 let clipboard: { csz: string; pastes: number } | null = null;
 
+/** Rotating the selection: hold time, dead zone, snapping ring and wheel size (px), step (°). */
+const ROTATE_HOLD_MS = 450;
+const ROTATE_DEAD_PX = 12;
+const ROTATE_SNAP_PX = 70;
+const ROTATE_OUTER_PX = 120;
+const ROTATE_STEP = 15;
+
 export class Editor {
   mol = new Molecule();
   tool: Tool = 'draw';
@@ -85,7 +92,11 @@ export class Editor {
     | { mode: 'drag'; atoms: number[]; last: Point; moved: boolean }
     | { mode: 'pan'; last: { x: number; y: number } }
     | { mode: 'select'; points: Point[]; add: boolean }
+    | { mode: 'rotate'; pivot: Point; orig: Map<number, Point>; angle: number; fine: number }
     | null = null;
+  /** Press and hold on the selection: after ROTATE_HOLD_MS without moving, rotation starts. */
+  private rotateHold: { timer: number; start: { x: number; y: number } } | null = null;
+  private wheelEl: HTMLDivElement;
   private longPress: { start: { x: number; y: number }; timer: number } | null = null;
   /** Selected atoms (select / lasso tools); a bond counts as selected when both its atoms are. */
   selection = new Set<number>();
@@ -115,6 +126,10 @@ export class Editor {
     this.badge.className = 'stroke-badge';
     this.badge.hidden = true;
     svg.parentElement!.appendChild(this.badge);
+    this.wheelEl = document.createElement('div');
+    this.wheelEl.className = 'rotate-wheel';
+    this.wheelEl.hidden = true;
+    svg.parentElement!.appendChild(this.wheelEl);
     svg.addEventListener('pointerdown', (e) => this.onPointerDown(e));
     svg.addEventListener('pointermove', (e) => this.onPointerMove(e));
     svg.addEventListener('pointerup', (e) => this.onPointerUp(e));
@@ -584,6 +599,16 @@ export class Editor {
           this.emitChange();
         }
         this.gesture = { mode: 'drag', atoms: [...this.selection], last: p, moved: false };
+        // Holding still on the selection turns the press into a rotation about this atom/bond.
+        const pivot =
+          h!.type === 'atom'
+            ? { x: this.mol.atom(h!.id).x, y: this.mol.atom(h!.id).y }
+            : this.mol.centroid(hitAtoms);
+        window.clearTimeout(this.rotateHold?.timer);
+        this.rotateHold = {
+          start: { x: e.clientX, y: e.clientY },
+          timer: window.setTimeout(() => this.startRotate(pivot), ROTATE_HOLD_MS),
+        };
         return;
       }
       this.gesture = { mode: 'select', points: [p], add: e.shiftKey };
@@ -602,6 +627,10 @@ export class Editor {
   private onPointerMove(e: PointerEvent): void {
     const p = this.toModel(e);
     if (e.pointerType === 'mouse') this.pointer = p;
+    if (this.rotateHold && Math.hypot(e.clientX - this.rotateHold.start.x, e.clientY - this.rotateHold.start.y) > 6) {
+      window.clearTimeout(this.rotateHold.timer);
+      this.rotateHold = null;
+    }
     if (this.longPress && Math.hypot(e.clientX - this.longPress.start.x, e.clientY - this.longPress.start.y) > 8) {
       window.clearTimeout(this.longPress.timer);
       this.longPress = null;
@@ -628,7 +657,10 @@ export class Editor {
     } else if (g.mode === 'select') {
       g.points.push(p);
       this.renderOverlay();
+    } else if (g.mode === 'rotate') {
+      this.updateRotate(p);
     } else if (g.mode === 'drag') {
+      if (this.rotateHold) return; // still deciding between drag and rotate
       for (const id of g.atoms) {
         const a = this.mol.atom(id);
         a.x += p.x - g.last.x;
@@ -682,12 +714,22 @@ export class Editor {
       window.clearTimeout(this.longPress.timer);
       this.longPress = null;
     }
+    if (this.rotateHold) {
+      window.clearTimeout(this.rotateHold.timer);
+      this.rotateHold = null;
+    }
     const g = this.gesture;
     this.gesture = null;
     this.preview = null;
     this.badge.hidden = true;
+    this.wheelEl.hidden = true;
     if (!g) return;
     const p = this.toModel(e);
+    if (g.mode === 'rotate') {
+      if (g.angle + g.fine !== 0) this.commit();
+      this.cb.onStatus?.('');
+      return;
+    }
     if (g.mode === 'drag') {
       if (g.moved) this.commit();
       return;
@@ -711,6 +753,84 @@ export class Editor {
     }
     this.renderOverlay();
     this.setHover(this.hitTest(p));
+  }
+
+  // ---------------------------------------------------------------- rotate the selection
+
+  private startRotate(pivot: Point): void {
+    this.rotateHold = null;
+    const g = this.gesture;
+    if (g?.mode !== 'drag' || g.moved) return;
+    window.clearTimeout(this.longPress?.timer);
+    this.longPress = null;
+    const orig = new Map<number, Point>();
+    for (const id of g.atoms) if (this.mol.atoms.has(id)) orig.set(id, { x: this.mol.atom(id).x, y: this.mol.atom(id).y });
+    this.gesture = { mode: 'rotate', pivot, orig, angle: 0, fine: 0 };
+    const r = this.svg.getBoundingClientRect();
+    const wrap = this.svg.parentElement!.getBoundingClientRect();
+    this.wheelEl.style.left = `${r.left - wrap.left + (pivot.x - this.view.ox) * this.view.s}px`;
+    this.wheelEl.style.top = `${r.top - wrap.top + (pivot.y - this.view.oy) * this.view.s}px`;
+    this.wheelEl.hidden = false;
+    this.drawWheel();
+    navigator.vibrate?.(10);
+  }
+
+  /** Angle from the pointer: clockwise from 12 o'clock; inside the inner ring it snaps to 15°. */
+  private updateRotate(p: Point): void {
+    const g = this.gesture;
+    if (g?.mode !== 'rotate') return;
+    const dx = p.x - g.pivot.x;
+    const dy = p.y - g.pivot.y;
+    const px = Math.hypot(dx, dy) * this.view.s;
+    if (px < ROTATE_DEAD_PX) return;
+    let a = (Math.atan2(dx, -dy) * 180) / Math.PI;
+    if (px < ROTATE_SNAP_PX) a = Math.round(a / ROTATE_STEP) * ROTATE_STEP;
+    g.angle = a;
+    if (px < ROTATE_SNAP_PX) g.fine = 0;
+    this.applyRotate();
+  }
+
+  private applyRotate(): void {
+    const g = this.gesture;
+    if (g?.mode !== 'rotate') return;
+    const t = ((g.angle + g.fine) * Math.PI) / 180;
+    const [c, s] = [Math.cos(t), Math.sin(t)];
+    for (const [id, o] of g.orig) {
+      const a = this.mol.atoms.get(id);
+      if (!a) continue;
+      const x = o.x - g.pivot.x;
+      const y = o.y - g.pivot.y;
+      a.x = g.pivot.x + x * c - y * s;
+      a.y = g.pivot.y + x * s + y * c;
+    }
+    this.drawWheel();
+    this.render();
+    let deg = Math.round((g.angle + g.fine) * 10) / 10;
+    deg = Math.round((((deg % 360) + 540) % 360 - 180) * 10) / 10;
+    this.cb.onStatus?.(`Rotate ${deg > 0 ? '+' : ''}${deg}° · inner ring snaps to ${ROTATE_STEP}°, outside free, mouse wheel ±1°`);
+  }
+
+  /** The pop-up wheel: inner snapping ring with 15° ticks, outer free ring, current angle. */
+  private drawWheel(): void {
+    const g = this.gesture;
+    const angle = g?.mode === 'rotate' ? g.angle + g.fine : 0;
+    const R = ROTATE_SNAP_PX;
+    const O = ROTATE_OUTER_PX;
+    const ticks: string[] = [];
+    for (let d = 0; d < 360; d += ROTATE_STEP) {
+      const t = (d * Math.PI) / 180;
+      const major = d % 90 === 0;
+      const r0 = R - (major ? 14 : 8);
+      ticks.push(`<line x1="${(Math.sin(t) * r0).toFixed(1)}" y1="${(-Math.cos(t) * r0).toFixed(1)}" x2="${(Math.sin(t) * R).toFixed(1)}" y2="${(-Math.cos(t) * R).toFixed(1)}" class="${major ? 'major' : ''}"/>`);
+    }
+    const t = (angle * Math.PI) / 180;
+    let deg = Math.round(angle * 10) / 10;
+    deg = Math.round((((deg % 360) + 540) % 360 - 180) * 10) / 10;
+    this.wheelEl.innerHTML = `<svg viewBox="${-O} ${-O} ${2 * O} ${2 * O}" width="${2 * O}" height="${2 * O}" aria-hidden="true">
+      <circle r="${O}" class="outer"/><circle r="${R}" class="inner"/>${ticks.join('')}
+      <line x1="0" y1="0" x2="${(Math.sin(t) * O).toFixed(1)}" y2="${(-Math.cos(t) * O).toFixed(1)}" class="hand"/>
+      <circle r="4" class="pivot"/>
+      <text x="0" y="${-O + 16}" text-anchor="middle">${deg > 0 ? '+' : ''}${deg}°</text></svg>`;
   }
 
   /** Selects the atoms inside the rectangle (select tool) or the lasso path. */
@@ -747,6 +867,12 @@ export class Editor {
 
   private onWheel(e: WheelEvent): void {
     e.preventDefault();
+    if (this.gesture?.mode === 'rotate') {
+      // Fine adjustment while rotating: one degree per wheel step.
+      this.gesture.fine += e.deltaY < 0 ? 1 : -1;
+      this.applyRotate();
+      return;
+    }
     const p = this.toModel(e);
     const factor = Math.exp(-e.deltaY * 0.0015);
     const s = Math.max(8, Math.min(200, this.view.s * factor));

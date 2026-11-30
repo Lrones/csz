@@ -634,3 +634,55 @@ section.collapsed > :not(h3) {
 .grid .wide {
   grid-column: 1 / -1;
 }
+
+/* Pop-up wheel for rotating the selection (centred on the pivot). */
+.rotate-wheel {
+  position: absolute;
+  z-index: 15;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+
+.rotate-wheel[hidden] {
+  display: none;
+}
+
+.rotate-wheel .outer {
+  fill: rgb(37 99 235 / 4%);
+  stroke: rgb(37 99 235 / 35%);
+  stroke-width: 1.5;
+  stroke-dasharray: 4 4;
+}
+
+.rotate-wheel .inner {
+  fill: rgb(37 99 235 / 10%);
+  stroke: var(--accent);
+  stroke-width: 1.5;
+}
+
+.rotate-wheel line {
+  stroke: var(--accent);
+  stroke-width: 1;
+}
+
+.rotate-wheel line.major {
+  stroke-width: 2;
+}
+
+.rotate-wheel .hand {
+  stroke: var(--accent);
+  stroke-width: 2;
+}
+
+.rotate-wheel .pivot {
+  fill: var(--accent);
+}
+
+.rotate-wheel text {
+  font-size: 13px;
+  font-weight: 600;
+  fill: var(--text);
+  paint-order: stroke;
+  stroke: #fff;
+  stroke-width: 3px;
+}

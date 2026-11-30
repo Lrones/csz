@@ -557,17 +557,19 @@ function drawLabel(ctx: Ctx, atom: Atom): void {
   let right = p.x + elW / 2;
   let left = p.x - elW / 2;
   if (h > 0) {
+    // Only the element symbol carries the element colour; the attached H stays black.
+    const hCol = '#000';
     const hText = `<tspan>H</tspan>${h > 1 ? `<tspan font-size="${fmt(sub)}" dy="${fmt(fs * 0.22)}">${h}</tspan>` : ''}`;
     const hW = textWidth('H', fs) + (h > 1 ? textWidth(String(h), sub) : 0);
     if (side === 'up' || side === 'down') {
       // Bonds on both sides: H above or below the symbol, centred.
       const y = base + (side === 'up' ? -1 : 1) * fs * 0.95;
-      parts.push(`<text x="${fmt(p.x - textWidth('H', fs) / 2)}" y="${fmt(y)}" font-size="${fmt(fs)}" ${font} fill="${col}">${hText}</text>`);
+      parts.push(`<text x="${fmt(p.x - textWidth('H', fs) / 2)}" y="${fmt(y)}" font-size="${fmt(fs)}" ${font} fill="${hCol}">${hText}</text>`);
     } else if (hLeft) {
-      parts.push(`<text x="${fmt(left - hW)}" y="${fmt(base)}" font-size="${fmt(fs)}" ${font} fill="${col}">${hText}</text>`);
+      parts.push(`<text x="${fmt(left - hW)}" y="${fmt(base)}" font-size="${fmt(fs)}" ${font} fill="${hCol}">${hText}</text>`);
       left -= hW;
     } else {
-      parts.push(`<text x="${fmt(right)}" y="${fmt(base)}" font-size="${fmt(fs)}" ${font} fill="${col}">${hText}</text>`);
+      parts.push(`<text x="${fmt(right)}" y="${fmt(base)}" font-size="${fmt(fs)}" ${font} fill="${hCol}">${hText}</text>`);
       right += hW;
     }
   }

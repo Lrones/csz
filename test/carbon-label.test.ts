@@ -37,3 +37,15 @@ describe('explicit carbon labels', () => {
     expect([...back.atoms.values()].filter((a) => a.showLabel)).toHaveLength(1);
   });
 });
+
+describe('label colours', () => {
+  it('colours only the element symbol, the attached H stays black (H2S)', () => {
+    const m = new Molecule();
+    m.addAtom('S', 0, 0);
+    const svg = renderBody(m, { style: STYLES[0], colors: 'jmol', dativeArrows: true });
+    const s = svg.match(/<text[^>]*fill="([^"]+)"[^>]*>S<\/text>/)!;
+    const h = svg.match(/<text[^>]*fill="([^"]+)"[^>]*><tspan>H<\/tspan>/)!;
+    expect(s[1]).not.toBe('#000');
+    expect(h[1]).toBe('#000');
+  });
+});

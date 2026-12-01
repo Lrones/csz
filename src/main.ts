@@ -271,8 +271,8 @@ document.querySelectorAll<HTMLElement>('#toolbar section').forEach((sec) => {
   });
 });
 
-// Element toolbar: H C N O S P fixed, four slots that adapt to what the user draws
-// (start: F Cl Br I), and "…" for the full periodic table.
+// Element toolbar: H C N O S P fixed, three slots that adapt to what the user draws
+// (start: F Cl Br), and a full-width "…" button for the periodic table.
 const elementBox = $('#element-buttons');
 
 function elementButton(el: string, adaptive: boolean): HTMLButtonElement {
@@ -315,6 +315,7 @@ function pickElement(el: string): void {
 const otherBtn = document.createElement('button');
 otherBtn.textContent = '…';
 otherBtn.title = 'All elements (periodic table)';
+otherBtn.classList.add('wide');
 // Custom element colours live in the browser only (localStorage), like the element usage.
 const COLOR_KEY = 'csz.elementColors.v1';
 try {

@@ -48,7 +48,7 @@ formula/mass calculation with RDKit's for organic and organometallic molecules).
   through one side, centred and the other side (stored in `.csz`; default is automatic).
 - **Hotkeys tab**: complete overview of all shortcuts (also with `?`), generated from one list in `src/hotkeys.ts`.
 - **Optional classic toolbar**: tools, bond types, ring templates, examples. Elements: H C N O S P fixed,
-  four slots that adapt to the user's usage (start F Cl Br I; decayed counts of element symbols only,
+  three slots that adapt to the user's usage (start F Cl Br; decayed counts of element symbols only,
   stored in the browser's localStorage), and `…` opening a fold-out periodic table (search by typing a symbol).
 - **Metal complexes**: dative arrows (can be switched to plain lines), η bonds drawn to the ring centroid with
   a delocalisation circle, coordination centres tidied to linear / trigonal / square-planar / octahedral layouts.

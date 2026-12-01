@@ -6,8 +6,8 @@ import type { MainModule as RDKitModule } from '@rdkit/rdkit';
 import { Molecule } from '../model/molecule';
 import { fromMolfileV3000, toMolfileV3000 } from '../io/molfile';
 import { abbreviation } from '../model/abbreviations';
-import { isPlaceholder } from '../model/elements';
-import { alignRigid, components, separateParts, tidyMetalCentres } from '../model/layout';
+import { isMetal, isPlaceholder } from '../model/elements';
+import { components, rigidTransform, separateParts, tidyMetalCentres } from '../model/layout';
 
 let modulePromise: Promise<RDKitModule> | null = null;
 
@@ -160,21 +160,41 @@ export async function smilesToMolecule(smiles: string): Promise<Molecule | null>
 
 /**
  * "Clean structure": new 2D coordinates from RDKit (CoordGen) for the atoms `ids` (all
- * atoms when omitted), part by part. Each cleaned part is turned and moved to match its old
- * position as closely as possible; stereo wedges are re-placed by RDKit for the new layout,
+ * atoms when omitted), part by part. Metal centres with their directly bound atoms, and
+ * selected atoms bonded to unselected ones, stay where they are; the other atoms are fitted
+ * onto them (or, without such anchors, turned and moved to match their old place); stereo wedges are re-placed by RDKit for the new layout,
  * E/Z and R/S stay as drawn. Parts with η bonds are left as they are. Finally parts that
  * now overlap are pushed apart. Returns how many parts were cleaned and skipped.
  */
 export async function cleanStructure(mol: Molecule, ids?: Iterable<number>): Promise<{ cleaned: number; skipped: number }> {
   const R = await loadRDKit();
-  const target = [...(ids ?? mol.atoms.keys())].filter((id) => mol.atoms.has(id));
-  const parts = components(mol, target);
+  const sel = new Set([...(ids ?? mol.atoms.keys())].filter((id) => mol.atoms.has(id)));
+  // RDKit lays out each whole connected part, so that a partly selected ring keeps its ring
+  // shape; only the movable atoms take the new positions.
+  const parts = components(mol, mol.atoms.keys()).filter((p) => p.some((id) => sel.has(id)));
   let cleaned = 0;
   let skipped = 0;
   for (const part of parts) {
     if (part.length < 2) continue;
     const set = new Set(part);
     if ([...mol.haptics.values()].some((h) => set.has(h.metal) || h.atoms.some((x) => set.has(x)))) {
+      skipped++;
+      continue;
+    }
+    // Pinned atoms keep their place: everything outside the selection, selected atoms bonded
+    // to unselected ones, and every metal centre with its directly bound atoms (the drawn
+    // coordination geometry stays as it is).
+    const pinned = new Set<number>();
+    for (const id of part) {
+      const nb = mol.neighbors(id).map((a) => a.id);
+      if (!sel.has(id) || nb.some((n) => !sel.has(n))) pinned.add(id);
+      if (isMetal(mol.atom(id).el) && nb.length) {
+        pinned.add(id);
+        for (const n of nb) pinned.add(n);
+      }
+    }
+    const free = part.filter((id) => !pinned.has(id));
+    if (!free.length) {
       skipped++;
       continue;
     }
@@ -200,26 +220,57 @@ export async function cleanStructure(mol: Molecule, ids?: Iterable<number>): Pro
       continue;
     }
     const idOf = new Map(freshAtoms.map((a, i) => [a.id, order[i]]));
-    // Metal centres get their ideal geometry in the fresh layout first.
-    const tmp = fresh.clone();
-    tidyMetalCentres(tmp);
-    const placed = alignRigid(
-      order.map((id) => mol.atom(id)),
-      freshAtoms.map((a) => tmp.atom(a.id)),
-    );
-    order.forEach((id, i) => {
-      const a = mol.atom(id);
-      a.x = placed[i].x;
-      a.y = placed[i].y;
-    });
-    // Wedges: RDKit chooses them for the new layout (only where wedges or hashes were drawn).
+    const freshPos = new Map(order.map((id, i) => [id, { x: freshAtoms[i].x, y: freshAtoms[i].y }]));
+    const mirrored = new Set<number>();
+    // Each connected group of movable atoms is fitted onto the pinned atoms it is bound to.
+    for (const group of components(mol, free)) {
+      const anchors = [...new Set(group.flatMap((id) => mol.neighbors(id).map((a) => a.id)).filter((n) => pinned.has(n) && set.has(n)))];
+      const fitIds = anchors.length >= 2 ? anchors : [...group, ...anchors];
+      let best: { pos: Map<number, { x: number; y: number }>; err: number; mirror: boolean } | null = null;
+      for (const mirror of [false, true]) {
+        const fp = (id: number) => {
+          const p = freshPos.get(id)!;
+          return mirror ? { x: p.x, y: -p.y } : p;
+        };
+        const f = rigidTransform(
+          fitIds.map((id) => mol.atom(id)),
+          fitIds.map(fp),
+        );
+        // One anchor: orientation from the whole group, then the anchor exactly in place.
+        let shift = { x: 0, y: 0 };
+        if (anchors.length === 1) {
+          const q = f(fp(anchors[0]));
+          shift = { x: mol.atom(anchors[0]).x - q.x, y: mol.atom(anchors[0]).y - q.y };
+        }
+        const pos = new Map(group.map((id) => {
+          const q = f(fp(id));
+          return [id, { x: q.x + shift.x, y: q.y + shift.y }] as const;
+        }));
+        // Prefer the orientation (or its mirror image) closest to the drawing.
+        let err = 0;
+        for (const id of group) err += (pos.get(id)!.x - mol.atom(id).x) ** 2 + (pos.get(id)!.y - mol.atom(id).y) ** 2;
+        if (!best || err < best.err - 1e-9) best = { pos, err, mirror };
+        if (anchors.length < 2) break; // mirroring only matters when the group hangs between anchors
+      }
+      for (const [id, q] of best!.pos) {
+        const a = mol.atom(id);
+        a.x = q.x;
+        a.y = q.y;
+        if (best!.mirror) mirrored.add(id);
+      }
+    }
+    // Wedges: RDKit chooses them for the new layout (only where wedges or hashes were drawn,
+    // and only at movable stereocentres); a mirrored group swaps wedge and hash.
     for (const fb of fresh.bonds.values()) {
       const a = idOf.get(fb.a)!;
       const b = idOf.get(fb.b)!;
+      if (pinned.has(a)) continue;
       const bond = mol.bondBetween(a, b);
       if (!bond || (bond.stereo !== 'wedge' && bond.stereo !== 'hash' && fb.stereo === 'none')) continue;
       if (bond.stereo !== 'wedge' && bond.stereo !== 'hash' && bond.stereo !== 'none') continue;
-      bond.stereo = fb.stereo === 'wedge' || fb.stereo === 'hash' ? fb.stereo : 'none';
+      let st: 'wedge' | 'hash' | 'none' = fb.stereo === 'wedge' || fb.stereo === 'hash' ? fb.stereo : 'none';
+      if (mirrored.has(a) && st !== 'none') st = st === 'wedge' ? 'hash' : 'wedge';
+      bond.stereo = st;
       if (bond.stereo !== 'none') [bond.a, bond.b] = [a, b];
     }
     cleaned++;

@@ -65,6 +65,29 @@ describe('clean structure', () => {
     const sub = m.subset(small);
     for (const l of lengths(sub)) expect(l).toBeCloseTo(1, 1);
   });
+  it('keeps a metal centre and its directly bound atoms exactly as drawn', async () => {
+    const m = (await smilesToMolecule('CCC[Pt](Cl)(Cl)CCC'))!;
+    jitter(m);
+    const pt = [...m.atoms.values()].find((a) => a.el === 'Pt')!;
+    const shell = [pt, ...m.neighbors(pt.id)].map((a) => ({ id: a.id, x: a.x, y: a.y }));
+    const others = [...m.atoms.values()].filter((a) => !shell.some((s) => s.id === a.id)).map((a) => ({ id: a.id, x: a.x, y: a.y }));
+    expect((await cleanStructure(m)).cleaned).toBe(1);
+    for (const s of shell) expect(m.atom(s.id)).toMatchObject({ x: s.x, y: s.y });
+    expect(others.some((o) => Math.hypot(m.atom(o.id).x - o.x, m.atom(o.id).y - o.y) > 0.05)).toBe(true);
+  });
+  it('with part of a ring selected, the atoms joining the rest of the ring stay put', async () => {
+    const m = (await smilesToMolecule('C1CCCCC1'))!;
+    jitter(m);
+    const ring = m.rings()[0];
+    const picked = ring.slice(0, 3); // a - b - c: a and c are bound to unselected ring atoms
+    const before = new Map([...m.atoms.values()].map((a) => [a.id, { x: a.x, y: a.y }]));
+    await cleanStructure(m, picked);
+    for (const id of ring) if (id !== picked[1]) expect(m.atom(id)).toMatchObject(before.get(id)!);
+    const mid = m.atom(picked[1]);
+    expect(Math.hypot(mid.x - before.get(mid.id)!.x, mid.y - before.get(mid.id)!.y)).toBeGreaterThan(0.01);
+    // The moved atom sits on the inside-facing ring arc: its two bonds are about one bond long.
+    for (const n of [picked[0], picked[2]]) expect(Math.hypot(mid.x - m.atom(n).x, mid.y - m.atom(n).y)).toBeGreaterThan(0.6);
+  });
   it('leaves parts with η bonds as drawn', async () => {
     const { ferrocene } = await import('../src/examples');
     const m = ferrocene();

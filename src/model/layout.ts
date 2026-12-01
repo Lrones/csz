@@ -151,6 +151,12 @@ type Pt = { x: number; y: number };
  * `old` (least squares, same order). Keeps a cleaned fragment where and roughly how it was.
  */
 export function alignRigid(old: Pt[], fresh: Pt[]): Pt[] {
+  const f = rigidTransform(old, fresh);
+  return fresh.map(f);
+}
+
+/** The rigid motion (rotation + translation) behind alignRigid, to apply to other points. */
+export function rigidTransform(old: Pt[], fresh: Pt[]): (p: Pt) => Pt {
   const n = old.length;
   const mean = (ps: Pt[]) => ({ x: ps.reduce((s, p) => s + p.x, 0) / n, y: ps.reduce((s, p) => s + p.y, 0) / n });
   const co = mean(old);
@@ -165,11 +171,11 @@ export function alignRigid(old: Pt[], fresh: Pt[]): Pt[] {
   }
   const t = n > 1 ? Math.atan2(sxy, sxx) : 0;
   const [c, s] = [Math.cos(t), Math.sin(t)];
-  return fresh.map((p) => {
+  return (p: Pt) => {
     const x = p.x - cf.x;
     const y = p.y - cf.y;
     return { x: co.x + x * c - y * s, y: co.y + x * s + y * c };
-  });
+  };
 }
 
 /**

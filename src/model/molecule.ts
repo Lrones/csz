@@ -62,6 +62,11 @@ export interface Bond {
   position?: -1 | 0 | 1;
   /** With element colours: overrides the atoms' colorBonds setting for this bond. */
   colored?: BondColoring;
+  /**
+   * Per-ring override of the aromatic circle, set on every bond of the ring: true = circle,
+   * false = Kekulé double bonds, unset = follow the global "Aromatic circles" option.
+   */
+  aroCircle?: boolean;
 }
 
 /** Multicentre η^n bond from a metal to a π system (e.g. Cp in ferrocene). */

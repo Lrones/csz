@@ -15,7 +15,7 @@ function coloringButtons(current: BondColoring | 'auto', withAuto: boolean): str
   ];
   return items.map(([k, l]) => `<button data-col="${k}" class="${k === current ? 'active' : ''}">${l}</button>`).join('');
 }
-import { doubleBondPlacement, renderBody } from '../render/render';
+import { aromaticRings, doubleBondPlacement, renderBody, ringCircleOverride } from '../render/render';
 import { styleById, type DrawingStyle } from '../render/style';
 import { eraseAlong, eraseAt, removeBondTidy } from './erase';
 import { ElementKeys } from './keys';
@@ -45,6 +45,8 @@ export interface ViewSettings {
   lonePairs: 'off' | 'dots' | 'bar';
   /** Half-coloured bonds with a short gradient instead of a hard cut. */
   bondGradient?: boolean;
+  /** With element colours: bond colouring of atoms that set none themselves. */
+  bondColoring?: BondColoring;
   /** η-bound rings when circles are off: dashed lines to all ring atoms, or charge-separated. */
   hapticStyle?: 'dashed' | 'ionic';
 }
@@ -76,7 +78,16 @@ export class Editor {
   tool: Tool = 'draw';
   bondTool: BondTool = 'single';
   template: Template = { kind: 'bond' };
-  settings: ViewSettings = { style: 'acs', colors: 'mono', dativeArrows: true, showCip: true, aromaticCircles: true, lonePairs: 'off' };
+  settings: ViewSettings = {
+    style: 'acs',
+    colors: 'jmol',
+    bondColoring: 'half',
+    bondGradient: true,
+    dativeArrows: true,
+    showCip: true,
+    aromaticCircles: true,
+    lonePairs: 'off',
+  };
 
   private history: string[] = [serializeCsz(this.mol)];
   private historyIndex = 0;
@@ -393,6 +404,7 @@ export class Editor {
       lonePairs: this.settings.lonePairs,
       hapticStyle: this.settings.hapticStyle,
       bondGradient: this.settings.bondGradient,
+      bondColoring: this.settings.bondColoring,
       atomCip: this.settings.showCip ? this.atomCip : undefined,
       bondCip: this.settings.showCip ? this.bondCip : undefined,
       editor: true,
@@ -602,7 +614,7 @@ export class Editor {
         start,
         timer: window.setTimeout(() => {
           this.longPress = null;
-          if (!this.hitTest(p)) return;
+          if (!this.hitTest(p) && !this.aromaticRingAt(p)) return;
           this.gesture = null;
           this.preview = null;
           this.badge.hidden = true;
@@ -1228,14 +1240,53 @@ export class Editor {
 
   private openMenuAt(p: Point, clientX: number, clientY: number): void {
     const h = this.hitTest(p);
-    if (!h) return this.closeMenu();
+    const ring = h ? null : this.aromaticRingAt(p);
+    if (!h && !ring) return this.closeMenu();
     const wrap = this.svg.parentElement!.getBoundingClientRect();
     this.menu.style.left = `${Math.min(clientX - wrap.left + 4, wrap.width - 260)}px`;
     this.menu.style.top = `${clientY - wrap.top + 4}px`;
     this.menu.hidden = false;
-    if (h.type === 'atom') this.atomMenu(h.id);
+    if (!h) this.ringMenu(ring!);
+    else if (h.type === 'atom') this.atomMenu(h.id);
     else if (h.type === 'bond') this.bondMenu(h.id);
     else this.hapticMenu(h.id);
+  }
+
+  /** The smallest aromatic ring whose inside contains p (for the ring's context menu). */
+  private aromaticRingAt(p: Point): number[] | null {
+    let best: number[] | null = null;
+    for (const ring of aromaticRings(this.mol)) {
+      if (pointInPolygon(p, ring.map((id) => this.mol.atom(id))) && (!best || ring.length < best.length)) best = ring;
+    }
+    return best;
+  }
+
+  /** Buttons for the aromatic circle of a ring: as the global option, always on, always off. */
+  private ringCircleRow(ring: number[]): string {
+    const cur = ringCircleOverride(this.mol, ring);
+    const k = cur === undefined ? 'auto' : cur ? 'on' : 'off';
+    const b = (v: string, l: string, t: string) => `<button data-aro="${v}" class="${k === v ? 'active' : ''}" title="${t}">${l}</button>`;
+    return `<div class="row"><span>Aromatic circle</span>${b('auto', 'auto', 'As the global "Aromatic circles" option')}${b('on', 'on', 'Always draw the circle in this ring')}${b('off', 'off', 'Always draw the double bonds in this ring')}</div>`;
+  }
+
+  private bindRingCircle(ring: number[]): void {
+    this.menu.querySelectorAll<HTMLButtonElement>('[data-aro]').forEach((btn) =>
+      btn.addEventListener('click', () => {
+        const v = btn.dataset.aro === 'auto' ? undefined : btn.dataset.aro === 'on';
+        ring.forEach((id, i) => {
+          const bond = this.mol.bondBetween(id, ring[(i + 1) % ring.length]);
+          if (bond) bond.aroCircle = v;
+        });
+        this.commit();
+        this.closeMenu();
+      }),
+    );
+  }
+
+  /** Menu opened inside an aromatic ring. */
+  private ringMenu(ring: number[]): void {
+    this.menu.innerHTML = this.ringCircleRow(ring);
+    this.bindRingCircle(ring);
   }
 
   /** Menu of an η^n bond: which atoms it binds, conversion to single bonds, delete. */
@@ -1297,7 +1348,7 @@ export class Editor {
           ? `<button data-colh class="${a.colorH ? 'active' : ''}" title="Draw the attached H in the element colour too">Color H</button>`
           : ''
       }</div>
-      ${this.settings.colors === 'jmol' ? `<div class="row"><span>Colored bond</span>${coloringButtons(a.colorBonds ?? 'no', false)}</div>` : ''}
+      ${this.settings.colors === 'jmol' ? `<div class="row"><span>Colored bond</span>${coloringButtons(a.colorBonds ?? this.settings.bondColoring ?? 'no', false)}</div>` : ''}
       <div class="row"><button data-del>Delete atom</button></div>`;
     const apply = () => {
       const el = (this.menu.querySelector('[data-f=el]') as HTMLInputElement).value.trim();
@@ -1338,7 +1389,7 @@ export class Editor {
     this.menu.querySelectorAll<HTMLButtonElement>('[data-col]').forEach((btn) =>
       btn.addEventListener('click', () => {
         const v = btn.dataset.col as BondColoring;
-        a.colorBonds = v === 'no' ? undefined : v;
+        a.colorBonds = v === (this.settings.bondColoring ?? 'no') ? undefined : v;
         this.commit();
         this.closeMenu();
       }),
@@ -1373,6 +1424,11 @@ export class Editor {
   }
 
   private bondMenu(id: number): void {
+    const bd = this.mol.bonds.get(id)!;
+    const bondRing =
+      aromaticRings(this.mol)
+        .filter((r) => r.some((x, i) => (x === bd.a && r[(i + 1) % r.length] === bd.b) || (x === bd.b && r[(i + 1) % r.length] === bd.a)))
+        .sort((x, y) => x.length - y.length)[0] ?? null;
     const items: [string, string][] = [
       ['single', 'Single'],
       ['double', 'Double'],
@@ -1389,7 +1445,9 @@ export class Editor {
       `<div class="row"><button data-flip>Flip direction</button><button data-del>Delete bond</button></div>` +
       (this.settings.colors === 'jmol'
         ? `<div class="row"><span>Colored bond</span>${coloringButtons(this.mol.bonds.get(id)!.colored ?? 'auto', true)}</div>`
-        : '');
+        : '') +
+      (bondRing ? this.ringCircleRow(bondRing) : '');
+    if (bondRing) this.bindRingCircle(bondRing);
     this.menu.querySelectorAll<HTMLButtonElement>('[data-b]').forEach((btn) =>
       btn.addEventListener('click', () => {
         applyBondTool(this.mol.bonds.get(id)!, btn.dataset.b as BondTool);

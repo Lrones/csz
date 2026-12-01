@@ -10,7 +10,7 @@ import { FIXED_ELEMENTS, RecentElements } from './editor/recent-elements';
 import { parseCsz, serializeCsz } from './io/csz';
 import { toMolfileV3000 } from './io/molfile';
 import { customElementColors, defaultElementColor, elementColor, setCustomElementColors } from './model/elements';
-import { Molecule } from './model/molecule';
+import { Molecule, type BondColoring } from './model/molecule';
 import { cszMetadata, extractCszFromSvg } from './io/svg-embed';
 import { renderSvgDocument } from './render/render';
 import { STYLES } from './render/style';
@@ -50,7 +50,12 @@ const styleSelect = $<HTMLSelectElement>('#style-select');
 for (const s of STYLES) styleSelect.add(new Option(s.name, s.id));
 styleSelect.addEventListener('change', () => editor.updateSettings({ style: styleSelect.value }));
 const colorSelect = $<HTMLSelectElement>('#color-select');
-colorSelect.addEventListener('change', () => editor.updateSettings({ colors: colorSelect.value as 'mono' | 'jmol' }));
+colorSelect.addEventListener('change', () => {
+  editor.updateSettings({ colors: colorSelect.value as 'mono' | 'jmol' });
+  syncSettingsUi();
+});
+const bondColoringSel = $<HTMLSelectElement>('#bond-coloring');
+bondColoringSel.addEventListener('change', () => editor.updateSettings({ bondColoring: bondColoringSel.value as BondColoring }));
 const gradient = $<HTMLInputElement>('#bond-gradient');
 gradient.addEventListener('change', () => editor.updateSettings({ bondGradient: gradient.checked }));
 const dative = $<HTMLInputElement>('#dative-arrows');
@@ -77,12 +82,15 @@ function syncSettingsUi(): void {
   colorSelect.value = editor.settings.colors;
   dative.checked = editor.settings.dativeArrows;
   gradient.checked = !!editor.settings.bondGradient;
+  bondColoringSel.value = editor.settings.bondColoring ?? 'no';
+  bondColoringSel.disabled = gradient.disabled = editor.settings.colors !== 'jmol';
   cip.checked = editor.settings.showCip;
   aroCircles.checked = editor.settings.aromaticCircles !== false;
   hapticSel.value = editor.settings.hapticStyle ?? 'ionic';
   hapticSel.disabled = aroCircles.checked;
   lonePairSel.value = editor.settings.lonePairs ?? 'off';
 }
+syncSettingsUi();
 
 // ---------------------------------------------------------------- toolbar
 
@@ -455,7 +463,7 @@ const commands: Record<string, () => void> = {
     const json = serializeCsz(editor.mol, { ...editor.settings });
     const svg = renderSvgDocument(
       editor.mol,
-      { style: editor.style, colors: editor.settings.colors, dativeArrows: editor.settings.dativeArrows, aromaticCircles: editor.settings.aromaticCircles, hapticStyle: editor.settings.hapticStyle, bondGradient: editor.settings.bondGradient, lonePairs: editor.settings.lonePairs },
+      { style: editor.style, colors: editor.settings.colors, dativeArrows: editor.settings.dativeArrows, aromaticCircles: editor.settings.aromaticCircles, hapticStyle: editor.settings.hapticStyle, bondGradient: editor.settings.bondGradient, bondColoring: editor.settings.bondColoring, lonePairs: editor.settings.lonePairs },
       cszMetadata(json),
     );
     download('structure.svg', svg, 'image/svg+xml');

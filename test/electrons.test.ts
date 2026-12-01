@@ -174,3 +174,25 @@ describe('aromatic ring in a distorted ring', () => {
     expect(ringEllipse(pts)).toBeNull();
   });
 });
+
+describe('per-ring aromatic circle', () => {
+  const benzene = () => {
+    const m = new Molecule();
+    const ring = addRing(m, 6, { center: { x: 0, y: 0 } });
+    ring.forEach((a, i) => (m.bondBetween(a.id, ring[(i + 1) % 6].id)!.order = (i % 2 ? 1 : 2) as 1 | 2));
+    return m;
+  };
+  it('a ring can force its circle off or on against the global option, and .csz keeps it', () => {
+    const m = benzene();
+    const ring = m.rings()[0];
+    const set = (v: boolean | undefined) => ring.forEach((id, i) => (m.bondBetween(id, ring[(i + 1) % ring.length])!.aroCircle = v));
+    const circles = (o: boolean) => (renderBody(m, { style: STYLES[0], colors: 'mono', dativeArrows: true, aromaticCircles: o }).match(/<(circle|ellipse) /g) ?? []).length;
+    expect(circles(true)).toBe(1);
+    set(false);
+    expect(circles(true)).toBe(0);
+    set(true);
+    expect(circles(false)).toBe(1);
+    const back = parseCsz(serializeCsz(m)).molecule;
+    expect([...back.bonds.values()].every((b) => b.aroCircle === true)).toBe(true);
+  });
+});

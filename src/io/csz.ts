@@ -40,7 +40,7 @@ function atomOut(a: Atom): Atom {
   if (a.hCount !== undefined) out.hCount = a.hCount;
   if (a.colorH) out.colorH = true;
   const cb = coloring(a.colorBonds);
-  if (cb && cb !== 'no') out.colorBonds = cb;
+  if (cb) out.colorBonds = cb;
   return out;
 }
 
@@ -49,6 +49,7 @@ function bondOut(b: Bond): Bond {
   if (b.position !== undefined && out.order === 2) out.position = b.position;
   const col = coloring(b.colored);
   if (col !== undefined) out.colored = col;
+  if (typeof b.aroCircle === 'boolean') out.aroCircle = b.aroCircle;
   return out;
 }
 

@@ -1,7 +1,7 @@
 import { implicitHydrogens, isOverValent, lonePairCount } from '../model/chemistry';
 import { abbreviation } from '../model/abbreviations';
 import { elementColor, isMetal } from '../model/elements';
-import type { Atom, Bond, Molecule, Point } from '../model/molecule';
+import type { Atom, Bond, BondColoring, Molecule, Point } from '../model/molecule';
 import type { DrawingStyle } from './style';
 
 export interface RenderOptions {
@@ -21,6 +21,8 @@ export interface RenderOptions {
   aromaticCircles?: boolean;
   /** Half-coloured bonds blend with a short gradient in the middle instead of a hard cut. */
   bondGradient?: boolean;
+  /** Bond colouring of atoms that set none themselves (default 'no'). */
+  bondColoring?: BondColoring;
   /**
    * η-bound rings when aromatic circles are off: charge-separated (default; cyclopentadienide
    * rings with localised double bonds and "−", the metal carrying the matching positive
@@ -192,6 +194,12 @@ export function aromaticRings(mol: Molecule, rings = mol.rings()): number[][] {
   });
 }
 
+/** Per-ring circle override: true/false when every bond of the ring agrees, else undefined. */
+export function ringCircleOverride(mol: Molecule, ring: number[]): boolean | undefined {
+  const vals = ring.map((id, i) => mol.bondBetween(id, ring[(i + 1) % ring.length])?.aroCircle);
+  return vals.every((v) => v === true) ? true : vals.every((v) => v === false) ? false : undefined;
+}
+
 /**
  * The delocalisation ring inside a polygon (vertices in ring order). A regular ring gets a
  * circle of `fraction` of its inradius; a distorted one an ellipse defined by the vertices
@@ -269,7 +277,7 @@ function color(ctx: Ctx, atom: Atom): string {
  * can colour its bond halves (colorBonds), and a bond can override that (colored).
  */
 function bondColor(ctx: Ctx, atom: Atom, bond?: Bond, other?: Atom): string {
-  const mode = (x: Atom) => bond?.colored ?? x.colorBonds ?? 'no';
+  const mode = (x: Atom) => bond?.colored ?? x.colorBonds ?? ctx.o.bondColoring ?? 'no';
   const own = mode(atom);
   const theirs = other ? mode(other) : 'no';
   // A 'full' atom paints the whole bond; when both ends are 'full', a heteroatom wins over carbon.
@@ -820,8 +828,10 @@ export function renderBody(mol: Molecule, o: RenderOptions): string {
   const rings = mol.rings();
   const ctx: Ctx = { mol, o, pos: (a) => ({ x: a.x * k, y: a.y * k }), boxes, out: [], rings, aroBonds: new Set() };
   // A ring too distorted for an ellipse keeps its drawn (Kekulé) double bonds instead.
-  const aro = (o.aromaticCircles === false ? [] : aromaticRings(mol, rings)).filter(
-    (ring) => ringEllipse(ring.map((id) => ctx.pos(mol.atom(id)))) !== null,
+  // A ring can override the global option from its context menu.
+  const aro = aromaticRings(mol, rings).filter(
+    (ring) =>
+      (ringCircleOverride(mol, ring) ?? o.aromaticCircles !== false) && ringEllipse(ring.map((id) => ctx.pos(mol.atom(id)))) !== null,
   );
   for (const ring of aro) ring.forEach((id, i) => ctx.aroBonds.add(mol.bondBetween(id, ring[(i + 1) % ring.length])!.id));
   for (const h of mol.haptics.values()) drawHaptic(ctx, h);

@@ -41,6 +41,8 @@ export interface Atom {
    * the group's attachment atom; the rest of the group is implicit until expanded.
    */
   abbr?: string;
+  /** With element colours: draw the attached H of the label in the element colour too (default: black). */
+  colorH?: boolean;
   /** With element colours: colour this atom's half of its bonds (default: bonds stay black). */
   colorBonds?: BondColoring;
 }

@@ -48,6 +48,18 @@ describe('label colours', () => {
     expect(s[1]).not.toBe('#000');
     expect(h[1]).toBe('#000');
   });
+
+  it('colours the H too when the atom asks for it (colorH), and keeps that in .csz', () => {
+    const m = new Molecule();
+    const a = m.addAtom('S', 0, 0);
+    a.colorH = true;
+    const svg = renderBody(m, { style: STYLES[0], colors: 'jmol', dativeArrows: true });
+    const s = svg.match(/<text[^>]*fill="([^"]+)"[^>]*>S<\/text>/)!;
+    const h = svg.match(/<text[^>]*fill="([^"]+)"[^>]*><tspan>H<\/tspan>/)!;
+    expect(h[1]).toBe(s[1]);
+    const back = parseCsz(serializeCsz(m)).molecule;
+    expect([...back.atoms.values()][0].colorH).toBe(true);
+  });
 });
 
 describe('bond colour gradient', () => {

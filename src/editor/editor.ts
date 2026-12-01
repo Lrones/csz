@@ -1292,7 +1292,11 @@ export class Editor {
         })
         .join('')}</div>
       <div class="row"><span>Isotope</span><input data-f="iso" type="number" min="1" max="300" placeholder="natural" value="${a.isotope ?? ''}"/></div>
-      <div class="row"><span>H count</span><input data-f="h" type="number" min="0" max="4" placeholder="auto" value="${a.hCount ?? ''}"/></div>
+      <div class="row"><span>H count</span><input data-f="h" type="number" min="0" max="4" placeholder="auto" value="${a.hCount ?? ''}"/>${
+        this.settings.colors === 'jmol'
+          ? `<button data-colh class="${a.colorH ? 'active' : ''}" title="Draw the attached H in the element colour too">Color H</button>`
+          : ''
+      }</div>
       ${this.settings.colors === 'jmol' ? `<div class="row"><span>Colored bond</span>${coloringButtons(a.colorBonds ?? 'no', false)}</div>` : ''}
       <div class="row"><button data-del>Delete atom</button></div>`;
     const apply = () => {
@@ -1326,6 +1330,11 @@ export class Editor {
         this.closeMenu();
       }),
     );
+    this.menu.querySelector('[data-colh]')?.addEventListener('click', () => {
+      a.colorH = a.colorH ? undefined : true;
+      this.commit();
+      this.closeMenu();
+    });
     this.menu.querySelectorAll<HTMLButtonElement>('[data-col]').forEach((btn) =>
       btn.addEventListener('click', () => {
         const v = btn.dataset.col as BondColoring;

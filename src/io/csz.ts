@@ -38,6 +38,7 @@ function atomOut(a: Atom): Atom {
   if (a.lonePairs !== undefined) out.lonePairs = a.lonePairs;
   if (a.showLabel && a.el === 'C') out.showLabel = true;
   if (a.hCount !== undefined) out.hCount = a.hCount;
+  if (a.colorH) out.colorH = true;
   const cb = coloring(a.colorBonds);
   if (cb && cb !== 'no') out.colorBonds = cb;
   return out;

@@ -586,8 +586,9 @@ function drawLabel(ctx: Ctx, atom: Atom): void {
   let right = p.x + elW / 2;
   let left = p.x - elW / 2;
   if (h > 0) {
-    // Only the element symbol carries the element colour; the attached H stays black.
-    const hCol = '#000';
+    // By default only the element symbol carries the element colour; the attached H stays
+    // black unless the atom asks for it (colorH).
+    const hCol = atom.colorH ? col : '#000';
     const hText = `<tspan>H</tspan>${h > 1 ? `<tspan font-size="${fmt(sub)}" dy="${fmt(fs * 0.22)}">${h}</tspan>` : ''}`;
     const hW = textWidth('H', fs) + (h > 1 ? textWidth(String(h), sub) : 0);
     if (side === 'up' || side === 'down') {

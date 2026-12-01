@@ -99,7 +99,6 @@ document.querySelectorAll<HTMLButtonElement>('[data-tool]').forEach((btn) =>
   btn.addEventListener('click', () => {
     editor.tool = btn.dataset.tool as Tool;
     activate('[data-tool]', btn);
-    $('#canvas').classList.toggle('move', editor.tool === 'move');
   }),
 );
 
@@ -340,7 +339,6 @@ function selectDraw(): void {
   const btn = document.querySelector('[data-tool=draw]')!;
   editor.tool = 'draw';
   activate('[data-tool]', btn);
-  $('#canvas').classList.remove('move');
 }
 
 window.addEventListener('keydown', (e) => {

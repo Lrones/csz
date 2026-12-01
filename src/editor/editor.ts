@@ -30,7 +30,7 @@ import {
   type BondTool,
 } from './sketch';
 
-export type Tool = 'draw' | 'move' | 'erase' | 'select' | 'lasso';
+export type Tool = 'draw' | 'erase' | 'select' | 'lasso';
 export type Template = { kind: 'bond' } | { kind: 'ring'; n: number; aromatic: boolean } | { kind: 'element'; el: string };
 type Hover = { type: 'atom'; id: number } | { type: 'bond'; id: number } | { type: 'haptic'; id: number } | null;
 
@@ -91,11 +91,14 @@ export class Editor {
   private gesture:
     | { mode: 'stroke'; points: Point[] }
     | { mode: 'erase'; last: Point; changed: boolean }
-    | { mode: 'drag'; atoms: number[]; last: Point; moved: boolean }
+    | { mode: 'drag'; atoms: number[]; start: Point; last: Point; moved: boolean }
     | { mode: 'pan'; last: { x: number; y: number } }
     | { mode: 'select'; points: Point[]; add: boolean }
     | { mode: 'rotate'; pivot: Point; orig: Map<number, Point>; angle: number; fine: number }
+    | { mode: 'pinch'; anchor: Point; dist0: number; s0: number }
     | null = null;
+  /** Touch points currently on the canvas (screen coordinates), for two-finger pan and zoom. */
+  private touches = new Map<number, { x: number; y: number }>();
   /** Press and hold on the selection: after ROTATE_HOLD_MS without moving, rotation starts. */
   private rotateHold: { timer: number; start: { x: number; y: number } } | null = null;
   private wheelEl: HTMLDivElement;
@@ -135,6 +138,7 @@ export class Editor {
     svg.addEventListener('pointerdown', (e) => this.onPointerDown(e));
     svg.addEventListener('pointermove', (e) => this.onPointerMove(e));
     svg.addEventListener('pointerup', (e) => this.onPointerUp(e));
+    svg.addEventListener('pointercancel', (e) => this.onPointerUp(e));
     svg.addEventListener('pointerleave', () => {
       this.pointer = null;
       this.setHover(null);
@@ -580,6 +584,14 @@ export class Editor {
     if (e.button === 2) return;
     this.closeMenu();
     this.svg.setPointerCapture(e.pointerId);
+    if (e.pointerType === 'touch') {
+      this.touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (this.touches.size === 2) {
+        this.startPinch();
+        return;
+      }
+      if (this.touches.size > 2 || this.gesture?.mode === 'pinch') return;
+    }
     const p = this.toModel(e);
     if (e.pointerType !== 'mouse') {
       // Touch / pen: there is no hover, so hit-test here; a long press opens the context menu.
@@ -599,20 +611,8 @@ export class Editor {
         }, 550),
       };
     }
-    if (e.button === 1 || (this.tool === 'move' && !this.hover) || (e.button === 0 && e.altKey)) {
+    if (e.button === 1 || (e.button === 0 && e.altKey)) {
       this.gesture = { mode: 'pan', last: { x: e.clientX, y: e.clientY } };
-      return;
-    }
-    if (this.tool === 'move' && this.hover) {
-      const atoms =
-        this.hover.type === 'atom'
-          ? e.shiftKey
-            ? this.fragmentOf(this.hover.id)
-            : [this.hover.id]
-          : this.hover.type === 'bond'
-            ? [this.mol.bonds.get(this.hover.id)!.a, this.mol.bonds.get(this.hover.id)!.b]
-            : this.fragmentOf(this.mol.haptics.get(this.hover.id)!.metal);
-      this.gesture = { mode: 'drag', atoms, last: p, moved: false };
       return;
     }
     if (this.tool === 'select' || this.tool === 'lasso') {
@@ -627,7 +627,7 @@ export class Editor {
           this.renderOverlay();
           this.emitChange();
         }
-        this.gesture = { mode: 'drag', atoms: [...this.selection], last: p, moved: false };
+        this.gesture = { mode: 'drag', atoms: [...this.selection], start: p, last: p, moved: false };
         // Holding still on the selection turns the press into a rotation about this atom/bond.
         const pivot =
           h!.type === 'atom'
@@ -654,6 +654,11 @@ export class Editor {
   }
 
   private onPointerMove(e: PointerEvent): void {
+    if (this.touches.has(e.pointerId)) this.touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (this.gesture?.mode === 'pinch') {
+      if (this.touches.size >= 2) this.updatePinch();
+      return;
+    }
     const p = this.toModel(e);
     if (e.pointerType === 'mouse') this.pointer = p;
     if (this.rotateHold && Math.hypot(e.clientX - this.rotateHold.start.x, e.clientY - this.rotateHold.start.y) > 6) {
@@ -739,6 +744,14 @@ export class Editor {
   }
 
   private onPointerUp(e: PointerEvent): void {
+    const wasTouch = this.touches.delete(e.pointerId);
+    if (this.gesture?.mode === 'pinch') {
+      // Lifting one finger ends the zoom; the other one just pans until it is lifted too.
+      const [rest] = [...this.touches.values()];
+      this.gesture = rest ? { mode: 'pan', last: rest } : null;
+      return;
+    }
+    if (wasTouch && this.touches.size > 0 && !this.gesture) return;
     if (this.longPress) {
       window.clearTimeout(this.longPress.timer);
       this.longPress = null;
@@ -782,6 +795,58 @@ export class Editor {
     }
     this.renderOverlay();
     this.setHover(this.hitTest(p));
+  }
+
+  // ---------------------------------------------------------------- two-finger pan and zoom
+
+  /** A second finger turns whatever the first one started into pan + pinch zoom. */
+  private startPinch(): void {
+    window.clearTimeout(this.longPress?.timer);
+    this.longPress = null;
+    window.clearTimeout(this.rotateHold?.timer);
+    this.rotateHold = null;
+    const g = this.gesture;
+    // Undo what the first finger did so far: the two-finger gesture only changes the view.
+    if (g?.mode === 'drag' && g.moved) {
+      for (const id of g.atoms) {
+        const a = this.mol.atoms.get(id);
+        if (a) {
+          a.x -= g.last.x - g.start.x;
+          a.y -= g.last.y - g.start.y;
+        }
+      }
+    } else if (g?.mode === 'rotate') {
+      for (const [id, o] of g.orig) {
+        const a = this.mol.atoms.get(id);
+        if (a) [a.x, a.y] = [o.x, o.y];
+      }
+      this.cb.onStatus?.('');
+    } else if (g?.mode === 'erase' && g.changed) this.commit();
+    this.preview = null;
+    this.badge.hidden = true;
+    this.wheelEl.hidden = true;
+    const [a, b] = [...this.touches.values()];
+    const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    this.gesture = { mode: 'pinch', anchor: this.screenToModel(mid), dist0: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)), s0: this.view.s };
+    this.setHover(null);
+    this.render();
+  }
+
+  /** Keeps the model point that was under the fingers' midpoint under the new midpoint. */
+  private updatePinch(): void {
+    const g = this.gesture;
+    if (g?.mode !== 'pinch') return;
+    const [a, b] = [...this.touches.values()];
+    const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    const s = Math.max(8, Math.min(200, (g.s0 * Math.hypot(a.x - b.x, a.y - b.y)) / g.dist0));
+    const r = this.svg.getBoundingClientRect();
+    this.view = { s, ox: g.anchor.x - (mid.x - r.left) / s, oy: g.anchor.y - (mid.y - r.top) / s };
+    this.render();
+  }
+
+  private screenToModel(q: { x: number; y: number }): Point {
+    const r = this.svg.getBoundingClientRect();
+    return { x: this.view.ox + (q.x - r.left) / this.view.s, y: this.view.oy + (q.y - r.top) / this.view.s };
   }
 
   // ---------------------------------------------------------------- rotate the selection
@@ -908,24 +973,6 @@ export class Editor {
     const r = this.svg.getBoundingClientRect();
     this.view = { s, ox: p.x - (e.clientX - r.left) / s, oy: p.y - (e.clientY - r.top) / s };
     this.render();
-  }
-
-  private fragmentOf(id: number): number[] {
-    const seen = new Set([id]);
-    const stack = [id];
-    while (stack.length) {
-      const cur = stack.pop()!;
-      const next = [
-        ...this.mol.neighbors(cur).map((a) => a.id),
-        ...this.mol.hapticsOf(cur).map((h) => h.metal),
-        ...[...this.mol.haptics.values()].filter((h) => h.metal === cur).flatMap((h) => h.atoms),
-      ];
-      for (const n of next) if (!seen.has(n)) {
-        seen.add(n);
-        stack.push(n);
-      }
-    }
-    return [...seen];
   }
 
   // ---------------------------------------------------------------- clicks

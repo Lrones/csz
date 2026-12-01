@@ -153,10 +153,6 @@ h3 {
   cursor: crosshair;
 }
 
-#canvas.move {
-  cursor: grab;
-}
-
 .status {
   position: absolute;
   left: 10px;

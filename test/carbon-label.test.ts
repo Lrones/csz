@@ -78,3 +78,25 @@ describe('bond colour gradient', () => {
     expect(soft).toContain('stroke="url(#csz-g1)"');
   });
 });
+
+describe('wedges and hashes', () => {
+  const mk = (stereo: 'wedge' | 'hash', end = 'O') => {
+    const m = new Molecule();
+    const c = m.addAtom('C', 0, 0);
+    const o = m.addAtom(end, 1, 0);
+    m.addBond(c.id, o.id, 1, { stereo });
+    return m;
+  };
+  const o = { style: STYLES[0], colors: 'jmol' as const, dativeArrows: true, bondColoring: 'half' as const };
+  it('a half-coloured wedge uses the gradient, or two halves without it', () => {
+    expect(renderBody(mk('wedge'), { ...o, bondGradient: true })).toMatch(/<path[^>]*fill="url\(#csz-g\d+\)"/);
+    expect(renderBody(mk('wedge'), { ...o, bondGradient: false }).match(/<path /g)).toHaveLength(2);
+  });
+  it('a hashed wedge has a hash at both ends of the wedge outline', () => {
+    const svg = renderBody(mk('hash', 'C'), { ...o, colors: 'mono' });
+    const lines = [...svg.matchAll(/<line x1="([-\d.]+)" y1="([-\d.]+)" x2="([-\d.]+)"/g)].map((m) => (Number(m[1]) + Number(m[3])) / 2);
+    const k = STYLES[0].bondLength;
+    expect(Math.min(...lines)).toBeCloseTo(0, 1);
+    expect(Math.max(...lines)).toBeCloseTo(k, 1);
+  });
+});

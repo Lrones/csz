@@ -429,22 +429,33 @@ function drawBond(ctx: Ctx, bond: Bond): void {
     // The narrow end is exactly as wide as a normal line, never thinner; the wide end is the bold width.
     const w0 = s.lineWidth / 2;
     const w1 = Math.max(s.boldWidth, s.lineWidth) / 2;
-    ctx.out.push(
-      `<path d="M${fmt(pa.x + nx * w0)} ${fmt(pa.y + ny * w0)} L${fmt(pb.x + nx * w1)} ${fmt(pb.y + ny * w1)} ` +
-        `L${fmt(pb.x - nx * w1)} ${fmt(pb.y - ny * w1)} L${fmt(pa.x - nx * w0)} ${fmt(pa.y - ny * w0)} Z" fill="${ca}"/>`,
-    );
+    const at = (t: number, sgn: number): Point => {
+      const w = w0 + (w1 - w0) * t;
+      return { x: pa.x + (pb.x - pa.x) * t + nx * w * sgn, y: pa.y + (pb.y - pa.y) * t + ny * w * sgn };
+    };
+    const poly = (pts: Point[], fill: string) =>
+      ctx.out.push(`<path d="M${pts.map((q) => `${fmt(q.x)} ${fmt(q.y)}`).join(' L')} Z" fill="${fill}"/>`);
+    // Two colours: a short gradient like the other bonds, or two halves.
+    if (ca === cb) poly([at(0, 1), at(1, 1), at(1, -1), at(0, -1)], ca);
+    else if (o.bondGradient) poly([at(0, 1), at(1, 1), at(1, -1), at(0, -1)], gradientPaint(ctx, pa, pb, ca, cb));
+    else {
+      poly([at(0, 1), at(0.5, 1), at(0.5, -1), at(0, -1)], ca);
+      poly([at(0.5, 1), at(1, 1), at(1, -1), at(0.5, -1)], cb);
+    }
     return;
   }
   if (bond.stereo === 'hash' && bond.order === 1) {
     const l = Math.hypot(pb.x - pa.x, pb.y - pa.y);
     const n = Math.max(2, Math.round(l / s.hashSpacing));
-    for (let i = 1; i <= n; i++) {
+    const paint = ca !== cb && o.bondGradient ? gradientPaint(ctx, pa, pb, ca, cb) : null;
+    // A hash at both ends, where the plain wedge would start and end.
+    for (let i = 0; i <= n; i++) {
       const t = i / n;
       // Hash lines grow from the normal line width (never thinner) to the bold width.
       const w = s.lineWidth / 2 + (Math.max(s.boldWidth, s.lineWidth) / 2 - s.lineWidth / 2) * t;
       const cx = pa.x + (pb.x - pa.x) * t;
       const cy = pa.y + (pb.y - pa.y) * t;
-      const c = t < 0.5 ? ca : cb;
+      const c = paint ?? (t < 0.5 ? ca : cb);
       ctx.out.push(
         `<line x1="${fmt(cx + nx * w)}" y1="${fmt(cy + ny * w)}" x2="${fmt(cx - nx * w)}" y2="${fmt(cy - ny * w)}" stroke="${c}" stroke-width="${fmt(s.lineWidth)}"/>`,
       );

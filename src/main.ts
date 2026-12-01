@@ -3,7 +3,7 @@ import { expandAbbreviations, smilesToMolecule } from './chem/rdkit';
 import { Editor, type Tool } from './editor/editor';
 import type { BondTool } from './editor/sketch';
 import { ferrocene, SMILES_EXAMPLES, zeise } from './examples';
-import { buildGeometry, GEOMETRIES, geometryIcon, TEMPLATE_LIGANDS, TEMPLATE_METALS } from './templates';
+import { buildGeometry, GEOMETRIES, geometryIcon } from './templates';
 import { hotkeysHtml } from './hotkeys';
 import { PeriodicPicker } from './editor/periodic-picker';
 import { FIXED_ELEMENTS, RecentElements } from './editor/recent-elements';
@@ -370,17 +370,12 @@ async function insertSmiles(smiles: string, replace: boolean): Promise<boolean> 
   }
 }
 
-// Template library: coordination geometries (with a chosen metal and ligand) and molecules.
-const tplMetal = $<HTMLSelectElement>('#tpl-metal');
-for (const el of TEMPLATE_METALS) tplMetal.add(new Option(el, el));
-tplMetal.value = 'Co';
-const tplLigand = $<HTMLSelectElement>('#tpl-ligand');
-for (const l of TEMPLATE_LIGANDS) tplLigand.add(new Option(l.label, l.id));
+// Template library: coordination geometries (placeholders M and L) and molecules.
 for (const g of GEOMETRIES) {
   const btn = document.createElement('button');
   btn.title = `${g.name} (CN ${g.cn})`;
   btn.innerHTML = `${geometryIcon(g)}<span>${g.name}</span>`;
-  btn.addEventListener('click', () => editor.insertTemplate(buildGeometry(g.id, tplMetal.value, tplLigand.value)));
+  btn.addEventListener('click', () => editor.insertTemplate(buildGeometry(g.id)));
   $('#geo-buttons').appendChild(btn);
 }
 $<HTMLSelectElement>('#tpl-molecule').addEventListener('change', async (e) => {

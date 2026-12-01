@@ -16,7 +16,6 @@ export interface Geometry {
 }
 
 export const GEOMETRIES: Geometry[] = [
-  { id: 'linear', name: 'Linear', cn: 2, bonds: [[180, 'none'], [0, 'none']] },
   { id: 'trigonal-planar', name: 'Trigonal planar', cn: 3, bonds: [[-90, 'none'], [30, 'none'], [150, 'none']] },
   { id: 'tetrahedral', name: 'Tetrahedral', cn: 4, bonds: [[-150, 'none'], [-30, 'none'], [115, 'wedge'], [65, 'hash']] },
   { id: 'square-planar', name: 'Square planar', cn: 4, bonds: [[-90, 'none'], [0, 'none'], [90, 'none'], [180, 'none']] },
@@ -35,34 +34,20 @@ export const GEOMETRIES: Geometry[] = [
 
 export const LIGAND_DISTANCE = 1.6;
 
-/** Metals offered for the centre of a geometry template. */
-export const TEMPLATE_METALS = ['Fe', 'Co', 'Ni', 'Cu', 'Zn', 'Ru', 'Rh', 'Pd', 'Ag', 'Ir', 'Pt', 'Au', 'Ti', 'Cr', 'Mn', 'Mo', 'W'];
-
-/** Ligands: the donor atom, its hydrogens (implicit) and whether the bond is dative. */
-export const TEMPLATE_LIGANDS: { id: string; label: string; el: string; dative: boolean }[] = [
-  { id: 'Cl', label: 'Cl', el: 'Cl', dative: false },
-  { id: 'Br', label: 'Br', el: 'Br', dative: false },
-  { id: 'CH3', label: 'CH₃', el: 'C', dative: false },
-  { id: 'NH3', label: 'NH₃ (dative)', el: 'N', dative: true },
-  { id: 'PH3', label: 'PH₃ (dative)', el: 'P', dative: true },
-  { id: 'H2O', label: 'H₂O (dative)', el: 'O', dative: true },
-];
-
 /**
- * A metal centre with `cn` ligands in the given geometry. Bonds between two labels are drawn
- * 60 % longer so that a visible line remains between the symbols.
+ * A centre "M" with `cn` ligands "L" in the given geometry (placeholders: hover one and type
+ * a symbol to make it real). Bonds between two labels are drawn 60 % longer so that a
+ * visible line remains between the symbols.
  */
-export function buildGeometry(id: string, metal: string, ligandId: string): Molecule {
+export function buildGeometry(id: string): Molecule {
   const g = GEOMETRIES.find((x) => x.id === id)!;
-  const lig = TEMPLATE_LIGANDS.find((x) => x.id === ligandId) ?? TEMPLATE_LIGANDS[0];
   const m = new Molecule();
-  const c = m.addAtom(metal, 0, 0);
+  const c = m.addAtom('M', 0, 0);
   for (const [deg, stereo] of g.bonds) {
     const t = (deg * Math.PI) / 180;
-    const l = m.addAtom(lig.el, Math.cos(t) * LIGAND_DISTANCE, Math.sin(t) * LIGAND_DISTANCE, lig.el === 'C' ? { showLabel: true } : {});
-    // Wedges start at the metal (the stereocentre); a dative bond points from donor to metal.
-    if (lig.dative) m.addBond(l.id, c.id, 1, { kind: 'dative', stereo });
-    else m.addBond(c.id, l.id, 1, { stereo });
+    const l = m.addAtom('L', Math.cos(t) * LIGAND_DISTANCE, Math.sin(t) * LIGAND_DISTANCE);
+    // Wedges start at the centre (the stereocentre).
+    m.addBond(c.id, l.id, 1, { stereo });
   }
   return m;
 }

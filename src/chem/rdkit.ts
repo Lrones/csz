@@ -6,6 +6,7 @@ import type { MainModule as RDKitModule } from '@rdkit/rdkit';
 import { Molecule } from '../model/molecule';
 import { fromMolfileV3000, toMolfileV3000 } from '../io/molfile';
 import { abbreviation } from '../model/abbreviations';
+import { isPlaceholder } from '../model/elements';
 import { alignRigid, components, separateParts, tidyMetalCentres } from '../model/layout';
 
 let modulePromise: Promise<RDKitModule> | null = null;
@@ -106,6 +107,14 @@ export async function expandAbbreviations(mol: Molecule): Promise<Molecule> {
 /** Runs RDKit on the drawing: canonical SMILES and CIP labels (new CIP labeller). */
 export async function analyse(mol: Molecule): Promise<Analysis | null> {
   if (mol.atoms.size === 0) return { smiles: '', atomCip: new Map(), bondCip: new Map() };
+  if ([...mol.atoms.values()].some((a) => isPlaceholder(a.el))) {
+    return {
+      smiles: '',
+      atomCip: new Map(),
+      bondCip: new Map(),
+      warning: 'No SMILES: the drawing has placeholders (M, L). Hover one and type a symbol to make it a real atom.',
+    };
+  }
   const R = await loadRDKit();
   const full = (await expandAbbreviations(mol)).clone();
   // Dashed / dotted bonds (hydrogen bonds, partial bonds) are not part of the structure.

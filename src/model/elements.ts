@@ -19,6 +19,13 @@ export function element(symbol: string): ElementInfo | undefined {
   return BY_SYMBOL.get(symbol);
 }
 
+/** Placeholder atoms of templates: M (central atom) and L (ligand). Not real elements. */
+export const PLACEHOLDERS = new Set(['M', 'L']);
+
+export function isPlaceholder(symbol: string): boolean {
+  return PLACEHOLDERS.has(symbol);
+}
+
 export function isElementSymbol(s: string): boolean {
   return BY_SYMBOL.has(s);
 }

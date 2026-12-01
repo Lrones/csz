@@ -292,7 +292,7 @@ export class Editor {
       const r = await cleanStructure(this.mol, ids);
       this.commit();
       this.cb.onStatus?.(
-        r.skipped ? `Cleaned ${r.cleaned} part${r.cleaned === 1 ? '' : 's'}; ${r.skipped} with η bonds left as drawn` : 'Structure cleaned',
+        r.skipped ? `Cleaned ${r.cleaned} part${r.cleaned === 1 ? '' : 's'}; ${r.skipped} left as drawn (η bonds or placeholders)` : 'Structure cleaned',
       );
     } catch (err) {
       this.cb.onStatus?.(`Clean failed: ${(err as Error).message}`);

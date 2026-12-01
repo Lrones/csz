@@ -594,7 +594,11 @@ export class Editor {
 
   private onPointerDown(e: PointerEvent): void {
     if (e.button === 2) return;
-    this.closeMenu();
+    if (!this.menu.hidden) {
+      // A press on the drawing while a context menu is open only closes the menu.
+      this.closeMenu();
+      return;
+    }
     this.svg.setPointerCapture(e.pointerId);
     if (e.pointerType === 'touch') {
       this.touches.set(e.pointerId, { x: e.clientX, y: e.clientY });

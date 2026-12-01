@@ -5,7 +5,7 @@
 import type { MainModule as RDKitModule } from '@rdkit/rdkit';
 import { Molecule } from '../model/molecule';
 import { fromMolfileV3000, toMolfileV3000 } from '../io/molfile';
-import { abbreviation } from '../model/abbreviations';
+import { abbreviation, isParsed } from '../model/abbreviations';
 import { isMetal, isPlaceholder } from '../model/elements';
 import { components, rigidTransform, separateParts, tidyMetalCentres } from '../model/layout';
 
@@ -75,6 +75,7 @@ export async function expandAbbreviations(mol: Molecule): Promise<Molecule> {
   const out = mol.clone();
   for (const atom of [...out.atoms.values()]) {
     if (!atom.abbr) continue;
+    const def = abbreviation(atom.abbr);
     const g = await groupMolecule(atom.abbr);
     const gAtoms = [...g.atoms.values()];
     const anchor = gAtoms[0];
@@ -90,7 +91,8 @@ export async function expandAbbreviations(mol: Molecule): Promise<Molecule> {
     atom.el = anchor.el;
     atom.charge = anchor.charge;
     atom.abbr = undefined;
-    atom.hCount = undefined;
+    // A composite label states the hydrogens of its head atom (CH2CH2OH: two).
+    atom.hCount = def && isParsed(def) ? def.headH : undefined;
     for (const ga of others) {
       const dx = ga.x - anchor.x;
       const dy = ga.y - anchor.y;

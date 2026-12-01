@@ -1,5 +1,6 @@
 import { implicitHydrogens, isOverValent, lonePairCount } from '../model/chemistry';
-import { abbreviation } from '../model/abbreviations';
+import { abbreviation, isParsed } from '../model/abbreviations';
+import { markupSegs, type Seg } from '../model/label-parser';
 import { elementColor, isMetal } from '../model/elements';
 import type { Atom, Bond, BondColoring, Molecule, Point } from '../model/molecule';
 import type { DrawingStyle } from './style';
@@ -68,12 +69,15 @@ export function labelBox(mol: Molecule, atom: Atom, style: DrawingStyle): LabelB
   const group = groupLabel(mol, atom, style);
   // Bonds end at the character of the attachment atom.
   if (group) return { hw: group.anchorW / 2 + style.margin, hh: fs * 0.36 + style.margin };
-  return { hw: textWidth(atom.el, fs) / 2 + style.margin, hh: fs * 0.36 + style.margin };
+  const w = /[_^]/.test(atom.el) ? layoutSegs(markupSegs(atom.el), fs).width : textWidth(atom.el, fs);
+  return { hw: w / 2 + style.margin, hh: fs * 0.36 + style.margin };
 }
 
 interface Run {
   text: string;
-  kind: 'normal' | 'sub' | 'italic';
+  kind: 'normal' | 'sub' | 'sup' | 'italic';
+  /** The symbol of the atom the bonds attach to. */
+  anchor?: boolean;
   width: number;
 }
 
@@ -120,14 +124,43 @@ export function groupLabel(mol: Molecule, atom: Atom, style: DrawingStyle): Grou
   if (!group) return null;
   const fs = style.fontSize;
   const reversed = bondsFromRight(mol, atom);
-  const text = reversed ? (group.reversed ?? group.label) : group.label;
-  const runs = labelRuns(text, fs);
-  const width = runs.reduce((acc, r) => acc + r.width, 0);
-  // The attachment atom is the first character, or the last one when written reversed.
-  const anchorChar = reversed ? text[text.length - 1] : text[0];
-  const anchorW = textWidth(anchorChar, /[0-9]/.test(anchorChar) ? fs * 0.7 : fs);
-  const startX = reversed ? -width + anchorW / 2 : -anchorW / 2;
-  return { text, runs, startX, width, anchorW };
+  let segs: Seg[];
+  if (isParsed(group)) segs = reversed ? group.backward : group.forward;
+  else {
+    // Known group: the attachment atom is the first character, or the last one when reversed.
+    const text = reversed ? (group.reversed ?? group.label) : group.label;
+    segs = labelRuns(text, fs).map((r) => ({ text: r.text, kind: r.kind }));
+    const k = reversed ? segs.length - 1 : 0;
+    const t = segs[k].text;
+    const anchorCh = reversed ? t[t.length - 1] : t[0];
+    const rest = reversed ? t.slice(0, -1) : t.slice(1);
+    const parts: Seg[] = [{ text: anchorCh, kind: segs[k].kind, anchor: true }];
+    if (rest) parts[reversed ? 'unshift' : 'push']({ text: rest, kind: segs[k].kind });
+    segs.splice(k, 1, ...parts);
+  }
+  return layoutSegs(segs, fs);
+}
+
+/** Widths of display segments and where the attachment (anchor) symbol sits. */
+export function layoutSegs(segs: Seg[], fs: number): GroupLabel {
+  const runs: Run[] = [];
+  let x = 0;
+  let anchorX = 0;
+  let anchorW = 0;
+  let seen = false;
+  for (const sg of segs) {
+    const size = sg.kind === 'sub' || sg.kind === 'sup' ? fs * 0.7 : fs;
+    const width = textWidth(sg.text, size);
+    if (sg.anchor && !seen) {
+      anchorX = x;
+      anchorW = width;
+      seen = true;
+    }
+    runs.push({ text: sg.text, kind: sg.kind, width, anchor: sg.anchor });
+    x += width;
+  }
+  if (!seen && runs.length) anchorW = runs[0].width;
+  return { text: segs.map((r) => r.text).join(''), runs, startX: -(anchorX + anchorW / 2), width: x, anchorW };
 }
 
 /** Shortens segment p->q so it starts outside the label box around p. */
@@ -533,24 +566,33 @@ function chargeText(charge: number): string {
   return (n > 1 ? String(n) : '') + (charge > 0 ? '+' : '−');
 }
 
+/** tspans for label runs: subscripts lowered, superscripts raised, isomer prefixes italic. */
+function segTspans(runs: Run[], fs: number, anchorFill?: string): string {
+  let dy = 0;
+  return runs
+    .map((r) => {
+      const shift = (r.kind === 'sub' ? fs * 0.22 : r.kind === 'sup' ? -fs * 0.38 : 0) - dy;
+      dy += shift;
+      const attrs = [
+        shift ? `dy="${fmt(shift)}"` : '',
+        r.kind === 'sub' || r.kind === 'sup' ? `font-size="${fmt(fs * 0.7)}"` : '',
+        r.kind === 'italic' ? 'font-style="italic"' : '',
+        anchorFill && r.anchor ? `fill="${anchorFill}"` : '',
+      ].filter(Boolean);
+      return `<tspan${attrs.length ? ' ' + attrs.join(' ') : ''}>${esc(r.text)}</tspan>`;
+    })
+    .join('');
+}
+
 function drawGroupLabel(ctx: Ctx, atom: Atom, g: GroupLabel): void {
   const s = ctx.o.style;
   const fs = s.fontSize;
   const p = ctx.pos(atom);
   const col = color(ctx, atom);
-  let dy = 0;
-  const spans = g.runs.map((r) => {
-    const shift = (r.kind === 'sub' ? fs * 0.22 : 0) - dy;
-    dy += shift;
-    const attrs = [
-      shift ? `dy="${fmt(shift)}"` : '',
-      r.kind === 'sub' ? `font-size="${fmt(fs * 0.7)}"` : '',
-      r.kind === 'italic' ? 'font-style="italic"' : '',
-    ].filter(Boolean);
-    return `<tspan${attrs.length ? ' ' + attrs.join(' ') : ''}>${esc(r.text)}</tspan>`;
-  });
+  // Only the attachment atom carries the element colour (like the H of NH2); the rest is black.
+  const spans = [segTspans(g.runs, fs, /^#0+$/.test(col) ? undefined : col)];
   ctx.out.push(
-    `<text x="${fmt(p.x + g.startX)}" y="${fmt(p.y + fs * 0.36)}" font-size="${fmt(fs)}" font-family="${s.fontFamily}" fill="${col}" data-abbr="${esc(atom.abbr!)}">${spans.join('')}</text>`,
+    `<text x="${fmt(p.x + g.startX)}" y="${fmt(p.y + fs * 0.36)}" font-size="${fmt(fs)}" font-family="${s.fontFamily}" fill="#000" data-abbr="${esc(atom.abbr!)}">${spans.join('')}</text>`,
   );
   if (ctx.o.editor && isOverValent(ctx.mol, atom)) {
     ctx.out.push(
@@ -601,7 +643,11 @@ function drawLabel(ctx: Ctx, atom: Atom): void {
   const font = `font-family="${s.fontFamily}"`;
   const parts: string[] = [];
   // Element symbol, centred on the atom.
-  parts.push(`<text x="${fmt(p.x)}" y="${fmt(base)}" text-anchor="middle" font-size="${fmt(fs)}" ${font} fill="${col}">${esc(atom.el)}</text>`);
+  if (/[_^]/.test(atom.el)) {
+    // Free text with markup (L_{ax}, R^1): sub- and superscripts, centred on the atom.
+    const g = layoutSegs(markupSegs(atom.el), fs);
+    parts.push(`<text x="${fmt(p.x - g.width / 2)}" y="${fmt(base)}" font-size="${fmt(fs)}" ${font} fill="${col}">${segTspans(g.runs, fs)}</text>`);
+  } else parts.push(`<text x="${fmt(p.x)}" y="${fmt(base)}" text-anchor="middle" font-size="${fmt(fs)}" ${font} fill="${col}">${esc(atom.el)}</text>`);
   let right = p.x + elW / 2;
   let left = p.x - elW / 2;
   if (h > 0) {

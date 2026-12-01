@@ -1,5 +1,5 @@
 import { allowedValences, element, isotopeMass } from './elements';
-import { abbreviation } from './abbreviations';
+import { abbreviation, isParsed } from './abbreviations';
 import type { Atom, Molecule } from './molecule';
 
 /**
@@ -36,7 +36,13 @@ export function implicitHydrogens(mol: Molecule, atom: Atom): number {
 /** True when an atom exceeds every allowed valence (drawn with a warning). */
 export function isOverValent(mol: Molecule, atom: Atom): boolean {
   // Abbreviated groups (all single-attachment) take exactly one bond.
-  if (atom.abbr) return valenceUsed(mol, atom.id) > 1;
+  if (atom.abbr) {
+    const g = abbreviation(atom.abbr);
+    const used = valenceUsed(mol, atom.id);
+    // A composite label must be saturated exactly by its bonds (COCH3 with one bond is not).
+    if (g && isParsed(g)) return g.bondOptions !== null && used > 0 && !g.bondOptions.includes(used);
+    return used > 1;
+  }
   const valences = allowedValences(atom.el, atom.charge);
   if (!valences) return false;
   return valenceUsed(mol, atom.id) > valences[valences.length - 1];
@@ -72,6 +78,11 @@ export function formula(mol: Molecule): FormulaResult {
     const group = atom.abbr ? abbreviation(atom.abbr) : undefined;
     if (group) {
       for (const [el, n] of Object.entries(group.formula)) addElement(el, n);
+      if (isParsed(group)) {
+        // A composite label lists all its atoms; its charge is the charge of the whole group.
+        charge += group.charge;
+        continue;
+      }
       // A group drawn on its own is the free molecule (OMe alone = methanol).
       if (valenceUsed(mol, atom.id) === 0) addElement('H', 1);
       continue;

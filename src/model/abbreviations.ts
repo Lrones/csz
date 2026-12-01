@@ -1,3 +1,5 @@
+import { parseLabel, type ParsedLabel } from './label-parser';
+
 /**
  * Group abbreviations (superatoms) as recommended for structure diagrams (IUPAC 2008,
  * "Graphical representation standards for chemical structure diagrams", GR-2.3: Me, Et, Pr,
@@ -72,18 +74,40 @@ export const ABBREVIATIONS: Abbreviation[] = [
 
 const BY_LABEL = new Map(ABBREVIATIONS.map((a) => [a.label, a]));
 const BY_LOWER = new Map(ABBREVIATIONS.map((a) => [a.label.toLowerCase(), a]));
+const BY_REVERSED = new Map(ABBREVIATIONS.filter((a) => a.reversed).map((a) => [a.reversed!, a]));
+const parsedCache = new Map<string, ParsedLabel | null>();
 
-export function abbreviation(label: string): Abbreviation | undefined {
-  return BY_LABEL.get(label);
+/** Composite label (PPh2, ZnCl_2^{2+}, CH2CH2OH...) read from elements and group names, or null. */
+export function parsedLabel(label: string): ParsedLabel | null {
+  if (!parsedCache.has(label)) parsedCache.set(label, parseLabel(label, BY_LABEL));
+  return parsedCache.get(label)!;
 }
 
-/** Case-insensitive lookup ("ome" -> OMe, "tms" -> TMS). */
+/** A known group, or a composite label that reads as a structure. */
+export function abbreviation(label: string): Abbreviation | undefined {
+  return BY_LABEL.get(label) ?? parsedLabel(label) ?? undefined;
+}
+
+/**
+ * Lookup for typed text: a known group, case-insensitive ("ome" -> OMe, "tms" -> TMS) or in
+ * its reversed form (MeO -> OMe), else a composite label (case-sensitive: case is meaning).
+ */
 export function findAbbreviation(text: string): Abbreviation | undefined {
-  return BY_LABEL.get(text) ?? BY_LOWER.get(text.toLowerCase());
+  return BY_LABEL.get(text) ?? BY_REVERSED.get(text) ?? BY_LOWER.get(text.toLowerCase()) ?? parsedLabel(text) ?? undefined;
+}
+
+export function isParsed(a: Abbreviation): a is ParsedLabel {
+  return (a as ParsedLabel).parsed === true;
+}
+
+/** How many bonds to the drawing the group takes: one for a known group, else what the head has left. */
+export function maxBonds(a: Abbreviation): number {
+  return isParsed(a) ? a.maxBonds : 1;
 }
 
 /** Element symbol of the attachment atom (first atom of the group SMILES). */
 export function attachmentElement(a: Abbreviation): string {
+  if (isParsed(a)) return a.head;
   const m = a.smiles.match(/^\[?([A-Z][a-z]?|[cnos])/)!;
   const s = m[1];
   return s.length === 1 && s === s.toLowerCase() ? s.toUpperCase() : s;

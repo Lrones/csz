@@ -3,7 +3,8 @@ import { analyse, smilesToMolecule } from '../src/chem/rdkit';
 import { parseCsz, serializeCsz } from '../src/io/csz';
 import { fromMolfileV3000, toMolfileV3000 } from '../src/io/molfile';
 import { SMILES_EXAMPLES } from '../src/examples';
-import { formula } from '../src/model/chemistry';
+import { formula, implicitHydrogens } from '../src/model/chemistry';
+import { Molecule } from '../src/model/molecule';
 import { renderBody } from '../src/render/render';
 import { STYLES } from '../src/render/style';
 import { buildGeometry, GEOMETRIES, LIGAND_DISTANCE } from '../src/templates';
@@ -47,5 +48,24 @@ describe('template library', () => {
   });
   it('all example SMILES parse', async () => {
     for (const [name, smi] of Object.entries(SMILES_EXAMPLES)) expect(await smilesToMolecule(smi), name).not.toBeNull();
+  });
+});
+
+describe('free text labels', () => {
+  it('any text works as an atom label: no H, no formula entry, no SMILES, round-trips', async () => {
+    const m = new Molecule();
+    const c = m.addAtom('C', 0, 0);
+    const r = m.addAtom('polymer "A"', 1, 0);
+    m.addBond(c.id, r.id);
+    expect(implicitHydrogens(m, r)).toBe(0);
+    expect(formula(m).formula).not.toMatch(/polymer/);
+    expect(renderBody(m, { style: STYLES[0], colors: 'mono', dativeArrows: true })).toContain('>polymer "A"<');
+    const res = await analyse(m);
+    expect(res!.smiles).toBe('');
+    expect(res!.warning).toMatch(/text labels/);
+    const back = fromMolfileV3000(toMolfileV3000(m));
+    expect([...back.atoms.values()].map((a) => a.el).sort()).toEqual(['C', 'polymer "A"']);
+    const back2 = parseCsz(serializeCsz(m)).molecule;
+    expect([...back2.atoms.values()].map((a) => a.el).sort()).toEqual(['C', 'polymer "A"']);
   });
 });

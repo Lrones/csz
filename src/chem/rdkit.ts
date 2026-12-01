@@ -107,12 +107,14 @@ export async function expandAbbreviations(mol: Molecule): Promise<Molecule> {
 /** Runs RDKit on the drawing: canonical SMILES and CIP labels (new CIP labeller). */
 export async function analyse(mol: Molecule): Promise<Analysis | null> {
   if (mol.atoms.size === 0) return { smiles: '', atomCip: new Map(), bondCip: new Map() };
-  if ([...mol.atoms.values()].some((a) => isPlaceholder(a.el))) {
+  const pseudo = [...new Set([...mol.atoms.values()].filter((a) => !a.abbr && isPlaceholder(a.el)).map((a) => a.el))];
+  if (pseudo.length) {
+    const list = pseudo.slice(0, 4).join(', ') + (pseudo.length > 4 ? ', …' : '');
     return {
       smiles: '',
       atomCip: new Map(),
       bondCip: new Map(),
-      warning: 'No SMILES: the drawing has placeholders (M, L). Hover one and type a symbol to make it a real atom.',
+      warning: `No SMILES: the drawing has placeholders or text labels (${list}). Hover one and type a symbol to make it a real atom.`,
     };
   }
   const R = await loadRDKit();

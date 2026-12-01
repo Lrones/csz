@@ -6,6 +6,11 @@ import { isElementSymbol } from '../model/elements';
 import { Molecule, dist, distToSegment, type Atom, type BondColoring, type BondOrder, type Point } from '../model/molecule';
 
 /** Buttons no / half / full (bonds also "as atoms") for the colored-bond setting. */
+/** Escapes text for an HTML attribute or element. */
+function esc(s: string): string {
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
 function coloringButtons(current: BondColoring | 'auto', withAuto: boolean): string {
   const items: [BondColoring | 'auto', string][] = [
     ...(withAuto ? [['auto', 'as atoms'] as [BondColoring | 'auto', string]] : []),
@@ -1322,7 +1327,7 @@ export class Editor {
   private atomMenu(id: number): void {
     const a = this.mol.atom(id);
     this.menu.innerHTML = `
-      <div class="row"><span>Label</span><input data-f="el" value="${a.abbr ?? a.el}" maxlength="6" title="Element symbol or group abbreviation (OMe, Ph, Boc...)"/></div>
+      <div class="row"><span>Label</span><input data-f="el" value="${esc(a.abbr ?? a.el)}" maxlength="40" title="Element symbol, group abbreviation (OMe, Ph, Boc...) or any text (R, X, Nu...)"/></div>
       <div class="row"><span>Charge</span><button data-c="-1">−</button><b data-f="charge">${a.charge > 0 ? '+' : ''}${a.charge}</b><button data-c="1">+</button></div>
       <div class="row"><span>Partial</span><button data-p="δ+">δ+</button><button data-p="δ−">δ−</button><button data-p="">none</button></div>
       <div class="row"><span>Radical</span>${(
@@ -1363,6 +1368,9 @@ export class Editor {
       } else if (isElementSymbol(norm) && (norm !== a.el || a.abbr)) {
         this.setElement(id, norm);
         this.cb.onElementUsed?.(norm, false);
+      } else if (el && !isElementSymbol(norm) && (el !== a.el || a.abbr)) {
+        // Any other text becomes a free label (a pseudo-atom without hydrogens).
+        this.setElement(id, el);
       }
       const iso = (this.menu.querySelector('[data-f=iso]') as HTMLInputElement).value;
       a.isotope = iso ? Number(iso) : undefined;

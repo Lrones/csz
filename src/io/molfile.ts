@@ -18,7 +18,9 @@ export function toMolfileV3000(mol: Molecule, title = ''): string {
   const fmt = (v: number) => (Math.round(v * 1e4) / 1e4).toFixed(4);
   for (const a of mol.atoms.values()) {
     index.set(a.id, index.size + 1);
-    let line = `M  V30 ${index.size} ${a.el} ${fmt(a.x * SCALE)} ${fmt(-a.y * SCALE)} 0 0`;
+    // Free text labels with blanks are quoted (V3000: "" inside a quoted string).
+    const sym = /[\s"]/.test(a.el) ? `"${a.el.replace(/"/g, '""')}"` : a.el;
+    let line = `M  V30 ${index.size} ${sym} ${fmt(a.x * SCALE)} ${fmt(-a.y * SCALE)} 0 0`;
     if (a.charge) line += ` CHG=${a.charge}`;
     if (a.isotope) line += ` MASS=${a.isotope}`;
     // RAD: 2 = doublet (one unpaired electron), 3 = triplet (two).
@@ -80,7 +82,7 @@ function v30Lines(text: string): string[] {
 
 /** Splits a V3000 line into tokens, keeping parenthesised lists together. */
 function tokens(line: string): string[] {
-  return line.match(/\S+=\([^)]*\)|\([^)]*\)|"[^"]*"|\S+/g) ?? [];
+  return line.match(/\S+=\([^)]*\)|\([^)]*\)|"(?:[^"]|"")*"|\S+/g) ?? [];
 }
 
 function props(toks: string[]): Record<string, string> {
@@ -112,7 +114,8 @@ export function fromMolfileV3000(text: string): Molecule {
     }
     const t = tokens(line);
     if (section === 'ATOM') {
-      const [idx, el, x, y] = t;
+      const [idx, raw, x, y] = t;
+      const el = raw.startsWith('"') ? raw.slice(1, -1).replace(/""/g, '"') : raw;
       const p = props(t.slice(6));
       const n = Number(idx);
       coords.set(n, { x: Number(x), y: -Number(y) });

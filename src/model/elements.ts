@@ -22,8 +22,12 @@ export function element(symbol: string): ElementInfo | undefined {
 /** Placeholder atoms of templates: M (central atom) and L (ligand). Not real elements. */
 export const PLACEHOLDERS = new Set(['M', 'L']);
 
+/**
+ * Pseudo-atoms: the template placeholders M and L, and any free text label (R, X, Nu, "polymer
+ * chain"...). They carry no hydrogens, no lone pairs and no mass, and block SMILES output.
+ */
 export function isPlaceholder(symbol: string): boolean {
-  return PLACEHOLDERS.has(symbol);
+  return PLACEHOLDERS.has(symbol) || !BY_SYMBOL.has(symbol);
 }
 
 export function isElementSymbol(s: string): boolean {

@@ -48,3 +48,15 @@ describe('brackets', () => {
     expect(m.brackets.size).toBe(0);
   });
 });
+
+describe('curly brackets', () => {
+  it('renders, and survives a .csz round trip', () => {
+    const mol = new Molecule();
+    mol.addAtom('C', 0, 0);
+    mol.addBracket('curly', -1, -1, 1, 1, { sub: 'n' });
+    const svg = renderBody(mol, o);
+    expect(svg).toMatch(/<path d="M[^"]*Q[^"]*"/);
+    const back = parseCsz(serializeCsz(mol));
+    expect([...back.molecule.brackets.values()][0]).toMatchObject({ kind: 'curly', sub: 'n' });
+  });
+});

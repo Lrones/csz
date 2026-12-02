@@ -3,7 +3,7 @@ import { parseCsz, serializeCsz } from '../io/csz';
 import { formula, implicitHydrogens } from '../model/chemistry';
 import { ABBREVIATIONS, abbreviation, attachmentElement, findAbbreviation } from '../model/abbreviations';
 import { isElementSymbol } from '../model/elements';
-import { Molecule, bracketDistance, dist, distToSegment, type Atom, type BondColoring, type BondOrder, type Bracket, type Point } from '../model/molecule';
+import { Molecule, bracketDistance, dist, distToSegment, type Atom, type BondColoring, type BondOrder, type Bracket, type BracketKind, type Point } from '../model/molecule';
 
 /** Buttons no / half / full (bonds also "as atoms") for the colored-bond setting. */
 /** Escapes text for an HTML attribute or element. */
@@ -87,8 +87,8 @@ export class Editor {
   mol = new Molecule();
   tool: Tool = 'draw';
   bondTool: BondTool = 'single';
-  /** Bracket tool: square brackets (ions, complexes) or round ones (repeating units). */
-  bracketKind: 'square' | 'round' = 'square';
+  /** Kind of new brackets: square (ions, complexes), round (repeating units) or curly. The last kind picked in a bracket menu is reused. */
+  bracketKind: BracketKind = 'square';
   template: Template = { kind: 'bond' };
   settings: ViewSettings = {
     style: 'acs',
@@ -932,8 +932,10 @@ export class Editor {
   /** Menu of a bracket pair: kind, superscript (charge) and subscript (n), delete. */
   private bracketMenu(id: number): void {
     const br = this.mol.brackets.get(id)!;
+    const kindBtn = (k: BracketKind, label: string, title: string) =>
+      `<button data-kind="${k}" class="${br.kind === k ? 'active' : ''}" title="${title}">${label}</button>`;
     this.menu.innerHTML = `
-      <div class="row"><span>Brackets</span><button data-kind="square" class="${br.kind === 'square' ? 'active' : ''}" title="Ions, complexes">[ ]</button><button data-kind="round" class="${br.kind === 'round' ? 'active' : ''}" title="Repeating unit">( )</button></div>
+      <div class="row"><span>Brackets</span>${kindBtn('square', '[ ]', 'Ions, complexes')}${kindBtn('round', '( )', 'Repeating unit')}${kindBtn('curly', '{ }', 'Grouping')}</div>
       <div class="row"><span>Superscript</span><input data-f="sup" value="${esc(br.sup ?? '')}" maxlength="20" placeholder="e.g. 2+, 3−, ‡" title="Charge or other text at the top right; markup _x and ^x allowed"/></div>
       <div class="row"><span>Subscript</span><input data-f="sub" value="${esc(br.sub ?? '')}" maxlength="20" placeholder="e.g. n, 2" title="Number of repeating units or other text at the bottom right"/></div>
       <div class="row"><button data-del>Delete brackets</button></div>`;
@@ -946,7 +948,8 @@ export class Editor {
     };
     this.menu.querySelectorAll<HTMLButtonElement>('[data-kind]').forEach((btn) =>
       btn.addEventListener('click', () => {
-        br.kind = btn.dataset.kind === 'round' ? 'round' : 'square';
+        br.kind = btn.dataset.kind as BracketKind;
+        this.bracketKind = br.kind; // new brackets use the last kind picked
         this.commit();
         this.closeMenu();
       }),

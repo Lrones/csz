@@ -83,12 +83,15 @@ export interface Point {
 
 /**
  * A pair of brackets around part of a drawing: square for ions and complexes, round for
- * repeating units (polymers). The rectangle (model units) spans both brackets; superscript and
+ * repeating units (polymers), curly for groupings. The rectangle (model units) spans both brackets; superscript and
  * subscript text sit at the right bracket (charge, n). Text may use the label markup _x, ^x.
  */
+export type BracketKind = 'square' | 'round' | 'curly';
+export const BRACKET_KINDS: readonly BracketKind[] = ['square', 'round', 'curly'];
+
 export interface Bracket {
   id: number;
-  kind: 'square' | 'round';
+  kind: BracketKind;
   x1: number;
   y1: number;
   x2: number;

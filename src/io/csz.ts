@@ -1,4 +1,4 @@
-import { Molecule, type Atom, type Bond, type BondColoring, type Bracket, type Haptic } from '../model/molecule';
+import { BRACKET_KINDS, Molecule, type Atom, type Bond, type BondColoring, type Bracket, type Haptic } from '../model/molecule';
 
 /**
  * The .csz format: plain JSON, the source of truth for every drawing.
@@ -56,7 +56,7 @@ function bondOut(b: Bond): Bond {
 }
 
 function bracketOut(b: Bracket): Bracket {
-  const out: Bracket = { id: b.id, kind: b.kind === 'round' ? 'round' : 'square', x1: round(b.x1), y1: round(b.y1), x2: round(b.x2), y2: round(b.y2) };
+  const out: Bracket = { id: b.id, kind: BRACKET_KINDS.includes(b.kind) ? b.kind : 'square', x1: round(b.x1), y1: round(b.y1), x2: round(b.x2), y2: round(b.y2) };
   if (b.sup) out.sup = String(b.sup);
   if (b.sub) out.sub = String(b.sub);
   return out;

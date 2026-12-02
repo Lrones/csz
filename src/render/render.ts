@@ -902,7 +902,7 @@ export function renderBody(mol: Molecule, o: RenderOptions): string {
 }
 
 /**
- * A pair of brackets: square (ions, complexes) or round (repeating units), hooks pointing
+ * A pair of brackets: square (ions, complexes), round (repeating units) or curly, hooks pointing
  * inwards; superscript text (charge) at the top right, subscript text (n) at the bottom right.
  */
 export function bracketSvg(b: Bracket, style: DrawingStyle, color = '#000'): string {
@@ -911,8 +911,12 @@ export function bracketSvg(b: Bracket, style: DrawingStyle, color = '#000'): str
   const h = Math.min((y2 - y1) * 0.12, k * 0.22, (x2 - x1) / 4);
   const lw = style.lineWidth;
   const attrs = `fill="none" stroke="${color}" stroke-width="${fmt(lw)}" stroke-linecap="round" stroke-linejoin="round"`;
+  const ym = (y1 + y2) / 2;
+  const q = Math.min(h, (y2 - y1) / 4);
   const side = (x: number, dir: number) =>
-    b.kind === 'round'
+    b.kind === 'curly'
+      ? `M${fmt(x + dir * h)} ${fmt(y1)} Q${fmt(x)} ${fmt(y1)} ${fmt(x)} ${fmt(y1 + q)} L${fmt(x)} ${fmt(ym - q)} Q${fmt(x)} ${fmt(ym)} ${fmt(x - dir * h)} ${fmt(ym)} Q${fmt(x)} ${fmt(ym)} ${fmt(x)} ${fmt(ym + q)} L${fmt(x)} ${fmt(y2 - q)} Q${fmt(x)} ${fmt(y2)} ${fmt(x + dir * h)} ${fmt(y2)}`
+      : b.kind === 'round'
       ? `M${fmt(x + dir * h)} ${fmt(y1)} C${fmt(x - dir * h * 0.25)} ${fmt(y1 + (y2 - y1) * 0.22)} ${fmt(x - dir * h * 0.25)} ${fmt(y2 - (y2 - y1) * 0.22)} ${fmt(x + dir * h)} ${fmt(y2)}`
       : `M${fmt(x + dir * h)} ${fmt(y1)} L${fmt(x)} ${fmt(y1)} L${fmt(x)} ${fmt(y2)} L${fmt(x + dir * h)} ${fmt(y2)}`;
   const out = [`<path d="${side(x1, 1)} ${side(x2, -1)}" ${attrs}/>`];

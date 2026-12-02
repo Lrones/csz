@@ -721,3 +721,7 @@ section.collapsed > :not(h3) {
   font-size: 12px;
   color: var(--muted);
 }
+
+/* Stacked superscript over subscript, e.g. on the bracket tool button. */
+.subsup { display: inline-flex; flex-direction: column; vertical-align: middle; line-height: 0.9; font-size: 0.7em; margin-left: 1px; }
+.subsup sup, .subsup sub { vertical-align: baseline; font-size: 1em; line-height: 0.9; }

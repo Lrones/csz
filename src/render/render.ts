@@ -312,6 +312,7 @@ function color(ctx: Ctx, atom: Atom): string {
  * can colour its bond halves (colorBonds), and a bond can override that (colored).
  */
 function bondColor(ctx: Ctx, atom: Atom, bond?: Bond, other?: Atom): string {
+  if (bond?.color && /^#[0-9a-fA-F]{6}$/.test(bond.color)) return bond.color;
   if (bond?.colored === 'full' && other) {
     // The bond itself asks for one colour: the chosen end, else a heteroatom over carbon,
     // else the first atom of the bond.

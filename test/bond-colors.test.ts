@@ -51,3 +51,13 @@ describe('coloured bonds between two coloured atoms', () => {
     expect(t.atom(nb.colorFrom!).el).toBe('O');
   });
 });
+
+describe('bond colour of its own', () => {
+  it('overrides the atom colours, and survives .csz', () => {
+    const { m, bond } = no();
+    bond.color = '#12ab34';
+    expect(new Set(strokes(renderBody(m, o)))).toEqual(new Set(['#12ab34']));
+    const back = parseCsz(serializeCsz(m)).molecule;
+    expect([...back.bonds.values()][0].color).toBe('#12ab34');
+  });
+});

@@ -64,6 +64,8 @@ export interface Bond {
   position?: -1 | 0 | 1;
   /** With element colours: overrides the atoms' colorBonds setting for this bond. */
   colored?: BondColoring;
+  /** A colour of its own (#rrggbb) for the whole bond; overrides every other colour setting. */
+  color?: string;
   /** With colored 'full': the atom (one of a, b) whose colour the whole bond takes. */
   colorFrom?: number;
   /**

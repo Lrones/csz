@@ -54,6 +54,7 @@ function bondOut(b: Bond): Bond {
   if (col !== undefined) out.colored = col;
   if (col === 'full' && (b.colorFrom === b.a || b.colorFrom === b.b)) out.colorFrom = b.colorFrom;
   if (typeof b.aroCircle === 'boolean') out.aroCircle = b.aroCircle;
+  if (typeof b.color === 'string' && /^#[0-9a-f]{6}$/i.test(b.color)) out.color = b.color.toLowerCase();
   return out;
 }
 

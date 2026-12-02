@@ -98,6 +98,9 @@ let clipboard: { csz: string; pastes: number } | null = null;
 /** Flip direction: two half-circle arrows forming a circle (upper arc → right, lower arc ← left). */
 const FLIP_ICON =
   '<svg class="bond-icon" viewBox="0 0 24 16" width="24" height="16" aria-hidden="true"><path d="M7.65 6.5 A6.4 6.4 0 0 1 17.24 4.46 M16.35 9.5 A6.4 6.4 0 0 1 6.76 11.54" fill="none"/><path d="M19.15 6.9 L18.59 2.22 L15.53 6.43Z M4.85 9.1 L5.41 13.78 L8.47 9.57Z" fill="currentColor" stroke="none"/></svg>';
+/** Bond colour of its own: a colour wheel. */
+const COLOR_WHEEL_ICON =
+  '<svg class="bond-icon" viewBox="0 0 24 16" width="24" height="16" aria-hidden="true" style="stroke:none"><path d="M12 8 L12.00 1.50 A6.5 6.5 0 0 1 17.63 4.75Z" fill="#e53935"/><path d="M12 8 L17.63 4.75 A6.5 6.5 0 0 1 17.63 11.25Z" fill="#fb8c00"/><path d="M12 8 L17.63 11.25 A6.5 6.5 0 0 1 12.00 14.50Z" fill="#fdd835"/><path d="M12 8 L12.00 14.50 A6.5 6.5 0 0 1 6.37 11.25Z" fill="#43a047"/><path d="M12 8 L6.37 11.25 A6.5 6.5 0 0 1 6.37 4.75Z" fill="#1e88e5"/><path d="M12 8 L6.37 4.75 A6.5 6.5 0 0 1 12.00 1.50Z" fill="#8e24aa"/><circle cx="12" cy="8" r="2.2" fill="#fff"/></svg>';
 /** Delete bond: a single bond, crossed out. */
 const DELETE_BOND_ICON =
   '<svg class="bond-icon" viewBox="0 0 24 16" width="24" height="16" aria-hidden="true">' +
@@ -1001,10 +1004,11 @@ export class Editor {
    * Colour buttons of the bond menu: "as atoms" (follow the atoms' settings), black, half, and
    * the whole bond in the colour of one end (one button per end when the elements differ).
    */
-  private bondColorButtons(bd: { a: number; b: number; colored?: BondColoring; colorFrom?: number }): string {
+  private bondColorButtons(bd: { a: number; b: number; colored?: BondColoring; colorFrom?: number; color?: string }): string {
     const a = this.mol.atom(bd.a);
     const b = this.mol.atom(bd.b);
-    const cur = bd.colored ?? 'auto';
+    // A colour of its own overrides these settings, so none of them is marked then.
+    const cur = bd.color ? 'own' : (bd.colored ?? 'auto');
     const btn = (col: string, icon: string, title: string, active: boolean, from?: number) =>
       `<button data-col="${col}"${from !== undefined ? ` data-from="${from}"` : ''} class="icon-only${active ? ' active' : ''}" title="${title}" aria-label="${title}">${icon}</button>`;
     const ca = elementColor(a.el, 'jmol');
@@ -1026,6 +1030,21 @@ export class Editor {
       }
     }
     return out.join('');
+  }
+
+  /**
+   * The 12th pictogram: a colour wheel that opens the colour picker for a colour of the bond's
+   * own; then the custom colours already used for bonds in this drawing, and a reset button.
+   */
+  private bondOwnColorControls(bd: { color?: string }): string {
+    const used = [...new Set([...this.mol.bonds.values()].map((b) => b.color).filter((c): c is string => !!c))];
+    const wheel = `<label class="icon-only color-wheel${bd.color ? ' active' : ''}" title="Colour of its own for this bond" aria-label="Bond colour">${COLOR_WHEEL_ICON}<input type="color" data-bond-color value="${bd.color ?? '#2563eb'}"/></label>`;
+    const swatches = used
+      .filter((c) => c !== bd.color)
+      .map((c) => `<button data-bond-swatch="${c}" class="swatch" style="background:${c}" title="Colour used in this drawing">&nbsp;</button>`)
+      .join('');
+    const reset = bd.color ? `<button data-bond-color-reset class="swatch" title="Remove the bond's own colour">×</button>` : '';
+    return wheel + swatches + reset;
   }
 
   /** Menu of a bracket pair: kind, superscript (charge) and subscript (n), delete. */
@@ -1733,7 +1752,7 @@ export class Editor {
     const icon = (k: string, l: string) => document.querySelector(`[data-bond="${k}"]`)?.innerHTML ?? esc(l);
     this.menu.innerHTML =
       `<div class="grid bond-menu-grid">${items.map(([k, l]) => `<button data-b="${k}" title="${esc(l)}" aria-label="${esc(l)}" class="${k === current ? 'active' : ''}">${icon(k, l)}</button>`).join('')}</div>` +
-      `<div class="row"><button data-flip class="icon-only" title="Flip direction" aria-label="Flip direction">${FLIP_ICON}</button><button data-del class="icon-only" title="Delete bond" aria-label="Delete bond">${DELETE_BOND_ICON}</button></div>` +
+      `<div class="row"><button data-flip class="icon-only" title="Flip direction" aria-label="Flip direction">${FLIP_ICON}</button><button data-del class="icon-only" title="Delete bond" aria-label="Delete bond">${DELETE_BOND_ICON}</button>${this.bondOwnColorControls(bd)}</div>` +
       // Both ends black (e.g. C–C): every colour option would look the same, so no colour row.
       (this.settings.colors === 'jmol' && !(isBlack(elementColor(this.mol.atom(bd.a).el, 'jmol')) && isBlack(elementColor(this.mol.atom(bd.b).el, 'jmol')))
         ? `<div class="row"><span>Colored bond</span>${this.bondColorButtons(bd)}</div>`
@@ -1747,9 +1766,32 @@ export class Editor {
         this.closeMenu();
       }),
     );
+    // Colour of its own: colour wheel (picker), colours already used for bonds, reset.
+    const own = this.menu.querySelector<HTMLInputElement>('[data-bond-color]');
+    own?.addEventListener('input', () => {
+      this.mol.bonds.get(id)!.color = own.value; // live preview while choosing
+      this.render();
+    });
+    own?.addEventListener('change', () => {
+      this.mol.bonds.get(id)!.color = own.value;
+      this.commit();
+    });
+    this.menu.querySelectorAll<HTMLButtonElement>('[data-bond-swatch]').forEach((btn) =>
+      btn.addEventListener('click', () => {
+        this.mol.bonds.get(id)!.color = btn.dataset.bondSwatch;
+        this.commit();
+        this.closeMenu();
+      }),
+    );
+    this.menu.querySelector('[data-bond-color-reset]')?.addEventListener('click', () => {
+      this.mol.bonds.get(id)!.color = undefined;
+      this.commit();
+      this.closeMenu();
+    });
     this.menu.querySelectorAll<HTMLButtonElement>('[data-col]').forEach((btn) =>
       btn.addEventListener('click', () => {
         const b = this.mol.bonds.get(id)!;
+        b.color = undefined; // a colour setting replaces a colour of its own
         b.colored = btn.dataset.col === 'auto' ? undefined : (btn.dataset.col as BondColoring);
         b.colorFrom = btn.dataset.from ? Number(btn.dataset.from) : undefined;
         this.commit();

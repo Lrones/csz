@@ -314,7 +314,9 @@ table.hotkeys td:first-child {
 
 .periodic-info .name {
   color: var(--text);
-  margin-right: 8px;
+  font-size: 15px;
+  font-weight: 600;
+  margin-left: 8px;
 }
 
 
@@ -373,7 +375,7 @@ table.hotkeys td:first-child {
   grid-row: 1 / span 3;
   grid-column: 3 / span 10;
   align-self: start;
-  text-align: right;
+  text-align: left;
   color: var(--muted);
   font-size: 12px;
   line-height: 1.45;
@@ -391,8 +393,8 @@ table.hotkeys td:first-child {
 
 .periodic-info b {
   color: var(--text);
-  font-size: 16px;
-  margin-right: 6px;
+  font-size: 18px;
+  margin-right: 8px;
 }
 
 .periodic-grid {

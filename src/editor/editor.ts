@@ -1034,17 +1034,27 @@ export class Editor {
   }
 
   /**
-   * The 12th pictogram: a colour wheel that opens the colour picker for a colour of the bond's
-   * own; then the custom colours already used for bonds in this drawing, and a reset button.
+   * The 12th pictogram: a colour wheel for a colour of the bond's own. Without custom bond
+   * colours in the drawing it opens the colour picker directly; otherwise it opens a colour
+   * submenu with the colours already used for bonds and the colour picker.
    */
-  private bondOwnColorControls(bd: { color?: string }): string {
+  private bondOwnColorControls(bd: { color?: string }): { button: string; submenu: string } {
     const used = [...new Set([...this.mol.bonds.values()].map((b) => b.color).filter((c): c is string => !!c))];
-    const wheel = `<label class="icon-only color-wheel${bd.color ? ' active' : ''}" title="Colour of its own for this bond" aria-label="Bond colour">${COLOR_WHEEL_ICON}<input type="color" data-bond-color value="${bd.color ?? '#2563eb'}"/></label>`;
+    const picker = `<input type="color" data-bond-color value="${bd.color ?? '#2563eb'}"/>`;
+    const active = bd.color ? ' active' : '';
+    if (!used.some((c) => c !== bd.color)) {
+      return {
+        button: `<label class="icon-only color-wheel${active}" title="Colour of its own for this bond" aria-label="Bond colour">${COLOR_WHEEL_ICON}${picker}</label>`,
+        submenu: '',
+      };
+    }
     const swatches = used
-      .filter((c) => c !== bd.color)
-      .map((c) => `<button data-bond-swatch="${c}" class="swatch" style="background:${c}" title="Colour used in this drawing">&nbsp;</button>`)
+      .map((c) => `<button data-bond-swatch="${c}" class="swatch${c === bd.color ? ' active' : ''}" style="background:${c}" title="Colour used in this drawing">&nbsp;</button>`)
       .join('');
-    return wheel + swatches;
+    return {
+      button: `<button data-bond-color-menu class="icon-only color-wheel${active}" title="Colour of its own for this bond" aria-label="Bond colour" aria-expanded="false">${COLOR_WHEEL_ICON}</button>`,
+      submenu: `<div class="row bond-color-sub" hidden><span>Colour</span>${swatches}<label class="icon-only color-wheel" title="Other colour…" aria-label="Other colour">${COLOR_WHEEL_ICON}${picker}</label></div>`,
+    };
   }
 
   /** Menu of a bracket pair: kind, superscript (charge) and subscript (n), delete. */
@@ -1750,9 +1760,10 @@ export class Editor {
     const current: BondTool =
       bd.kind !== 'covalent' ? (bd.kind as BondTool) : bd.stereo === 'wedge' || bd.stereo === 'hash' || bd.stereo === 'bold' ? bd.stereo : bd.order === 3 ? 'triple' : bd.order === 2 ? 'double' : 'single';
     const icon = (k: string, l: string) => document.querySelector(`[data-bond="${k}"]`)?.innerHTML ?? esc(l);
+    const own = this.bondOwnColorControls(bd);
     this.menu.innerHTML =
       `<div class="grid bond-menu-grid">${items.map(([k, l]) => `<button data-b="${k}" title="${esc(l)}" aria-label="${esc(l)}" class="${k === current ? 'active' : ''}">${icon(k, l)}</button>`).join('')}</div>` +
-      `<div class="row"><button data-flip class="icon-only" title="Flip direction" aria-label="Flip direction">${FLIP_ICON}</button><button data-del class="icon-only" title="Delete bond" aria-label="Delete bond">${DELETE_BOND_ICON}</button>${this.bondOwnColorControls(bd)}</div>` +
+      `<div class="row"><button data-flip class="icon-only" title="Flip direction" aria-label="Flip direction">${FLIP_ICON}</button><button data-del class="icon-only" title="Delete bond" aria-label="Delete bond">${DELETE_BOND_ICON}</button>${own.button}</div>${own.submenu}` +
       // Both ends black (e.g. C–C): every colour option would look the same, so no colour row,
       // unless the bond has a colour of its own (the row then resets it).
       ((bd.color || (this.settings.colors === 'jmol' && !(isBlack(elementColor(this.mol.atom(bd.a).el, 'jmol')) && isBlack(elementColor(this.mol.atom(bd.b).el, 'jmol')))))
@@ -1768,13 +1779,19 @@ export class Editor {
       }),
     );
     // Colour of its own: colour wheel (picker), colours already used for bonds, reset.
-    const own = this.menu.querySelector<HTMLInputElement>('[data-bond-color]');
-    own?.addEventListener('input', () => {
-      this.mol.bonds.get(id)!.color = own.value; // live preview while choosing
+    const sub = this.menu.querySelector<HTMLElement>('.bond-color-sub');
+    const subBtn = this.menu.querySelector<HTMLButtonElement>('[data-bond-color-menu]');
+    subBtn?.addEventListener('click', () => {
+      sub!.hidden = !sub!.hidden;
+      subBtn.setAttribute('aria-expanded', String(!sub!.hidden));
+    });
+    const picker = this.menu.querySelector<HTMLInputElement>('[data-bond-color]');
+    picker?.addEventListener('input', () => {
+      this.mol.bonds.get(id)!.color = picker.value; // live preview while choosing
       this.render();
     });
-    own?.addEventListener('change', () => {
-      this.mol.bonds.get(id)!.color = own.value;
+    picker?.addEventListener('change', () => {
+      this.mol.bonds.get(id)!.color = picker.value;
       this.commit();
     });
     this.menu.querySelectorAll<HTMLButtonElement>('[data-bond-swatch]').forEach((btn) =>

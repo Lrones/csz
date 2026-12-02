@@ -937,3 +937,8 @@ section.collapsed > :not(h3) {
   height: 22px;
   padding: 0 4px;
 }
+.context-menu button.color-wheel.active,
+.context-menu button.color-wheel[aria-expanded='true'] {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}

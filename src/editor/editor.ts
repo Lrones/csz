@@ -76,6 +76,16 @@ const SVG_NS = 'http://www.w3.org/2000/svg';
 /** The app's own clipboard (CSZ JSON), shared by all editors on the page. */
 let clipboard: { csz: string; pastes: number } | null = null;
 
+/** Flip direction: two half-circle arrows forming a circle (upper arc → right, lower arc ← left). */
+const FLIP_ICON =
+  '<svg class="bond-icon" viewBox="0 0 24 16" width="24" height="16" aria-hidden="true" fill="none">' +
+  '<path d="M5 7 A7 6 0 0 1 19 7"/><path d="M16.2 4.6 19 7.4 21.2 4.4"/>' +
+  '<path d="M19 9 A7 6 0 0 1 5 9"/><path d="M7.8 11.4 5 8.6 2.8 11.6"/></svg>';
+/** Delete bond: a single bond, crossed out. */
+const DELETE_BOND_ICON =
+  '<svg class="bond-icon" viewBox="0 0 24 16" width="24" height="16" aria-hidden="true">' +
+  '<line x1="3" y1="8" x2="21" y2="8"/><line x1="8" y1="3" x2="16" y2="13" stroke="#d00"/><line x1="16" y1="3" x2="8" y2="13" stroke="#d00"/></svg>';
+
 /** Two presses within this time (ms) count as a double click / double tap. */
 const DOUBLE_TAP_MS = 400;
 /** Rotating the selection: hold time, dead zone, snapping ring and wheel size (px), step (°). */
@@ -1700,7 +1710,7 @@ export class Editor {
     const icon = (k: string, l: string) => document.querySelector(`[data-bond="${k}"]`)?.innerHTML ?? esc(l);
     this.menu.innerHTML =
       `<div class="grid bond-menu-grid">${items.map(([k, l]) => `<button data-b="${k}" title="${esc(l)}" aria-label="${esc(l)}" class="${k === current ? 'active' : ''}">${icon(k, l)}</button>`).join('')}</div>` +
-      `<div class="row"><button data-flip>Flip direction</button><button data-del>Delete bond</button></div>` +
+      `<div class="row"><button data-flip class="icon-only" title="Flip direction" aria-label="Flip direction">${FLIP_ICON}</button><button data-del class="icon-only" title="Delete bond" aria-label="Delete bond">${DELETE_BOND_ICON}</button></div>` +
       (this.settings.colors === 'jmol'
         ? `<div class="row"><span>Colored bond</span>${this.bondColorButtons(bd)}</div>`
         : '') +

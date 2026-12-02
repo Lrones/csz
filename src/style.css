@@ -894,5 +894,13 @@ section.collapsed > :not(h3) {
 
 /* Bond types in the bond menu: the tool bar's pictograms in the same 3-column grid. */
 .bond-menu-grid {
+  grid-template-columns: repeat(3, auto);
+  justify-content: start;
   margin-bottom: 6px;
+}
+
+.context-menu .bond-menu-grid button,
+.context-menu button.icon-only {
+  padding: 3px 6px;
+  min-width: 0;
 }

@@ -441,12 +441,13 @@ function drawBond(ctx: Ctx, bond: Bond): void {
   if (bond.kind === 'dative') {
     if (!o.dativeArrows) return line(ctx, pa, pb, ca, cb);
     const head = Math.max(3.2 * s.lineWidth, s.bondLength * 0.2);
-    const hw = head * 0.38;
+    // Same shape as the toolbar pictogram: a plain filled triangle, half as wide as long (2.8 : 5.5).
+    const hw = head * (2.8 / 5.5);
     const base = { x: pb.x - ux * head, y: pb.y - uy * head };
-    line(ctx, pa, { x: base.x + ux * 0.3, y: base.y + uy * 0.3 }, ca, ca);
+    line(ctx, pa, { x: base.x + ux * head * 0.27, y: base.y + uy * head * 0.27 }, ca, ca);
     ctx.out.push(
       `<path d="M${fmt(pb.x)} ${fmt(pb.y)} L${fmt(base.x + nx * hw)} ${fmt(base.y + ny * hw)} ` +
-        `L${fmt(base.x + ux * head * 0.25)} ${fmt(base.y + uy * head * 0.25)} L${fmt(base.x - nx * hw)} ${fmt(base.y - ny * hw)} Z" fill="${ca}"/>`,
+        `L${fmt(base.x - nx * hw)} ${fmt(base.y - ny * hw)} Z" fill="${ca}"/>`,
     );
     return;
   }

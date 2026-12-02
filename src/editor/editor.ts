@@ -433,10 +433,14 @@ export class Editor {
     const bl = this.style.bondLength;
     const lw = this.style.lineWidth;
     let under = '';
+    // A label highlight is opaque and would hide marks drawn under the drawing, so hover and
+    // selection marks of highlighted atoms go on top, translucent.
+    let marksOver = '';
     const h = this.hover;
     if (h?.type === 'atom' && this.mol.atoms.has(h.id)) {
       const a = this.mol.atom(h.id);
-      under = `<circle cx="${a.x * bl}" cy="${a.y * bl}" r="${0.3 * bl}" fill="#dbe6fe"/>`;
+      if (a.highlight) marksOver += `<circle cx="${a.x * bl}" cy="${a.y * bl}" r="${0.3 * bl}" fill="#2563eb" fill-opacity="0.28"/>`;
+      else under = `<circle cx="${a.x * bl}" cy="${a.y * bl}" r="${0.3 * bl}" fill="#dbe6fe"/>`;
     } else if (h?.type === 'bond' && this.mol.bonds.has(h.id)) {
       const b = this.mol.bonds.get(h.id)!;
       const p = this.mol.atom(b.a);
@@ -463,12 +467,13 @@ export class Editor {
       }
       for (const id of this.selection) {
         const a = this.mol.atom(id);
-        sel += `<circle cx="${a.x * bl}" cy="${a.y * bl}" r="${0.2 * bl}" fill="#bfdbfe"/>`;
+        if (a.highlight) marksOver += `<circle cx="${a.x * bl}" cy="${a.y * bl}" r="${0.2 * bl}" fill="#2563eb" fill-opacity="0.22"/>`;
+        else sel += `<circle cx="${a.x * bl}" cy="${a.y * bl}" r="${0.2 * bl}" fill="#bfdbfe"/>`;
       }
       under = sel + under;
     }
     this.underLayer.innerHTML = under;
-    let over = '';
+    let over = marksOver;
     if (this.gesture?.mode === 'select' && this.gesture.points.length > 1) {
       const pts = this.gesture.points;
       const attrs = `fill="#2563eb" fill-opacity="0.06" stroke="#2563eb" stroke-width="${lw}" stroke-dasharray="${lw * 4} ${lw * 3}"`;

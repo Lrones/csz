@@ -148,12 +148,13 @@
           </form>
         </section>
         <section>
-          <h3>CAS number lookup</h3>
+          <h3>Online structure search</h3>
           <form id="cas-form">
-            <input id="cas-input" type="text" placeholder="e.g. 50-78-2" spellcheck="false" autocomplete="off" inputmode="numeric" />
-            <button type="submit">Look up</button>
+            <input id="cas-input" type="text" placeholder="Name, CAS no., SMILES, InChI, InChIKey" spellcheck="false" autocomplete="off" />
+            <button type="submit">Search</button>
           </form>
-          <p class="note" id="cas-source">Online: on click, only the CAS number is sent to <span id="cas-primary">PubChem</span>. Your drawing never leaves this device.</p>
+          <div id="search-hits" class="search-hits" hidden></div>
+          <p class="note" id="cas-source">On click, only the text typed here is sent to <span id="cas-primary">PubChem</span>. Your drawing never leaves this device.</p>
           <details id="cas-token-box">
             <summary>CAS API token</summary>
             <form id="cas-token-form">

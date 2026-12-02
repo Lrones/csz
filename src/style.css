@@ -201,6 +201,21 @@ h3 {
   min-width: 0;
 }
 
+.search-hits {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: 6px 0;
+}
+
+.search-hits button {
+  text-align: left;
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 #cas-token-box summary {
   cursor: pointer;
   font-size: 12px;

@@ -8,7 +8,7 @@ import { hotkeysHtml } from './hotkeys';
 import { PeriodicPicker } from './editor/periodic-picker';
 import { FIXED_ELEMENTS, RecentElements } from './editor/recent-elements';
 import { parseCsz, serializeCsz } from './io/csz';
-import { lookupCas, normalizeCas } from './io/cas-lookup';
+import { hitLabel, resolveHit, searchStructures, type SearchHit } from './io/structure-search';
 import { toMolfileV3000 } from './io/molfile';
 import { customElementColors, defaultElementColor, elementColor, setCustomElementColors } from './model/elements';
 import { Molecule, type BondColoring } from './model/molecule';
@@ -450,24 +450,47 @@ $('#cas-token-clear').addEventListener('click', () => {
   showCasSource();
 });
 
-$('#cas-form').addEventListener('submit', async (e) => {
-  e.preventDefault();
-  const input = $<HTMLInputElement>('#cas-input');
-  const cas = normalizeCas(input.value);
-  if (!cas) {
-    statusEl.textContent = 'Not a valid CAS number (format 1234-56-7; the check digit is verified).';
-    return;
-  }
-  const token = casToken();
-  statusEl.textContent = `Looking up CAS ${cas} at ${token ? 'CAS Common Chemistry' : 'PubChem'}…`;
+const hitsEl = $('#search-hits');
+function clearHits(): void {
+  hitsEl.innerHTML = '';
+  hitsEl.hidden = true;
+}
+
+async function insertHit(hit: SearchHit, note?: string): Promise<void> {
   try {
-    const r = await lookupCas(cas, { token });
-    if (await insertSmiles(r.smiles, false)) {
-      input.value = '';
-      statusEl.textContent = `${r.name ?? 'Structure'} (CAS ${r.cas}) from ${r.source}${r.note ? ` · ${r.note}` : ''}`;
+    const h = await resolveHit(hit, { token: casToken() });
+    if (await insertSmiles(h.smiles!, false)) {
+      clearHits();
+      $<HTMLInputElement>('#cas-input').value = '';
+      statusEl.textContent = `${hitLabel(h)} from ${h.source}${note ? ` · ${note}` : ''}`;
     }
   } catch (err) {
-    statusEl.textContent = `CAS lookup failed: ${(err as Error).message}`;
+    statusEl.textContent = `Search failed: ${(err as Error).message}`;
+  }
+}
+
+$('#cas-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  clearHits();
+  const query = $<HTMLInputElement>('#cas-input').value;
+  if (!query.trim()) return;
+  const token = casToken();
+  statusEl.textContent = `Searching ${token ? 'CAS Common Chemistry' : 'PubChem'}…`;
+  try {
+    const r = await searchStructures(query, { token });
+    if (r.hits.length === 1) return void (await insertHit(r.hits[0], r.note));
+    statusEl.textContent = `${r.hits.length} hits from ${r.source}${r.note ? ` · ${r.note}` : ''} · pick one`;
+    for (const hit of r.hits) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.textContent = hitLabel(hit);
+      btn.title = hit.smiles ?? hitLabel(hit);
+      btn.addEventListener('click', () => insertHit(hit, r.note));
+      hitsEl.appendChild(btn);
+    }
+    hitsEl.hidden = false;
+  } catch (err) {
+    statusEl.textContent = `Search failed: ${(err as Error).message}`;
   }
 });
 

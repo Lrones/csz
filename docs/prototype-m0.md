@@ -60,8 +60,8 @@ formula/mass calculation with RDKit's for organic and organometallic molecules).
 - **Files** (all local): `.csz` (JSON), SVG with the `.csz` data embedded (reopens for editing), Molfile V3000
   with dative and η bonds. Round-trip tests cover all three.
 - **Privacy**: production builds carry a Content Security Policy; the single-file build uses
-  `connect-src` limited to PubChem and CAS Common Chemistry, used only by the CAS number lookup
-  (on an explicit click, sending only the number); nothing else can leave the page. The RDKit binary is inlined.
+  `connect-src` limited to PubChem and CAS Common Chemistry, used only by the online structure search
+  (on an explicit click, sending only the typed text); nothing else can leave the page. The RDKit binary is inlined.
 
 ## Findings and open points
 

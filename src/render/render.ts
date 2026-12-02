@@ -189,6 +189,8 @@ interface Ctx {
   aroBonds: Set<number>;
   /** Counter for unique gradient ids. */
   grad?: number;
+  /** Extent of each drawn label (for highlights). */
+  ext?: Map<number, { x1: number; y1: number; x2: number; y2: number }>;
 }
 
 /**
@@ -591,6 +593,7 @@ function drawGroupLabel(ctx: Ctx, atom: Atom, g: GroupLabel): void {
   const col = color(ctx, atom);
   // Only the attachment atom carries the element colour (like the H of NH2); the rest is black.
   const spans = [segTspans(g.runs, fs, /^#0+$/.test(col) ? undefined : col)];
+  ctx.ext?.set(atom.id, { x1: p.x + g.startX, x2: p.x + g.startX + g.width, y1: p.y - fs * 0.5, y2: p.y + fs * 0.5 });
   ctx.out.push(
     `<text x="${fmt(p.x + g.startX)}" y="${fmt(p.y + fs * 0.36)}" font-size="${fmt(fs)}" font-family="${s.fontFamily}" fill="#000" data-abbr="${esc(atom.abbr!)}">${spans.join('')}</text>`,
   );
@@ -675,16 +678,11 @@ function drawLabel(ctx: Ctx, atom: Atom): void {
     parts.push(sup(chargeText(atom.charge), hLeft ? p.x + elW / 2 + fs * 0.03 : right + fs * 0.03, 'start'));
   }
   if (atom.isotope) parts.push(sup(String(atom.isotope), p.x - elW / 2 - fs * 0.03, 'end'));
-  if (atom.highlight) {
-    // Highlighter: a filter fills the label's bounding box (with a small margin) behind the text.
-    const hex = atom.highlight.replace(/[^0-9a-fA-F]/g, '').slice(0, 6);
-    const id = `csz-hl-${hex}`;
-    ctx.out.push(
-      `<defs><filter id="${id}" x="-0.12" y="-0.08" width="1.24" height="1.16"><feFlood flood-color="#${hex}"/><feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs>`,
-      `<g filter="url(#${id})">${parts.join('')}</g>`,
-    );
-  } else ctx.out.push(...parts);
-  void left;
+  // Extent of the symbol and the H beside it (charges and isotopes stay outside a highlight).
+  const vUp = side === 'up' && h > 0 ? fs * 0.95 : 0;
+  const vDown = side === 'down' && h > 0 ? fs * 0.95 : 0;
+  ctx.ext?.set(atom.id, { x1: left, x2: right, y1: p.y - fs * 0.5 - vUp, y2: p.y + fs * 0.5 + vDown });
+  ctx.out.push(...parts);
   if (o.editor && isOverValent(mol, atom)) {
     ctx.out.push(
       `<circle cx="${fmt(p.x)}" cy="${fmt(p.y)}" r="${fmt(fs * 0.75)}" fill="none" stroke="#d00" stroke-width="${fmt(s.lineWidth)}" stroke-dasharray="1 1"/>`,
@@ -899,14 +897,37 @@ export function renderBody(mol: Molecule, o: RenderOptions): string {
       (ringCircleOverride(mol, ring) ?? o.aromaticCircles !== false) && ringEllipse(ring.map((id) => ctx.pos(mol.atom(id)))) !== null,
   );
   for (const ring of aro) ring.forEach((id, i) => ctx.aroBonds.add(mol.bondBetween(id, ring[(i + 1) % ring.length])!.id));
+  // Labels are laid out first so that highlights (drawn first, under everything) know their size.
+  ctx.ext = new Map();
+  for (const a of mol.atoms.values()) if (boxes.get(a.id)) drawLabel(ctx, a);
+  const labels = ctx.out.splice(0);
+  for (const a of mol.atoms.values()) if (a.highlight && ctx.ext.has(a.id)) ctx.out.push(highlightSvg(ctx.ext.get(a.id)!, a.highlight, o.style.fontSize));
   for (const h of mol.haptics.values()) drawHaptic(ctx, h);
   for (const b of mol.bonds.values()) drawBond(ctx, ctx.aroBonds.has(b.id) ? { ...b, order: 1, position: undefined } : b);
   for (const ring of aro) drawRingCircle(ctx, ring);
-  for (const a of mol.atoms.values()) if (boxes.get(a.id)) drawLabel(ctx, a);
+  ctx.out.push(...labels);
   for (const a of mol.atoms.values()) drawElectrons(ctx, a);
   drawAnnotations(ctx);
   for (const br of mol.brackets.values()) drawBracket(ctx, br);
   return ctx.out.join('\n');
+}
+
+/**
+ * Highlighter behind a label, under the bonds: a circle around a short label (one symbol),
+ * a box with clearly rounded corners around a wider one.
+ */
+export function highlightSvg(e: { x1: number; y1: number; x2: number; y2: number }, color: string, fs: number): string {
+  const fill = /^#[0-9a-fA-F]{6}$/.test(color) ? color : '#fff176';
+  const pad = fs * 0.18;
+  const w = e.x2 - e.x1 + 2 * pad;
+  const h = e.y2 - e.y1 + 2 * pad;
+  if (w <= h * 1.25) {
+    const cx = (e.x1 + e.x2) / 2;
+    const cy = (e.y1 + e.y2) / 2;
+    return `<circle cx="${fmt(cx)}" cy="${fmt(cy)}" r="${fmt(Math.max(w, h) / 2)}" fill="${fill}"/>`;
+  }
+  const r = Math.min(h / 2, fs * 0.45);
+  return `<rect x="${fmt(e.x1 - pad)}" y="${fmt(e.y1 - pad)}" width="${fmt(w)}" height="${fmt(h)}" rx="${fmt(r)}" fill="${fill}"/>`;
 }
 
 /**

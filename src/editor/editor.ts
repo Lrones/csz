@@ -2,7 +2,7 @@ import { analyse, cleanStructure, isRDKitLoaded, loadRDKit } from '../chem/rdkit
 import { parseCsz, serializeCsz } from '../io/csz';
 import { formula, implicitHydrogens } from '../model/chemistry';
 import { ABBREVIATIONS, abbreviation, attachmentElement, findAbbreviation } from '../model/abbreviations';
-import { isElementSymbol } from '../model/elements';
+import { defaultHighlight, isElementSymbol } from '../model/elements';
 import { Molecule, bracketDistance, dist, distToSegment, type Atom, type BondColoring, type BondOrder, type Bracket, type BracketKind, type Point } from '../model/molecule';
 
 /** Buttons no / half / full (bonds also "as atoms") for the colored-bond setting. */
@@ -75,16 +75,6 @@ const SVG_NS = 'http://www.w3.org/2000/svg';
 
 /** The app's own clipboard (CSZ JSON), shared by all editors on the page. */
 let clipboard: { csz: string; pastes: number } | null = null;
-
-/** Highlighter colours for labels (atom menu); '' = off. */
-const HIGHLIGHTS: [string, string][] = [
-  ['', 'No highlight'],
-  ['#fff176', 'Yellow'],
-  ['#b9f6ca', 'Green'],
-  ['#b3e5fc', 'Blue'],
-  ['#f8bbd0', 'Pink'],
-  ['#ffd180', 'Orange'],
-];
 
 /** Two presses within this time (ms) count as a double click / double tap. */
 const DOUBLE_TAP_MS = 400;
@@ -956,6 +946,18 @@ export class Editor {
     return [x1, y1, x2, y2];
   }
 
+  /**
+   * Highlight row of the atom menu: on/off (first switched on in the complementary colour of
+   * the element), a colour picker, and the custom colours already used in this drawing.
+   */
+  private highlightRow(a: Atom): string {
+    const custom = [...new Set([...this.mol.atoms.values()].filter((x) => x.highlight && x.highlight !== defaultHighlight(x.el)).map((x) => x.highlight!))];
+    const cur = a.highlight ?? defaultHighlight(a.el);
+    return `<div class="row"><span>Highlight</span><button data-hl-toggle class="${a.highlight ? 'active' : ''}" title="Highlight this label">${a.highlight ? 'on' : 'off'}</button><input type="color" data-hl-pick value="${cur}" title="Choose the highlight colour"/>${custom
+      .map((c) => `<button data-hl="${c}" class="swatch${a.highlight === c ? ' active' : ''}" style="background:${c}" title="Colour used in this drawing">&nbsp;</button>`)
+      .join('')}</div>`;
+  }
+
   /** Menu of a bracket pair: kind, superscript (charge) and subscript (n), delete. */
   private bracketMenu(id: number): void {
     const br = this.mol.brackets.get(id)!;
@@ -1538,7 +1540,7 @@ export class Editor {
           ? `<button data-colh class="${a.colorH ? 'active' : ''}" title="Draw the attached H in the element colour too">coloured</button>`
           : ''
       }</div>
-      ${hasLabel(this.mol, a) ? `<div class="row"><span>Highlight</span>${HIGHLIGHTS.map(([c, name]) => `<button data-hl="${c}" class="swatch${(a.highlight ?? '') === c ? ' active' : ''}" title="${name}"${c ? ` style="background:${c}"` : ''}>${c ? '&nbsp;' : 'off'}</button>`).join('')}</div>` : ''}
+      ${hasLabel(this.mol, a) ? this.highlightRow(a) : ''}
       ${this.settings.colors === 'jmol' ? `<div class="row"><span>Colored bond</span>${coloringButtons(a.colorBonds ?? this.settings.bondColoring ?? 'no', false)}</div>` : ''}
       <div class="row"><button data-del>Delete atom</button></div>`;
     const apply = () => {
@@ -1575,9 +1577,23 @@ export class Editor {
         this.closeMenu();
       }),
     );
+    this.menu.querySelector('[data-hl-toggle]')?.addEventListener('click', () => {
+      a.highlight = a.highlight ? undefined : defaultHighlight(a.el);
+      this.commit();
+      this.closeMenu();
+    });
+    const pick = this.menu.querySelector<HTMLInputElement>('[data-hl-pick]');
+    pick?.addEventListener('input', () => {
+      a.highlight = pick.value; // live preview while choosing
+      this.render();
+    });
+    pick?.addEventListener('change', () => {
+      a.highlight = pick.value;
+      this.commit();
+    });
     this.menu.querySelectorAll<HTMLButtonElement>('[data-hl]').forEach((btn) =>
       btn.addEventListener('click', () => {
-        a.highlight = btn.dataset.hl || undefined;
+        a.highlight = btn.dataset.hl;
         this.commit();
         this.closeMenu();
       }),
@@ -1595,7 +1611,7 @@ export class Editor {
         this.closeMenu();
       }),
     );
-    this.menu.querySelectorAll<HTMLInputElement>('input').forEach((inp) => {
+    this.menu.querySelectorAll<HTMLInputElement>('input[data-f]').forEach((inp) => {
       inp.addEventListener('change', apply);
       inp.addEventListener('keydown', (ev) => {
         if (ev.key === 'Enter') {

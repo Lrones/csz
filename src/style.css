@@ -881,3 +881,13 @@ section.collapsed > :not(h3) {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
+.context-menu input[type='color'],
+#context-menu input[type='color'] {
+  width: 34px;
+  height: 26px;
+  padding: 1px 2px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: #fff;
+  cursor: pointer;
+}

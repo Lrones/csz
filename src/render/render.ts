@@ -441,8 +441,8 @@ function drawBond(ctx: Ctx, bond: Bond): void {
   if (bond.kind === 'dative') {
     if (!o.dativeArrows) return line(ctx, pa, pb, ca, cb);
     const head = Math.max(3.2 * s.lineWidth, s.bondLength * 0.2);
-    // Same shape as the toolbar pictogram: a plain filled triangle, half as wide as long (2.8 : 5.5).
-    const hw = head * (2.8 / 5.5);
+    // Same shape as the toolbar pictogram: a plain filled triangle, half-width : length = 2.2 : 5.5.
+    const hw = head * (2.2 / 5.5);
     const base = { x: pb.x - ux * head, y: pb.y - uy * head };
     line(ctx, pa, { x: base.x + ux * head * 0.27, y: base.y + uy * head * 0.27 }, ca, ca);
     ctx.out.push(

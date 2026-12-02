@@ -2,23 +2,36 @@ import { analyse, cleanStructure, isRDKitLoaded, loadRDKit } from '../chem/rdkit
 import { parseCsz, serializeCsz } from '../io/csz';
 import { formula, implicitHydrogens } from '../model/chemistry';
 import { ABBREVIATIONS, abbreviation, attachmentElement, findAbbreviation } from '../model/abbreviations';
-import { defaultHighlight, isElementSymbol } from '../model/elements';
+import { defaultHighlight, elementColor, isElementSymbol } from '../model/elements';
 import { Molecule, bracketDistance, dist, distToSegment, type Atom, type BondColoring, type BondOrder, type Bracket, type BracketKind, type Point } from '../model/molecule';
 
-/** Buttons no / half / full (bonds also "as atoms") for the colored-bond setting. */
 /** Escapes text for an HTML attribute or element. */
 function esc(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
-function coloringButtons(current: BondColoring | 'auto', withAuto: boolean): string {
-  const items: [BondColoring | 'auto', string][] = [
-    ...(withAuto ? [['auto', 'as atoms'] as [BondColoring | 'auto', string]] : []),
-    ['no', 'no'],
-    ['half', 'half'],
-    ['full', 'full'],
+/**
+ * Pictogram of a bond in two end colours (left, right): one line, or two halves; `dots` marks
+ * the ends with the atom colours over a grey line ("as atoms").
+ */
+function colorBondIcon(left: string, right: string, dots = false): string {
+  const w = 2.4;
+  const body = dots
+    ? `<line x1="4" y1="6" x2="20" y2="6" stroke="#b6bcc6" stroke-width="${w}"/><circle cx="4" cy="6" r="2.6" fill="${left}" stroke="none"/><circle cx="20" cy="6" r="2.6" fill="${right}" stroke="none"/>`
+    : left === right
+      ? `<line x1="3" y1="6" x2="21" y2="6" stroke="${left}" stroke-width="${w}"/>`
+      : `<line x1="3" y1="6" x2="12" y2="6" stroke="${left}" stroke-width="${w}" stroke-linecap="butt"/><line x1="12" y1="6" x2="21" y2="6" stroke="${right}" stroke-width="${w}" stroke-linecap="butt"/>`;
+  return `<svg class="bond-icon" viewBox="0 0 24 12" width="24" height="12" aria-hidden="true">${body}</svg>`;
+}
+
+/** Atom menu: bonds of this atom black / half in its colour / fully in its colour. */
+function coloringButtons(current: BondColoring, col: string, el: string): string {
+  const items: [BondColoring, string, string][] = [
+    ['no', colorBondIcon('#000', '#000'), 'Bonds of this atom stay black'],
+    ['half', colorBondIcon(col, '#000'), `The ${el} half of each bond in the ${el} colour`],
+    ['full', colorBondIcon(col, col), `Whole bonds of this atom in the ${el} colour`],
   ];
-  return items.map(([k, l]) => `<button data-col="${k}" class="${k === current ? 'active' : ''}">${l}</button>`).join('');
+  return items.map(([k, icon, t]) => `<button data-col="${k}" class="icon-only${k === current ? ' active' : ''}" title="${esc(t)}" aria-label="${esc(t)}">${icon}</button>`).join('');
 }
 import { aromaticRings, bracketSvg, doubleBondPlacement, hasLabel, renderBody, ringCircleOverride } from '../render/render';
 import { styleById, type DrawingStyle } from '../render/style';
@@ -986,19 +999,24 @@ export class Editor {
     const a = this.mol.atom(bd.a);
     const b = this.mol.atom(bd.b);
     const cur = bd.colored ?? 'auto';
-    const btn = (col: string, label: string, title: string, active: boolean, from?: number) =>
-      `<button data-col="${col}"${from !== undefined ? ` data-from="${from}"` : ''} class="${active ? 'active' : ''}" title="${title}">${label}</button>`;
+    const btn = (col: string, icon: string, title: string, active: boolean, from?: number) =>
+      `<button data-col="${col}"${from !== undefined ? ` data-from="${from}"` : ''} class="icon-only${active ? ' active' : ''}" title="${title}" aria-label="${title}">${icon}</button>`;
+    const ca = elementColor(a.el, 'jmol');
+    const cb = elementColor(b.el, 'jmol');
     const out = [
-      btn('auto', 'as atoms', 'Follow the colour settings of the two atoms (atom menu, or the Bonds setting at the top)', cur === 'auto'),
-      btn('no', 'black', 'Whole bond black', cur === 'no'),
-      btn('half', 'half', 'Each half in the colour of its atom', cur === 'half'),
+      btn('auto', colorBondIcon(ca, cb, true), 'As atoms: follow the colour settings of the two atoms (atom menu, or the Bonds setting at the top)', cur === 'auto'),
+      btn('no', colorBondIcon('#000', '#000'), 'Black', cur === 'no'),
+      btn('half', colorBondIcon(ca, cb), 'Half: each half in the colour of its atom', cur === 'half'),
     ];
-    if (a.el === b.el) out.push(btn('full', 'full', `Whole bond in the colour of ${esc(a.el)}`, cur === 'full'));
+    if (a.el === b.el) out.push(btn('full', colorBondIcon(ca, ca), `Whole bond in the colour of ${esc(a.el)}`, cur === 'full'));
     else {
       // Which end a plain 'full' (no colorFrom) paints: heteroatom over carbon, else the first atom.
       const dflt = a.el === 'C' && b.el !== 'C' ? b.id : a.id;
       const fullFrom = bd.colorFrom === a.id || bd.colorFrom === b.id ? bd.colorFrom : dflt;
-      for (const x of [a, b]) out.push(btn('full', `all ${esc(x.el)}`, `Whole bond in the colour of ${esc(x.el)}`, cur === 'full' && fullFrom === x.id, x.id));
+      for (const x of [a, b]) {
+        const c = elementColor(x.el, 'jmol');
+        out.push(btn('full', colorBondIcon(c, c), `Whole bond in the colour of ${esc(x.el)}`, cur === 'full' && fullFrom === x.id, x.id));
+      }
     }
     return out.join('');
   }
@@ -1586,7 +1604,7 @@ export class Editor {
           : ''
       }</div>
       ${hasLabel(this.mol, a) ? this.highlightRow(a) : ''}
-      ${this.settings.colors === 'jmol' ? `<div class="row"><span>Colored bond</span>${coloringButtons(a.colorBonds ?? this.settings.bondColoring ?? 'no', false)}</div>` : ''}
+      ${this.settings.colors === 'jmol' ? `<div class="row"><span>Colored bond</span>${coloringButtons(a.colorBonds ?? this.settings.bondColoring ?? 'no', elementColor(a.el, 'jmol'), esc(a.el))}</div>` : ''}
       <div class="row"><button data-del>Delete atom</button></div>`;
     const apply = () => {
       const el = (this.menu.querySelector('[data-f=el]') as HTMLInputElement).value.trim();

@@ -14,6 +14,12 @@ function esc(s: string): string {
  * Pictogram of a bond in two end colours (left, right): one line, or two halves; `dots` marks
  * the ends with the atom colours over a grey line ("as atoms").
  */
+/** Black or nearly black: colouring a bond in it changes nothing. */
+function isBlack(hex: string): boolean {
+  const v = hex.replace('#', '');
+  return [0, 2, 4].every((i) => parseInt(v.slice(i, i + 2), 16) < 0x30);
+}
+
 function colorBondIcon(left: string, right: string, dots = false): string {
   const w = 2.4;
   const body = dots
@@ -1605,7 +1611,7 @@ export class Editor {
           : ''
       }</div>
       ${hasLabel(this.mol, a) ? this.highlightRow(a) : ''}
-      ${this.settings.colors === 'jmol' ? `<div class="row"><span>Colored bond</span>${coloringButtons(a.colorBonds ?? this.settings.bondColoring ?? 'no', elementColor(a.el, 'jmol'), esc(a.el))}</div>` : ''}
+      ${this.settings.colors === 'jmol' && !isBlack(elementColor(a.el, 'jmol')) ? `<div class="row"><span>Colored bond</span>${coloringButtons(a.colorBonds ?? this.settings.bondColoring ?? 'no', elementColor(a.el, 'jmol'), esc(a.el))}</div>` : ''}
       <div class="row"><button data-del>Delete atom</button></div>`;
     const apply = () => {
       const el = (this.menu.querySelector('[data-f=el]') as HTMLInputElement).value.trim();
@@ -1728,7 +1734,8 @@ export class Editor {
     this.menu.innerHTML =
       `<div class="grid bond-menu-grid">${items.map(([k, l]) => `<button data-b="${k}" title="${esc(l)}" aria-label="${esc(l)}" class="${k === current ? 'active' : ''}">${icon(k, l)}</button>`).join('')}</div>` +
       `<div class="row"><button data-flip class="icon-only" title="Flip direction" aria-label="Flip direction">${FLIP_ICON}</button><button data-del class="icon-only" title="Delete bond" aria-label="Delete bond">${DELETE_BOND_ICON}</button></div>` +
-      (this.settings.colors === 'jmol'
+      // Both ends black (e.g. C–C): every colour option would look the same, so no colour row.
+      (this.settings.colors === 'jmol' && !(isBlack(elementColor(this.mol.atom(bd.a).el, 'jmol')) && isBlack(elementColor(this.mol.atom(bd.b).el, 'jmol')))
         ? `<div class="row"><span>Colored bond</span>${this.bondColorButtons(bd)}</div>`
         : '') +
       (bondRing ? this.ringCircleRow(bondRing) : '');

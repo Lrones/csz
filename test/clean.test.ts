@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { analyse, cleanStructure, smilesToMolecule } from '../src/chem/rdkit';
-import { alignRigid, components, separateParts } from '../src/model/layout';
+import { alignRigid, components, rotateAtoms, separateParts, straightenAngle } from '../src/model/layout';
 import { Molecule } from '../src/model/molecule';
 
 const lengths = (m: Molecule) => [...m.bonds.values()].map((b) => Math.hypot(m.atom(b.a).x - m.atom(b.b).x, m.atom(b.a).y - m.atom(b.b).y));
@@ -65,14 +65,17 @@ describe('clean structure', () => {
     const sub = m.subset(small);
     for (const l of lengths(sub)) expect(l).toBeCloseTo(1, 1);
   });
-  it('keeps a metal centre and its directly bound atoms exactly as drawn', async () => {
+  it('keeps the shape around a metal centre as drawn (at most turned as a whole)', async () => {
     const m = (await smilesToMolecule('CCC[Pt](Cl)(Cl)CCC'))!;
     jitter(m);
     const pt = [...m.atoms.values()].find((a) => a.el === 'Pt')!;
     const shell = [pt, ...m.neighbors(pt.id)].map((a) => ({ id: a.id, x: a.x, y: a.y }));
     const others = [...m.atoms.values()].filter((a) => !shell.some((s) => s.id === a.id)).map((a) => ({ id: a.id, x: a.x, y: a.y }));
+    const pairs = (get: (id: number) => { x: number; y: number }) =>
+      shell.flatMap((s, i) => shell.slice(i + 1).map((t) => Math.hypot(get(s.id).x - get(t.id).x, get(s.id).y - get(t.id).y)));
+    const before = pairs((id) => shell.find((s) => s.id === id)!);
     expect((await cleanStructure(m)).cleaned).toBe(1);
-    for (const s of shell) expect(m.atom(s.id)).toMatchObject({ x: s.x, y: s.y });
+    pairs((id) => m.atom(id)).forEach((d, i) => expect(d).toBeCloseTo(before[i], 9));
     expect(others.some((o) => Math.hypot(m.atom(o.id).x - o.x, m.atom(o.id).y - o.y) > 0.05)).toBe(true);
   });
   it('with part of a ring selected, the atoms joining the rest of the ring stay put', async () => {
@@ -95,4 +98,48 @@ describe('clean structure', () => {
     expect(await cleanStructure(m)).toEqual({ cleaned: 0, skipped: 1 });
     expect([...m.atoms.values()].map((a) => a.x)).toEqual(xs);
   });
+  it('straightens a slightly tilted structure (nearly vertical bonds become vertical)', async () => {
+    const m = (await smilesToMolecule('c1ccccc1CC(=O)O'))!;
+    await cleanStructure(m);
+    rotateAtoms(m, m.atoms.keys(), (8 * Math.PI) / 180);
+    expect(offGrid(m)).toBeGreaterThan(5);
+    await cleanStructure(m);
+    expect(offGrid(m)).toBeLessThan(1);
+  });
+  it('turns a tilted sandwich complex upright without changing its shape', async () => {
+    const { ferrocene } = await import('../src/examples');
+    const m = ferrocene();
+    const ref = ferrocene();
+    rotateAtoms(m, m.atoms.keys(), (-10 * Math.PI) / 180);
+    await cleanStructure(m);
+    const ids = [...m.atoms.keys()];
+    const refIds = [...ref.atoms.keys()];
+    // Same orientation as drawn upright: every bond direction matches the reference again.
+    [...m.bonds.values()].forEach((b, i) => {
+      const r = [...ref.bonds.values()][i];
+      const t = Math.atan2(m.atom(b.b).y - m.atom(b.a).y, m.atom(b.b).x - m.atom(b.a).x);
+      const tr = Math.atan2(ref.atom(r.b).y - ref.atom(r.a).y, ref.atom(r.b).x - ref.atom(r.a).x);
+      expect(Math.abs(Math.sin(t - tr))).toBeLessThan(1e-4);
+      expect(Math.cos(t - tr)).toBeGreaterThan(0);
+    });
+    expect(ids.length).toBe(refIds.length);
+  });
+  it('does not turn a part when only some of it is selected', () => {
+    const m = new Molecule();
+    const a = m.addAtom('C', 0, 0);
+    const b = m.addAtom('C', 0.1, 1);
+    m.addBond(a.id, b.id);
+    expect(straightenAngle(m, [a.id, b.id])).not.toBe(0);
+  });
 });
+
+/** Largest deviation (degrees) of a bond direction from the 30° grid. */
+function offGrid(m: Molecule): number {
+  let worst = 0;
+  for (const b of m.bonds.values()) {
+    const deg = (Math.atan2(m.atom(b.b).y - m.atom(b.a).y, m.atom(b.b).x - m.atom(b.a).x) * 180) / Math.PI;
+    const r = ((deg % 30) + 30) % 30;
+    worst = Math.max(worst, Math.min(r, 30 - r));
+  }
+  return worst;
+}

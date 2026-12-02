@@ -7,7 +7,7 @@ import { Molecule } from '../model/molecule';
 import { fromMolfileV3000, toMolfileV3000 } from '../io/molfile';
 import { abbreviation, isParsed } from '../model/abbreviations';
 import { isMetal, isPlaceholder } from '../model/elements';
-import { components, rigidTransform, separateParts, tidyMetalCentres } from '../model/layout';
+import { components, rigidTransform, rotateAtoms, separateParts, straightenAngle, tidyMetalCentres } from '../model/layout';
 
 let modulePromise: Promise<RDKitModule> | null = null;
 
@@ -165,8 +165,9 @@ export async function smilesToMolecule(smiles: string): Promise<Molecule | null>
  * atoms when omitted), part by part. Metal centres with their directly bound atoms, and
  * selected atoms bonded to unselected ones, stay where they are; the other atoms are fitted
  * onto them (or, without such anchors, turned and moved to match their old place); stereo wedges are re-placed by RDKit for the new layout,
- * E/Z and R/S stay as drawn. Parts with η bonds are left as they are. Finally parts that
- * now overlap are pushed apart. Returns how many parts were cleaned and skipped.
+ * E/Z and R/S stay as drawn. Parts with η bonds keep their shape. A part that is cleaned
+ * as a whole is then turned slightly (at most 15°, rigidly, metal geometry included) so that
+ * nearly vertical or horizontal bonds become straight. Finally parts that now overlap are pushed apart. Returns how many parts were cleaned and skipped.
  */
 export async function cleanStructure(mol: Molecule, ids?: Iterable<number>): Promise<{ cleaned: number; skipped: number }> {
   const R = await loadRDKit();
@@ -179,7 +180,13 @@ export async function cleanStructure(mol: Molecule, ids?: Iterable<number>): Pro
   for (const part of parts) {
     if (part.length < 2) continue;
     const set = new Set(part);
+    // A whole part (nothing outside the selection holds it) may be turned to straighten it.
+    const whole = part.every((id) => sel.has(id));
+    const straighten = () => {
+      if (whole) rotateAtoms(mol, part, straightenAngle(mol, part));
+    };
     if ([...mol.haptics.values()].some((h) => set.has(h.metal) || h.atoms.some((x) => set.has(x)))) {
+      straighten(); // the shape stays, only small tilts are undone
       skipped++;
       continue;
     }
@@ -197,6 +204,7 @@ export async function cleanStructure(mol: Molecule, ids?: Iterable<number>): Pro
     }
     const free = part.filter((id) => !pinned.has(id));
     if (!free.length) {
+      straighten();
       skipped++;
       continue;
     }
@@ -275,6 +283,7 @@ export async function cleanStructure(mol: Molecule, ids?: Iterable<number>): Pro
       bond.stereo = st;
       if (bond.stereo !== 'none') [bond.a, bond.b] = [a, b];
     }
+    straighten();
     cleaned++;
   }
   // Parts of the drawing that now touch are moved apart (only when cleaning everything,

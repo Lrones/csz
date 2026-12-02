@@ -213,3 +213,72 @@ export function separateParts(mol: Molecule, parts: number[][], gap = 1.2): void
     placed.push(...part);
   }
 }
+
+/** Bond directions are snapped to this grid (hexagon-friendly: horizontal and vertical included). */
+const SNAP_STEP = Math.PI / 6;
+
+/**
+ * The small rotation (at most `maxDeg`) that brings the bonds among `ids` closest to multiples
+ * of 30°, so that nearly vertical or horizontal bonds become exactly so. Dashed and dotted
+ * bonds (hydrogen bonds etc.) do not count. Returns the angle in radians (0 if none helps).
+ */
+export function straightenAngle(mol: Molecule, ids: Iterable<number>, maxDeg = 15): number {
+  const set = new Set(ids);
+  // Bonds of rings other than six-membered ones cannot all lie on the grid, so they count
+  // little; η bonds (metal to ring centre) count double, so a sandwich complex stays upright.
+  const inSix = new Set<string>();
+  const inOther = new Set<string>();
+  const key = (x: number, y: number) => (x < y ? `${x}-${y}` : `${y}-${x}`);
+  for (const r of mol.rings()) {
+    for (let i = 0; i < r.length; i++) (r.length === 6 ? inSix : inOther).add(key(r[i], r[(i + 1) % r.length]));
+  }
+  const dirs: { t: number; w: number }[] = [];
+  for (const b of mol.bonds.values()) {
+    if (!set.has(b.a) || !set.has(b.b) || b.kind === 'dashed' || b.kind === 'dotted') continue;
+    const p = mol.atom(b.a);
+    const q = mol.atom(b.b);
+    const k = key(b.a, b.b);
+    dirs.push({ t: Math.atan2(q.y - p.y, q.x - p.x), w: inOther.has(k) && !inSix.has(k) ? 0.2 : 1 });
+  }
+  for (const h of mol.haptics.values()) {
+    if (!set.has(h.metal)) continue;
+    const m = mol.atom(h.metal);
+    const c = mol.centroid(h.atoms);
+    dirs.push({ t: Math.atan2(c.y - m.y, c.x - m.x), w: 2 });
+  }
+  if (!dirs.length) return 0;
+  const k = (2 * Math.PI) / SNAP_STEP; // cos(k·θ) peaks on the grid
+  const cost = (d: number) => dirs.reduce((s, { t, w }) => s + w * (1 - Math.cos(k * (t + d))), 0);
+  const max = (Math.min(maxDeg, 15) * Math.PI) / 180;
+  let best = 0;
+  let bestCost = cost(0);
+  const step = Math.PI / 720; // 0.25°
+  for (let d = -max; d <= max + 1e-12; d += step) {
+    const c = cost(d);
+    if (c < bestCost - 1e-9) [best, bestCost] = [d, c];
+  }
+  // Refine around the best sample.
+  for (let h = step / 2; h > 1e-6; h /= 2) {
+    for (const d of [best - h, best + h]) {
+      if (Math.abs(d) > max) continue;
+      const c = cost(d);
+      if (c < bestCost) [best, bestCost] = [d, c];
+    }
+  }
+  return Math.abs(best) < 1e-6 ? 0 : best;
+}
+
+/** Rotates the atoms `ids` rigidly by `angle` (radians) around their centroid. */
+export function rotateAtoms(mol: Molecule, ids: Iterable<number>, angle: number): void {
+  const atoms = [...ids].map((id) => mol.atom(id));
+  if (!atoms.length || !angle) return;
+  const cx = atoms.reduce((s, a) => s + a.x, 0) / atoms.length;
+  const cy = atoms.reduce((s, a) => s + a.y, 0) / atoms.length;
+  const [c, s] = [Math.cos(angle), Math.sin(angle)];
+  for (const a of atoms) {
+    const x = a.x - cx;
+    const y = a.y - cy;
+    a.x = cx + x * c - y * s;
+    a.y = cy + x * s + y * c;
+  }
+}

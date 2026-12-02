@@ -76,6 +76,8 @@ const SVG_NS = 'http://www.w3.org/2000/svg';
 /** The app's own clipboard (CSZ JSON), shared by all editors on the page. */
 let clipboard: { csz: string; pastes: number } | null = null;
 
+/** Two presses within this time (ms) count as a double click / double tap. */
+const DOUBLE_TAP_MS = 400;
 /** Rotating the selection: hold time, dead zone, snapping ring and wheel size (px), step (°). */
 const ROTATE_HOLD_MS = 450;
 const ROTATE_DEAD_PX = 12;
@@ -129,6 +131,8 @@ export class Editor {
   private longPress: { start: { x: number; y: number }; timer: number } | null = null;
   /** Selected atoms (select / lasso tools); a bond counts as selected when both its atoms are. */
   selection = new Set<number>();
+  /** Last press with the select/lasso tool, to recognise a double click or double tap. */
+  private lastSelectTap: { time: number; x: number; y: number } | null = null;
   /** Mouse position over the drawing (model units), for keyboard paste. */
   private pointer: Point | null = null;
   private preview: { mol: Molecule; bonds: number[] } | null = null;
@@ -677,6 +681,18 @@ export class Editor {
       const h = this.hover;
       const hitAtoms =
         h?.type === 'atom' ? [h.id] : h?.type === 'bond' ? [this.mol.bonds.get(h.id)!.a, this.mol.bonds.get(h.id)!.b] : [];
+      // Double click / double tap on an atom or bond selects its whole connected structure.
+      const now = performance.now();
+      const last = this.lastSelectTap;
+      const double = !!hitAtoms.length && !!last && now - last.time < DOUBLE_TAP_MS && Math.hypot(e.clientX - last.x, e.clientY - last.y) < 12;
+      this.lastSelectTap = double ? null : { time: now, x: e.clientX, y: e.clientY };
+      if (double) {
+        if (!e.shiftKey) this.selection.clear();
+        for (const id of this.connected(hitAtoms[0])) this.selection.add(id);
+        this.renderOverlay();
+        this.emitChange();
+        this.cb.onStatus?.(`Structure selected (${this.selection.size} atoms) · drag to move, Del to delete, Esc to clear`);
+      }
       if (hitAtoms.length) {
         // Drag the selection; an unselected atom or bond is selected first (shift adds to it).
         if (!hitAtoms.every((id) => this.selection.has(id))) {

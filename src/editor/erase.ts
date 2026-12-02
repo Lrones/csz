@@ -1,4 +1,4 @@
-import { distToSegment, type Molecule, type Point } from '../model/molecule';
+import { bracketDistance, distToSegment, type Molecule, type Point } from '../model/molecule';
 
 const ATOM_RADIUS = 0.32;
 const BOND_RADIUS = 0.18;
@@ -36,6 +36,12 @@ export function eraseAt(mol: Molecule, p: Point): boolean {
   for (const h of [...mol.haptics.values()]) {
     if (distToSegment(p, mol.atom(h.metal), mol.centroid(h.atoms)) < 0.15) {
       mol.removeHaptic(h.id);
+      changed = true;
+    }
+  }
+  for (const br of [...mol.brackets.values()]) {
+    if (bracketDistance(br, p) < BOND_RADIUS) {
+      mol.brackets.delete(br.id);
       changed = true;
     }
   }

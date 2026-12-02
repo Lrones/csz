@@ -81,10 +81,32 @@ export interface Point {
   y: number;
 }
 
+/**
+ * A pair of brackets around part of a drawing: square for ions and complexes, round for
+ * repeating units (polymers). The rectangle (model units) spans both brackets; superscript and
+ * subscript text sit at the right bracket (charge, n). Text may use the label markup _x, ^x.
+ */
+export interface Bracket {
+  id: number;
+  kind: 'square' | 'round';
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  sup?: string;
+  sub?: string;
+}
+
+/** Distance from p to the nearer of the two bracket lines (vertical sides). */
+export function bracketDistance(b: Bracket, p: Point): number {
+  return Math.min(distToSegment(p, { x: b.x1, y: b.y1 }, { x: b.x1, y: b.y2 }), distToSegment(p, { x: b.x2, y: b.y1 }, { x: b.x2, y: b.y2 }));
+}
+
 export class Molecule {
   atoms = new Map<number, Atom>();
   bonds = new Map<number, Bond>();
   haptics = new Map<number, Haptic>();
+  brackets = new Map<number, Bracket>();
   private nextId = 1;
 
   newId(): number {
@@ -121,7 +143,22 @@ export class Molecule {
       this.bonds.set(id, { ...b, id, a: map.get(b.a)!, b: map.get(b.b)! });
     }
     for (const h of other.haptics.values()) this.addHaptic(map.get(h.metal)!, h.atoms.map((x) => map.get(x)!));
+    for (const b of other.brackets.values()) {
+      const id = this.newId();
+      this.brackets.set(id, { ...b, id, x1: b.x1 + dx, x2: b.x2 + dx, y1: b.y1 + dy, y2: b.y2 + dy });
+    }
     return [...map.values()];
+  }
+
+  addBracket(kind: Bracket['kind'], x1: number, y1: number, x2: number, y2: number, extra: Partial<Bracket> = {}): Bracket {
+    const b: Bracket = { id: this.newId(), kind, x1: Math.min(x1, x2), y1: Math.min(y1, y2), x2: Math.max(x1, x2), y2: Math.max(y1, y2), ...extra };
+    this.brackets.set(b.id, b);
+    return b;
+  }
+
+  /** Atoms inside a bracket's rectangle. */
+  atomsInBracket(b: Bracket): number[] {
+    return [...this.atoms.values()].filter((a) => a.x > b.x1 && a.x < b.x2 && a.y > b.y1 && a.y < b.y2).map((a) => a.id);
   }
 
   addHaptic(metal: number, atoms: number[]): Haptic {
@@ -211,6 +248,7 @@ export class Molecule {
     for (const a of this.atoms.values()) m.atoms.set(a.id, { ...a });
     for (const b of this.bonds.values()) m.bonds.set(b.id, { ...b });
     for (const h of this.haptics.values()) m.haptics.set(h.id, { ...h, atoms: [...h.atoms] });
+    for (const b of this.brackets.values()) m.brackets.set(b.id, { ...b });
     m.nextId = this.nextId;
     return m;
   }
@@ -228,6 +266,11 @@ export class Molecule {
       const atoms = h.atoms.filter((x) => keep.has(x));
       if (keep.has(h.metal) && atoms.length >= 2) m.haptics.set(h.id, { ...h, atoms });
     }
+    // Brackets go along when everything inside them is kept.
+    for (const b of this.brackets.values()) {
+      const inside = this.atomsInBracket(b);
+      if (inside.length && inside.every((id) => keep.has(id))) m.brackets.set(b.id, { ...b });
+    }
     m.nextId = this.nextId;
     return m;
   }
@@ -235,7 +278,7 @@ export class Molecule {
   /** Ensures newly created ids never collide after loading external data. */
   syncNextId(): void {
     let max = 0;
-    for (const map of [this.atoms, this.bonds, this.haptics]) for (const k of map.keys()) max = Math.max(max, k);
+    for (const map of [this.atoms, this.bonds, this.haptics, this.brackets]) for (const k of map.keys()) max = Math.max(max, k);
     this.nextId = max + 1;
   }
 

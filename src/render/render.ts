@@ -2,7 +2,7 @@ import { implicitHydrogens, isOverValent, lonePairCount } from '../model/chemist
 import { abbreviation, isParsed } from '../model/abbreviations';
 import { markupSegs, type Seg } from '../model/label-parser';
 import { elementColor, isMetal } from '../model/elements';
-import type { Atom, Bond, BondColoring, Molecule, Point } from '../model/molecule';
+import type { Atom, Bond, BondColoring, Bracket, Molecule, Point } from '../model/molecule';
 import type { DrawingStyle } from './style';
 
 export interface RenderOptions {
@@ -897,7 +897,38 @@ export function renderBody(mol: Molecule, o: RenderOptions): string {
   for (const a of mol.atoms.values()) if (boxes.get(a.id)) drawLabel(ctx, a);
   for (const a of mol.atoms.values()) drawElectrons(ctx, a);
   drawAnnotations(ctx);
+  for (const br of mol.brackets.values()) drawBracket(ctx, br);
   return ctx.out.join('\n');
+}
+
+/**
+ * A pair of brackets: square (ions, complexes) or round (repeating units), hooks pointing
+ * inwards; superscript text (charge) at the top right, subscript text (n) at the bottom right.
+ */
+export function bracketSvg(b: Bracket, style: DrawingStyle, color = '#000'): string {
+  const k = style.bondLength;
+  const [x1, y1, x2, y2] = [b.x1 * k, b.y1 * k, b.x2 * k, b.y2 * k];
+  const h = Math.min((y2 - y1) * 0.12, k * 0.22, (x2 - x1) / 4);
+  const lw = style.lineWidth;
+  const attrs = `fill="none" stroke="${color}" stroke-width="${fmt(lw)}" stroke-linecap="round" stroke-linejoin="round"`;
+  const side = (x: number, dir: number) =>
+    b.kind === 'round'
+      ? `M${fmt(x + dir * h)} ${fmt(y1)} C${fmt(x - dir * h * 0.25)} ${fmt(y1 + (y2 - y1) * 0.22)} ${fmt(x - dir * h * 0.25)} ${fmt(y2 - (y2 - y1) * 0.22)} ${fmt(x + dir * h)} ${fmt(y2)}`
+      : `M${fmt(x + dir * h)} ${fmt(y1)} L${fmt(x)} ${fmt(y1)} L${fmt(x)} ${fmt(y2)} L${fmt(x + dir * h)} ${fmt(y2)}`;
+  const out = [`<path d="${side(x1, 1)} ${side(x2, -1)}" ${attrs}/>`];
+  const small = style.fontSize * 0.8;
+  const font = `font-family="${style.fontFamily}"`;
+  const text = (t: string, y: number) => {
+    const g = layoutSegs(markupSegs(t), small);
+    return `<text x="${fmt(x2 + lw * 2)}" y="${fmt(y)}" font-size="${fmt(small)}" ${font} fill="${color}">${segTspans(g.runs, small)}</text>`;
+  };
+  if (b.sup) out.push(text(b.sup, y1 + small * 0.55));
+  if (b.sub) out.push(text(b.sub, y2 + small * 0.45));
+  return out.join('');
+}
+
+function drawBracket(ctx: Ctx, b: Bracket): void {
+  ctx.out.push(bracketSvg(b, ctx.o.style));
 }
 
 /**
@@ -938,11 +969,19 @@ function dist(a: { x: number; y: number }, b: { x: number; y: number }): number 
 
 /** Bounding box of the drawing in pt. */
 export function bounds(mol: Molecule, style: DrawingStyle): { x: number; y: number; w: number; h: number } {
-  if (mol.atoms.size === 0) return { x: 0, y: 0, w: 0, h: 0 };
+  if (mol.atoms.size === 0 && mol.brackets.size === 0) return { x: 0, y: 0, w: 0, h: 0 };
   let minX = Infinity;
   let minY = Infinity;
   let maxX = -Infinity;
   let maxY = -Infinity;
+  for (const b of mol.brackets.values()) {
+    const k = style.bondLength;
+    const textW = Math.max(b.sup?.length ?? 0, b.sub?.length ?? 0) * style.fontSize * 0.6;
+    minX = Math.min(minX, b.x1 * k - style.lineWidth * 2);
+    maxX = Math.max(maxX, b.x2 * k + textW + style.lineWidth * 3);
+    minY = Math.min(minY, b.y1 * k - style.fontSize * 0.5);
+    maxY = Math.max(maxY, b.y2 * k + style.fontSize * 0.6);
+  }
   for (const a of mol.atoms.values()) {
     const x = a.x * style.bondLength;
     const y = a.y * style.bondLength;

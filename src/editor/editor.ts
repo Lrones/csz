@@ -3,7 +3,7 @@ import { parseCsz, serializeCsz } from '../io/csz';
 import { formula, implicitHydrogens } from '../model/chemistry';
 import { ABBREVIATIONS, abbreviation, attachmentElement, findAbbreviation } from '../model/abbreviations';
 import { isElementSymbol } from '../model/elements';
-import { Molecule, dist, distToSegment, type Atom, type BondColoring, type BondOrder, type Point } from '../model/molecule';
+import { Molecule, bracketDistance, dist, distToSegment, type Atom, type BondColoring, type BondOrder, type Bracket, type Point } from '../model/molecule';
 
 /** Buttons no / half / full (bonds also "as atoms") for the colored-bond setting. */
 /** Escapes text for an HTML attribute or element. */
@@ -20,7 +20,7 @@ function coloringButtons(current: BondColoring | 'auto', withAuto: boolean): str
   ];
   return items.map(([k, l]) => `<button data-col="${k}" class="${k === current ? 'active' : ''}">${l}</button>`).join('');
 }
-import { aromaticRings, doubleBondPlacement, renderBody, ringCircleOverride } from '../render/render';
+import { aromaticRings, bracketSvg, doubleBondPlacement, hasLabel, renderBody, ringCircleOverride } from '../render/render';
 import { styleById, type DrawingStyle } from '../render/style';
 import { eraseAlong, eraseAt, removeBondTidy } from './erase';
 import { ElementKeys } from './keys';
@@ -35,9 +35,14 @@ import {
   type BondTool,
 } from './sketch';
 
-export type Tool = 'draw' | 'erase' | 'select' | 'lasso';
+export type Tool = 'draw' | 'erase' | 'select' | 'lasso' | 'bracket';
 export type Template = { kind: 'bond' } | { kind: 'ring'; n: number; aromatic: boolean } | { kind: 'element'; el: string };
-type Hover = { type: 'atom'; id: number } | { type: 'bond'; id: number } | { type: 'haptic'; id: number } | null;
+type Hover =
+  | { type: 'atom'; id: number }
+  | { type: 'bond'; id: number }
+  | { type: 'haptic'; id: number }
+  | { type: 'bracket'; id: number }
+  | null;
 
 export interface ViewSettings {
   style: string;
@@ -82,6 +87,8 @@ export class Editor {
   mol = new Molecule();
   tool: Tool = 'draw';
   bondTool: BondTool = 'single';
+  /** Bracket tool: square brackets (ions, complexes) or round ones (repeating units). */
+  bracketKind: 'square' | 'round' = 'square';
   template: Template = { kind: 'bond' };
   settings: ViewSettings = {
     style: 'acs',
@@ -107,7 +114,8 @@ export class Editor {
   private gesture:
     | { mode: 'stroke'; points: Point[] }
     | { mode: 'erase'; last: Point; changed: boolean }
-    | { mode: 'drag'; atoms: number[]; start: Point; last: Point; moved: boolean }
+    | { mode: 'drag'; atoms: number[]; brackets?: number[]; start: Point; last: Point; moved: boolean }
+    | { mode: 'bracket'; start: Point; end: Point }
     | { mode: 'pan'; last: { x: number; y: number } }
     | { mode: 'select'; points: Point[]; add: boolean }
     | { mode: 'rotate'; pivot: Point; orig: Map<number, Point>; angle: number; fine: number }
@@ -435,6 +443,10 @@ export class Editor {
       const m = this.mol.atom(hp.metal);
       const c = this.mol.centroid(hp.atoms);
       under = `<line x1="${m.x * bl}" y1="${m.y * bl}" x2="${c.x * bl}" y2="${c.y * bl}" stroke="#dbe6fe" stroke-width="${0.25 * bl}" stroke-linecap="round"/>`;
+    } else if (h?.type === 'bracket' && this.mol.brackets.has(h.id)) {
+      const br = this.mol.brackets.get(h.id)!;
+      const line = (x: number) => `<line x1="${x * bl}" y1="${br.y1 * bl}" x2="${x * bl}" y2="${br.y2 * bl}" stroke="#dbe6fe" stroke-width="${0.25 * bl}" stroke-linecap="round"/>`;
+      under = line(br.x1) + line(br.x2);
     }
     for (const id of [...this.selection]) if (!this.mol.atoms.has(id)) this.selection.delete(id);
     if (this.selection.size) {
@@ -460,6 +472,13 @@ export class Editor {
       else {
         const [a, b] = [pts[0], pts[pts.length - 1]];
         over += `<rect x="${Math.min(a.x, b.x) * bl}" y="${Math.min(a.y, b.y) * bl}" width="${Math.abs(b.x - a.x) * bl}" height="${Math.abs(b.y - a.y) * bl}" ${attrs}/>`;
+      }
+    }
+    if (this.gesture?.mode === 'bracket') {
+      const { start: a, end: b } = this.gesture;
+      if (Math.abs(b.x - a.x) > 0.05 && Math.abs(b.y - a.y) > 0.05) {
+        const preview: Bracket = { id: 0, kind: this.bracketKind, x1: Math.min(a.x, b.x), y1: Math.min(a.y, b.y), x2: Math.max(a.x, b.x), y2: Math.max(a.y, b.y) };
+        over += `<g opacity="0.55">${bracketSvg(preview, this.style, '#2563eb')}</g>`;
       }
     }
     if (this.gesture?.mode === 'stroke' && this.preview) {
@@ -571,6 +590,13 @@ export class Editor {
         bestD = d;
       }
     }
+    for (const br of this.mol.brackets.values()) {
+      const d = bracketDistance(br, p);
+      if (d < bestD) {
+        best = { type: 'bracket', id: br.id };
+        bestD = d;
+      }
+    }
     return best;
   }
 
@@ -594,6 +620,7 @@ export class Editor {
       return `Atom ${a.isotope ?? ''}${a.el}${hc ? `H${hc > 1 ? hc : ''}` : ''}${a.charge ? ` (charge ${a.charge > 0 ? '+' : ''}${a.charge})` : ''} · type a symbol or group (OMe, Ph...), +/− for charge, right-click for more`;
     }
     if (h.type === 'bond') return 'Bond · 1/2/3 order, W wedge, H hash, B bold, D dative, - dashed, . dotted, F flip, Del delete';
+    if (h.type === 'bracket') return 'Brackets · drag to move, right-click for charge or n, Del delete';
     return 'η bond · Del delete, right-click for more';
   }
 
@@ -636,6 +663,15 @@ export class Editor {
       this.gesture = { mode: 'pan', last: { x: e.clientX, y: e.clientY } };
       return;
     }
+    if (this.tool === 'bracket' && this.hover?.type !== 'bracket') {
+      this.gesture = { mode: 'bracket', start: p, end: p };
+      return;
+    }
+    if (this.hover?.type === 'bracket' && this.tool !== 'erase') {
+      // A bracket pair is moved by dragging either bracket (any tool but the eraser).
+      this.gesture = { mode: 'drag', atoms: [], brackets: [this.hover.id], start: p, last: p, moved: false };
+      return;
+    }
     if (this.tool === 'select' || this.tool === 'lasso') {
       const h = this.hover;
       const hitAtoms =
@@ -648,7 +684,14 @@ export class Editor {
           this.renderOverlay();
           this.emitChange();
         }
-        this.gesture = { mode: 'drag', atoms: [...this.selection], start: p, last: p, moved: false };
+        // Brackets around a fully selected part move with it.
+        const brackets = [...this.mol.brackets.values()]
+          .filter((br) => {
+            const inside = this.mol.atomsInBracket(br);
+            return inside.length > 0 && inside.every((id) => this.selection.has(id));
+          })
+          .map((br) => br.id);
+        this.gesture = { mode: 'drag', atoms: [...this.selection], brackets, start: p, last: p, moved: false };
         // Holding still on the selection turns the press into a rotation about this atom/bond.
         const pivot =
           h!.type === 'atom'
@@ -712,6 +755,9 @@ export class Editor {
     } else if (g.mode === 'select') {
       g.points.push(p);
       this.renderOverlay();
+    } else if (g.mode === 'bracket') {
+      g.end = p;
+      this.renderOverlay();
     } else if (g.mode === 'rotate') {
       this.updateRotate(p);
     } else if (g.mode === 'drag') {
@@ -720,6 +766,14 @@ export class Editor {
         const a = this.mol.atom(id);
         a.x += p.x - g.last.x;
         a.y += p.y - g.last.y;
+      }
+      for (const id of g.brackets ?? []) {
+        const br = this.mol.brackets.get(id);
+        if (!br) continue;
+        br.x1 += p.x - g.last.x;
+        br.x2 += p.x - g.last.x;
+        br.y1 += p.y - g.last.y;
+        br.y2 += p.y - g.last.y;
       }
       g.last = p;
       g.moved = true;
@@ -802,6 +856,10 @@ export class Editor {
       this.finishSelection(g.points, g.add);
       return;
     }
+    if (g.mode === 'bracket') {
+      this.finishBracket(g.start, g.end);
+      return;
+    }
     if (g.mode === 'erase') {
       if (g.changed) this.commit();
       this.setHover(this.hitTest(p));
@@ -816,6 +874,97 @@ export class Editor {
     }
     this.renderOverlay();
     this.setHover(this.hitTest(p));
+  }
+
+  // ---------------------------------------------------------------- brackets
+
+  /** Bracket tool released: a dragged rectangle, or a tap on a structure to enclose it. */
+  private finishBracket(a: Point, b: Point): void {
+    let rect: [number, number, number, number] | null = null;
+    if (Math.abs(b.x - a.x) > 0.25 && Math.abs(b.y - a.y) > 0.25) rect = [a.x, a.y, b.x, b.y];
+    else {
+      const h = this.hitTest(a);
+      const start = h?.type === 'atom' ? h.id : h?.type === 'bond' ? this.mol.bonds.get(h.id)!.a : h?.type === 'haptic' ? this.mol.haptics.get(h.id)!.metal : null;
+      if (start !== null) rect = this.enclosing(this.connected(start));
+    }
+    this.renderOverlay();
+    if (!rect) return;
+    this.mol.addBracket(this.bracketKind, ...rect);
+    this.commit();
+    this.cb.onStatus?.('Brackets added · right-click a bracket for charge (superscript) or n (subscript)');
+  }
+
+  /** All atoms connected to `id` by bonds or η bonds. */
+  private connected(id: number): number[] {
+    const seen = new Set([id]);
+    const stack = [id];
+    while (stack.length) {
+      const cur = stack.pop()!;
+      const next = [
+        ...this.mol.neighbors(cur).map((x) => x.id),
+        ...this.mol.hapticsOf(cur).flatMap((h) => [h.metal, ...h.atoms]),
+        ...[...this.mol.haptics.values()].filter((h) => h.metal === cur).flatMap((h) => h.atoms),
+      ];
+      for (const n of next) if (!seen.has(n)) {
+        seen.add(n);
+        stack.push(n);
+      }
+    }
+    return [...seen];
+  }
+
+  /** Rectangle around atoms with room for their labels. */
+  private enclosing(ids: number[]): [number, number, number, number] {
+    let [x1, y1, x2, y2] = [Infinity, Infinity, -Infinity, -Infinity];
+    for (const id of ids) {
+      const at = this.mol.atom(id);
+      const lab = hasLabel(this.mol, at);
+      const px = lab ? 0.6 : 0.35;
+      const py = lab ? 0.5 : 0.35;
+      x1 = Math.min(x1, at.x - px);
+      x2 = Math.max(x2, at.x + px);
+      y1 = Math.min(y1, at.y - py);
+      y2 = Math.max(y2, at.y + py);
+    }
+    return [x1, y1, x2, y2];
+  }
+
+  /** Menu of a bracket pair: kind, superscript (charge) and subscript (n), delete. */
+  private bracketMenu(id: number): void {
+    const br = this.mol.brackets.get(id)!;
+    this.menu.innerHTML = `
+      <div class="row"><span>Brackets</span><button data-kind="square" class="${br.kind === 'square' ? 'active' : ''}" title="Ions, complexes">[ ]</button><button data-kind="round" class="${br.kind === 'round' ? 'active' : ''}" title="Repeating unit">( )</button></div>
+      <div class="row"><span>Superscript</span><input data-f="sup" value="${esc(br.sup ?? '')}" maxlength="20" placeholder="e.g. 2+, 3−, ‡" title="Charge or other text at the top right; markup _x and ^x allowed"/></div>
+      <div class="row"><span>Subscript</span><input data-f="sub" value="${esc(br.sub ?? '')}" maxlength="20" placeholder="e.g. n, 2" title="Number of repeating units or other text at the bottom right"/></div>
+      <div class="row"><button data-del>Delete brackets</button></div>`;
+    const apply = () => {
+      const sup = (this.menu.querySelector('[data-f=sup]') as HTMLInputElement).value.trim();
+      const sub = (this.menu.querySelector('[data-f=sub]') as HTMLInputElement).value.trim();
+      br.sup = sup ? sup.replace(/-/g, '−') : undefined;
+      br.sub = sub || undefined;
+      this.commit();
+    };
+    this.menu.querySelectorAll<HTMLButtonElement>('[data-kind]').forEach((btn) =>
+      btn.addEventListener('click', () => {
+        br.kind = btn.dataset.kind === 'round' ? 'round' : 'square';
+        this.commit();
+        this.closeMenu();
+      }),
+    );
+    this.menu.querySelector('[data-del]')!.addEventListener('click', () => {
+      this.deleteItem({ type: 'bracket', id });
+      this.closeMenu();
+    });
+    this.menu.querySelectorAll<HTMLInputElement>('input').forEach((inp) => {
+      inp.addEventListener('change', apply);
+      inp.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter') {
+          apply();
+          this.closeMenu();
+        }
+      });
+    });
+    (this.menu.querySelector('[data-f=sup]') as HTMLInputElement).focus();
   }
 
   // ---------------------------------------------------------------- two-finger pan and zoom
@@ -1122,6 +1271,7 @@ export class Editor {
   private deleteItem(h: NonNullable<Hover>): void {
     if (h.type === 'atom') this.mol.removeAtom(h.id);
     else if (h.type === 'bond') removeBondTidy(this.mol, h.id);
+    else if (h.type === 'bracket') this.mol.brackets.delete(h.id);
     else this.mol.removeHaptic(h.id);
     this.hover = null;
     this.commit();
@@ -1191,7 +1341,7 @@ export class Editor {
       this.commit();
       return;
     }
-    if (h?.type === 'haptic') return;
+    if (h?.type === 'haptic' || h?.type === 'bracket') return;
     if (h?.type === 'atom' && (e.key === '+' || e.key === '=' || e.key === '-' || e.key === '0')) {
       const a = this.mol.atom(h.id);
       a.charge = e.key === '0' ? 0 : a.charge + (e.key === '-' ? -1 : 1);
@@ -1256,6 +1406,7 @@ export class Editor {
     this.menu.style.top = `${clientY - wrap.top + 4}px`;
     this.menu.hidden = false;
     if (!h) this.ringMenu(ring!);
+    else if (h.type === 'bracket') this.bracketMenu(h.id);
     else if (h.type === 'atom') this.atomMenu(h.id);
     else if (h.type === 'bond') this.bondMenu(h.id);
     else this.hapticMenu(h.id);

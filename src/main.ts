@@ -106,6 +106,7 @@ function clearTemplates(): void {
 document.querySelectorAll<HTMLButtonElement>('[data-tool]').forEach((btn) =>
   btn.addEventListener('click', () => {
     editor.tool = btn.dataset.tool as Tool;
+    if (btn.dataset.kind) editor.bracketKind = btn.dataset.kind === 'round' ? 'round' : 'square';
     activate('[data-tool]', btn);
   }),
 );

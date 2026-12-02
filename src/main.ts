@@ -93,6 +93,32 @@ function syncSettingsUi(): void {
 }
 syncSettingsUi();
 
+// ---------------------------------------------------------------- narrow screens
+
+// On narrow screens (phones) the tool bar, the side panel and the settings are drawers that
+// cover the canvas only while open; the canvas gets the whole width. (Groundwork only: a full
+// smartphone layout is a later milestone.)
+const narrow = window.matchMedia('(max-width: 760px)');
+function toggleDrawer(name: string, force?: boolean): void {
+  const cls = `show-${name}`;
+  const on = force ?? !document.body.classList.contains(cls);
+  for (const other of ['tools', 'panel', 'settings']) if (other !== name) document.body.classList.remove(`show-${other}`);
+  document.body.classList.toggle(cls, on);
+  document.querySelectorAll<HTMLButtonElement>('[data-drawer]').forEach((b) => b.classList.toggle('active', document.body.classList.contains(`show-${b.dataset.drawer}`)));
+}
+document.querySelectorAll<HTMLButtonElement>('[data-drawer]').forEach((b) => b.addEventListener('click', () => toggleDrawer(b.dataset.drawer!)));
+// Picking a tool, bond, ring or element closes the tools drawer, so the canvas is free again.
+$('#toolbar').addEventListener('click', (e) => {
+  if (!narrow.matches) return;
+  const btn = (e.target as HTMLElement).closest('button');
+  if (btn && !btn.closest('h3, .section-head')) toggleDrawer('tools', false);
+});
+// Starting to draw closes any open drawer.
+$('#canvas').addEventListener('pointerdown', () => {
+  if (narrow.matches) for (const n of ['tools', 'panel', 'settings']) document.body.classList.remove(`show-${n}`);
+  document.querySelectorAll('[data-drawer].active').forEach((b) => b.classList.remove('active'));
+});
+
 // ---------------------------------------------------------------- toolbar
 
 function activate(selector: string, btn: Element): void {

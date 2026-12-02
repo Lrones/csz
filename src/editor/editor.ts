@@ -686,11 +686,18 @@ export class Editor {
       const h = this.hover;
       const hitAtoms =
         h?.type === 'atom' ? [h.id] : h?.type === 'bond' ? [this.mol.bonds.get(h.id)!.a, this.mol.bonds.get(h.id)!.b] : [];
-      // Double click / double tap on an atom or bond selects its whole connected structure.
+      // Double click / double tap on an atom or bond selects its whole connected structure;
+      // on an empty spot it selects everything.
       const now = performance.now();
       const last = this.lastSelectTap;
-      const double = !!hitAtoms.length && !!last && now - last.time < DOUBLE_TAP_MS && Math.hypot(e.clientX - last.x, e.clientY - last.y) < 12;
+      const double = !!last && now - last.time < DOUBLE_TAP_MS && Math.hypot(e.clientX - last.x, e.clientY - last.y) < 12;
       this.lastSelectTap = double ? null : { time: now, x: e.clientX, y: e.clientY };
+      if (double && !hitAtoms.length) {
+        this.gesture = null;
+        this.selectAll();
+        this.cb.onStatus?.(`Everything selected (${this.selection.size} atoms) · drag to move, Del to delete, Esc to clear`);
+        return;
+      }
       if (double) {
         if (!e.shiftKey) this.selection.clear();
         for (const id of this.connected(hitAtoms[0])) this.selection.add(id);

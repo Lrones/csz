@@ -1006,10 +1006,11 @@ export class Editor {
     const out = [
       btn('auto', colorBondIcon(ca, cb, true), 'As atoms: follow the colour settings of the two atoms (atom menu, or the Bonds setting at the top)', cur === 'auto'),
       btn('no', colorBondIcon('#000', '#000'), 'Black', cur === 'no'),
-      btn('half', colorBondIcon(ca, cb), 'Half: each half in the colour of its atom', cur === 'half'),
     ];
-    if (a.el === b.el) out.push(btn('full', colorBondIcon(ca, ca), `Whole bond in the colour of ${esc(a.el)}`, cur === 'full'));
+    // Same colour at both ends: half and "all A / all B" would look alike, so one "coloured" button.
+    if (ca.toLowerCase() === cb.toLowerCase()) out.push(btn('full', colorBondIcon(ca, ca), 'Coloured: whole bond in the atoms\' colour', cur === 'full' || cur === 'half'));
     else {
+      out.push(btn('half', colorBondIcon(ca, cb), 'Half: each half in the colour of its atom', cur === 'half'));
       // Which end a plain 'full' (no colorFrom) paints: heteroatom over carbon, else the first atom.
       const dflt = a.el === 'C' && b.el !== 'C' ? b.id : a.id;
       const fullFrom = bd.colorFrom === a.id || bd.colorFrom === b.id ? bd.colorFrom : dflt;

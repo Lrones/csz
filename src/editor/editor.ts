@@ -78,7 +78,7 @@ let clipboard: { csz: string; pastes: number } | null = null;
 
 /** Flip direction: two half-circle arrows forming a circle (upper arc → right, lower arc ← left). */
 const FLIP_ICON =
-  '<svg class="bond-icon" viewBox="0 0 24 16" width="24" height="16" aria-hidden="true"><path d="M6.35 5 A6.4 6.4 0 0 1 15.94 2.96 M17.65 11 A6.4 6.4 0 0 1 8.06 13.04" fill="none"/><path d="M17.85 5.4 L17.29 0.72 L14.23 4.93Z M6.15 10.6 L6.71 15.28 L9.77 11.07Z" fill="currentColor" stroke="none"/></svg>';
+  '<svg class="bond-icon" viewBox="0 0 24 16" width="24" height="16" aria-hidden="true"><path d="M7.65 6.5 A6.4 6.4 0 0 1 17.24 4.46 M16.35 9.5 A6.4 6.4 0 0 1 6.76 11.54" fill="none"/><path d="M19.15 6.9 L18.59 2.22 L15.53 6.43Z M4.85 9.1 L5.41 13.78 L8.47 9.57Z" fill="currentColor" stroke="none"/></svg>';
 /** Delete bond: a single bond, crossed out. */
 const DELETE_BOND_ICON =
   '<svg class="bond-icon" viewBox="0 0 24 16" width="24" height="16" aria-hidden="true">' +

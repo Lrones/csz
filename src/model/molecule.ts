@@ -45,6 +45,8 @@ export interface Atom {
   colorH?: boolean;
   /** With element colours: colour this atom's half of its bonds (default: bonds stay black). */
   colorBonds?: BondColoring;
+  /** Highlighter colour (#rrggbb) behind the atom's label. */
+  highlight?: string;
 }
 
 export interface Bond {

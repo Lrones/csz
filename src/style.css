@@ -872,3 +872,12 @@ section.collapsed > :not(h3) {
     font-size: 9px;
   }
 }
+
+/* Highlighter swatches in the atom menu. */
+.swatch {
+  min-width: 26px;
+}
+.swatch.active {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}

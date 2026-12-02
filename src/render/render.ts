@@ -675,7 +675,15 @@ function drawLabel(ctx: Ctx, atom: Atom): void {
     parts.push(sup(chargeText(atom.charge), hLeft ? p.x + elW / 2 + fs * 0.03 : right + fs * 0.03, 'start'));
   }
   if (atom.isotope) parts.push(sup(String(atom.isotope), p.x - elW / 2 - fs * 0.03, 'end'));
-  ctx.out.push(...parts);
+  if (atom.highlight) {
+    // Highlighter: a filter fills the label's bounding box (with a small margin) behind the text.
+    const hex = atom.highlight.replace(/[^0-9a-fA-F]/g, '').slice(0, 6);
+    const id = `csz-hl-${hex}`;
+    ctx.out.push(
+      `<defs><filter id="${id}" x="-0.12" y="-0.08" width="1.24" height="1.16"><feFlood flood-color="#${hex}"/><feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs>`,
+      `<g filter="url(#${id})">${parts.join('')}</g>`,
+    );
+  } else ctx.out.push(...parts);
   void left;
   if (o.editor && isOverValent(mol, atom)) {
     ctx.out.push(

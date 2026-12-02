@@ -76,6 +76,16 @@ const SVG_NS = 'http://www.w3.org/2000/svg';
 /** The app's own clipboard (CSZ JSON), shared by all editors on the page. */
 let clipboard: { csz: string; pastes: number } | null = null;
 
+/** Highlighter colours for labels (atom menu); '' = off. */
+const HIGHLIGHTS: [string, string][] = [
+  ['', 'No highlight'],
+  ['#fff176', 'Yellow'],
+  ['#b9f6ca', 'Green'],
+  ['#b3e5fc', 'Blue'],
+  ['#f8bbd0', 'Pink'],
+  ['#ffd180', 'Orange'],
+];
+
 /** Two presses within this time (ms) count as a double click / double tap. */
 const DOUBLE_TAP_MS = 400;
 /** Rotating the selection: hold time, dead zone, snapping ring and wheel size (px), step (°). */
@@ -1528,6 +1538,7 @@ export class Editor {
           ? `<button data-colh class="${a.colorH ? 'active' : ''}" title="Draw the attached H in the element colour too">coloured</button>`
           : ''
       }</div>
+      ${hasLabel(this.mol, a) ? `<div class="row"><span>Highlight</span>${HIGHLIGHTS.map(([c, name]) => `<button data-hl="${c}" class="swatch${(a.highlight ?? '') === c ? ' active' : ''}" title="${name}"${c ? ` style="background:${c}"` : ''}>${c ? '&nbsp;' : 'off'}</button>`).join('')}</div>` : ''}
       ${this.settings.colors === 'jmol' ? `<div class="row"><span>Colored bond</span>${coloringButtons(a.colorBonds ?? this.settings.bondColoring ?? 'no', false)}</div>` : ''}
       <div class="row"><button data-del>Delete atom</button></div>`;
     const apply = () => {
@@ -1560,6 +1571,13 @@ export class Editor {
     this.menu.querySelectorAll<HTMLButtonElement>('[data-lp]').forEach((btn) =>
       btn.addEventListener('click', () => {
         a.lonePairs = btn.dataset.lp === 'auto' ? undefined : btn.dataset.lp === 'show';
+        this.commit();
+        this.closeMenu();
+      }),
+    );
+    this.menu.querySelectorAll<HTMLButtonElement>('[data-hl]').forEach((btn) =>
+      btn.addEventListener('click', () => {
+        a.highlight = btn.dataset.hl || undefined;
         this.commit();
         this.closeMenu();
       }),

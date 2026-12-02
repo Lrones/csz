@@ -1018,8 +1018,9 @@ export class Editor {
       btn('no', colorBondIcon('#000', '#000'), 'Black', cur === 'no'),
     ];
     // Same colour at both ends: half and "all A / all B" would look alike, so one "coloured" button.
-    if (ca.toLowerCase() === cb.toLowerCase()) out.push(btn('full', colorBondIcon(ca, ca), 'Coloured: whole bond in the atoms\' colour', cur === 'full' || cur === 'half'));
-    else {
+    if (ca.toLowerCase() === cb.toLowerCase()) {
+      if (!isBlack(ca)) out.push(btn('full', colorBondIcon(ca, ca), 'Coloured: whole bond in the atoms\' colour', cur === 'full' || cur === 'half'));
+    } else {
       out.push(btn('half', colorBondIcon(ca, cb), 'Half: each half in the colour of its atom', cur === 'half'));
       // Which end a plain 'full' (no colorFrom) paints: heteroatom over carbon, else the first atom.
       const dflt = a.el === 'C' && b.el !== 'C' ? b.id : a.id;
@@ -1043,8 +1044,7 @@ export class Editor {
       .filter((c) => c !== bd.color)
       .map((c) => `<button data-bond-swatch="${c}" class="swatch" style="background:${c}" title="Colour used in this drawing">&nbsp;</button>`)
       .join('');
-    const reset = bd.color ? `<button data-bond-color-reset class="swatch" title="Remove the bond's own colour">×</button>` : '';
-    return wheel + swatches + reset;
+    return wheel + swatches;
   }
 
   /** Menu of a bracket pair: kind, superscript (charge) and subscript (n), delete. */
@@ -1753,8 +1753,9 @@ export class Editor {
     this.menu.innerHTML =
       `<div class="grid bond-menu-grid">${items.map(([k, l]) => `<button data-b="${k}" title="${esc(l)}" aria-label="${esc(l)}" class="${k === current ? 'active' : ''}">${icon(k, l)}</button>`).join('')}</div>` +
       `<div class="row"><button data-flip class="icon-only" title="Flip direction" aria-label="Flip direction">${FLIP_ICON}</button><button data-del class="icon-only" title="Delete bond" aria-label="Delete bond">${DELETE_BOND_ICON}</button>${this.bondOwnColorControls(bd)}</div>` +
-      // Both ends black (e.g. C–C): every colour option would look the same, so no colour row.
-      (this.settings.colors === 'jmol' && !(isBlack(elementColor(this.mol.atom(bd.a).el, 'jmol')) && isBlack(elementColor(this.mol.atom(bd.b).el, 'jmol')))
+      // Both ends black (e.g. C–C): every colour option would look the same, so no colour row,
+      // unless the bond has a colour of its own (the row then resets it).
+      ((bd.color || (this.settings.colors === 'jmol' && !(isBlack(elementColor(this.mol.atom(bd.a).el, 'jmol')) && isBlack(elementColor(this.mol.atom(bd.b).el, 'jmol')))))
         ? `<div class="row"><span>Colored bond</span>${this.bondColorButtons(bd)}</div>`
         : '') +
       (bondRing ? this.ringCircleRow(bondRing) : '');
@@ -1783,11 +1784,6 @@ export class Editor {
         this.closeMenu();
       }),
     );
-    this.menu.querySelector('[data-bond-color-reset]')?.addEventListener('click', () => {
-      this.mol.bonds.get(id)!.color = undefined;
-      this.commit();
-      this.closeMenu();
-    });
     this.menu.querySelectorAll<HTMLButtonElement>('[data-col]').forEach((btn) =>
       btn.addEventListener('click', () => {
         const b = this.mol.bonds.get(id)!;

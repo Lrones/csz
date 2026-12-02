@@ -147,6 +147,23 @@
             <button type="submit">Insert</button>
           </form>
         </section>
+        <section>
+          <h3>CAS number lookup</h3>
+          <form id="cas-form">
+            <input id="cas-input" type="text" placeholder="e.g. 50-78-2" spellcheck="false" autocomplete="off" inputmode="numeric" />
+            <button type="submit">Look up</button>
+          </form>
+          <p class="note" id="cas-source">Online: on click, only the CAS number is sent to <span id="cas-primary">PubChem</span>. Your drawing never leaves this device.</p>
+          <details id="cas-token-box">
+            <summary>CAS API token</summary>
+            <form id="cas-token-form">
+              <input id="cas-token" type="password" placeholder="CAS Common Chemistry API token" spellcheck="false" autocomplete="off" />
+              <button type="submit">Save</button>
+              <button type="button" id="cas-token-clear">Clear</button>
+            </form>
+            <p class="note">With a token, CAS Common Chemistry is asked first and PubChem is the fallback. The token is stored only in this browser and sent only to CAS.</p>
+          </details>
+        </section>
         <section class="help">
           <h3>How to draw</h3>
           <ul>

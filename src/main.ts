@@ -8,6 +8,7 @@ import { hotkeysHtml } from './hotkeys';
 import { PeriodicPicker } from './editor/periodic-picker';
 import { FIXED_ELEMENTS, RecentElements } from './editor/recent-elements';
 import { parseCsz, serializeCsz } from './io/csz';
+import { lookupCas, normalizeCas } from './io/cas-lookup';
 import { toMolfileV3000 } from './io/molfile';
 import { customElementColors, defaultElementColor, elementColor, setCustomElementColors } from './model/elements';
 import { Molecule, type BondColoring } from './model/molecule';
@@ -405,6 +406,69 @@ $('#smiles-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   const input = $<HTMLInputElement>('#smiles-input');
   if (input.value.trim() && (await insertSmiles(input.value, false))) input.value = '';
+});
+
+// ---------------------------------------------------------------- CAS lookup (online, on click only)
+
+const CAS_TOKEN_KEY = 'csz.casToken';
+function casToken(): string {
+  try {
+    return storage?.getItem(CAS_TOKEN_KEY) ?? '';
+  } catch {
+    return '';
+  }
+}
+function showCasSource(): void {
+  const has = !!casToken();
+  $('#cas-primary').textContent = has ? 'CAS Common Chemistry (fallback PubChem)' : 'PubChem';
+  $<HTMLInputElement>('#cas-token').placeholder = has ? 'Token saved (enter a new one to replace it)' : 'CAS Common Chemistry API token';
+}
+showCasSource();
+
+$('#cas-token-form').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const input = $<HTMLInputElement>('#cas-token');
+  const token = input.value.trim();
+  if (!token) return;
+  try {
+    storage?.setItem(CAS_TOKEN_KEY, token);
+    statusEl.textContent = 'CAS token saved in this browser. CAS is now the primary source.';
+  } catch {
+    statusEl.textContent = 'Could not save the token (browser storage is blocked).';
+  }
+  input.value = '';
+  showCasSource();
+});
+$('#cas-token-clear').addEventListener('click', () => {
+  try {
+    storage?.removeItem(CAS_TOKEN_KEY);
+  } catch {
+    /* storage blocked: nothing saved */
+  }
+  $<HTMLInputElement>('#cas-token').value = '';
+  statusEl.textContent = 'CAS token removed. PubChem is the source again.';
+  showCasSource();
+});
+
+$('#cas-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const input = $<HTMLInputElement>('#cas-input');
+  const cas = normalizeCas(input.value);
+  if (!cas) {
+    statusEl.textContent = 'Not a valid CAS number (format 1234-56-7; the check digit is verified).';
+    return;
+  }
+  const token = casToken();
+  statusEl.textContent = `Looking up CAS ${cas} at ${token ? 'CAS Common Chemistry' : 'PubChem'}…`;
+  try {
+    const r = await lookupCas(cas, { token });
+    if (await insertSmiles(r.smiles, false)) {
+      input.value = '';
+      statusEl.textContent = `${r.name ?? 'Structure'} (CAS ${r.cas}) from ${r.source}${r.note ? ` · ${r.note}` : ''}`;
+    }
+  } catch (err) {
+    statusEl.textContent = `CAS lookup failed: ${(err as Error).message}`;
+  }
 });
 
 // ---------------------------------------------------------------- files (all local)

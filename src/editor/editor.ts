@@ -512,7 +512,8 @@ export class Editor {
       this.note = '';
       return this.emitInfoOnly();
     }
-    if (!isRDKitLoaded()) this.cb.onStatus?.('Loading chemistry core (RDKit, local)…');
+    const loading = !isRDKitLoaded();
+    if (loading) this.cb.onStatus?.('Loading chemistry core (RDKit, local)…');
     try {
       await loadRDKit();
       const res = await analyse(this.mol);
@@ -529,7 +530,7 @@ export class Editor {
         this.atomCip = res.atomCip;
         this.bondCip = res.bondCip;
       }
-      this.cb.onStatus?.('');
+      if (loading) this.cb.onStatus?.(''); // clear only our own message, keep e.g. a lookup result
       this.render();
       this.emitInfoOnly();
     } catch (err) {

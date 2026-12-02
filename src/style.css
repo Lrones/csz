@@ -188,9 +188,24 @@ h3 {
   font-size: 12px;
 }
 
-#smiles-form {
+#smiles-form,
+#cas-form,
+#cas-token-form {
   display: flex;
   gap: 6px;
+}
+
+#cas-form input,
+#cas-token-form input {
+  flex: 1;
+  min-width: 0;
+}
+
+#cas-token-box summary {
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--muted);
+  margin-bottom: 6px;
 }
 
 #smiles-form input {

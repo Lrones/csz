@@ -2,8 +2,9 @@ import { defineConfig, type Plugin } from 'vite';
 import { viteSingleFile } from 'vite-plugin-singlefile';
 
 /**
- * Content Security Policy for production builds. connect-src 'none' means the page cannot
- * send anything anywhere (no fetch, XHR, WebSocket, beacon). WebAssembly needs 'wasm-unsafe-eval'.
+ * Content Security Policy for production builds. connect-src allows only the two structure
+ * databases used by the CAS lookup (PubChem, CAS Common Chemistry), which runs on an explicit
+ * click and sends only the CAS number; everything else (beacons, WebSockets, other hosts) is blocked. WebAssembly needs 'wasm-unsafe-eval'.
  * The single-file build has to allow inline scripts/styles because everything is inlined.
  */
 function csp(single: boolean): Plugin {
@@ -14,7 +15,7 @@ function csp(single: boolean): Plugin {
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: blob:",
     "font-src 'self'",
-    single ? "connect-src 'none'" : "connect-src 'self'",
+    `connect-src ${single ? '' : "'self' "}https://pubchem.ncbi.nlm.nih.gov https://commonchemistry.cas.org`,
     "object-src 'none'",
     "base-uri 'none'",
     "form-action 'none'",

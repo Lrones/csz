@@ -891,3 +891,8 @@ section.collapsed > :not(h3) {
   background: #fff;
   cursor: pointer;
 }
+
+/* Bond types in the bond menu: the tool bar's pictograms in the same 3-column grid. */
+.bond-menu-grid {
+  margin-bottom: 6px;
+}

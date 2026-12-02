@@ -958,6 +958,31 @@ export class Editor {
       .join('')}</div>`;
   }
 
+  /**
+   * Colour buttons of the bond menu: "as atoms" (follow the atoms' settings), black, half, and
+   * the whole bond in the colour of one end (one button per end when the elements differ).
+   */
+  private bondColorButtons(bd: { a: number; b: number; colored?: BondColoring; colorFrom?: number }): string {
+    const a = this.mol.atom(bd.a);
+    const b = this.mol.atom(bd.b);
+    const cur = bd.colored ?? 'auto';
+    const btn = (col: string, label: string, title: string, active: boolean, from?: number) =>
+      `<button data-col="${col}"${from !== undefined ? ` data-from="${from}"` : ''} class="${active ? 'active' : ''}" title="${title}">${label}</button>`;
+    const out = [
+      btn('auto', 'as atoms', 'Follow the colour settings of the two atoms (atom menu, or the Bonds setting at the top)', cur === 'auto'),
+      btn('no', 'black', 'Whole bond black', cur === 'no'),
+      btn('half', 'half', 'Each half in the colour of its atom', cur === 'half'),
+    ];
+    if (a.el === b.el) out.push(btn('full', 'full', `Whole bond in the colour of ${esc(a.el)}`, cur === 'full'));
+    else {
+      // Which end a plain 'full' (no colorFrom) paints: heteroatom over carbon, else the first atom.
+      const dflt = a.el === 'C' && b.el !== 'C' ? b.id : a.id;
+      const fullFrom = bd.colorFrom === a.id || bd.colorFrom === b.id ? bd.colorFrom : dflt;
+      for (const x of [a, b]) out.push(btn('full', `all ${esc(x.el)}`, `Whole bond in the colour of ${esc(x.el)}`, cur === 'full' && fullFrom === x.id, x.id));
+    }
+    return out.join('');
+  }
+
   /** Menu of a bracket pair: kind, superscript (charge) and subscript (n), delete. */
   private bracketMenu(id: number): void {
     const br = this.mol.brackets.get(id)!;
@@ -1653,15 +1678,19 @@ export class Editor {
       ['wedge', 'Wedge'],
       ['hash', 'Hashed wedge'],
       ['bold', 'Bold'],
-      ['dative', 'Dative →'],
+      ['dative', 'Dative (donor → acceptor)'],
       ['dashed', 'Dashed'],
       ['dotted', 'Dotted'],
     ];
+    // The same pictograms as the bond buttons of the tool bar; the current type is marked.
+    const current: BondTool =
+      bd.kind !== 'covalent' ? (bd.kind as BondTool) : bd.stereo === 'wedge' || bd.stereo === 'hash' || bd.stereo === 'bold' ? bd.stereo : bd.order === 3 ? 'triple' : bd.order === 2 ? 'double' : 'single';
+    const icon = (k: string, l: string) => document.querySelector(`[data-bond="${k}"]`)?.innerHTML ?? esc(l);
     this.menu.innerHTML =
-      `<div class="row" style="flex-wrap:wrap">${items.map(([k, l]) => `<button data-b="${k}">${l}</button>`).join('')}</div>` +
+      `<div class="grid bond-menu-grid">${items.map(([k, l]) => `<button data-b="${k}" title="${esc(l)}" aria-label="${esc(l)}" class="${k === current ? 'active' : ''}">${icon(k, l)}</button>`).join('')}</div>` +
       `<div class="row"><button data-flip>Flip direction</button><button data-del>Delete bond</button></div>` +
       (this.settings.colors === 'jmol'
-        ? `<div class="row"><span>Colored bond</span>${coloringButtons(this.mol.bonds.get(id)!.colored ?? 'auto', true)}</div>`
+        ? `<div class="row"><span>Colored bond</span>${this.bondColorButtons(bd)}</div>`
         : '') +
       (bondRing ? this.ringCircleRow(bondRing) : '');
     if (bondRing) this.bindRingCircle(bondRing);
@@ -1676,6 +1705,7 @@ export class Editor {
       btn.addEventListener('click', () => {
         const b = this.mol.bonds.get(id)!;
         b.colored = btn.dataset.col === 'auto' ? undefined : (btn.dataset.col as BondColoring);
+        b.colorFrom = btn.dataset.from ? Number(btn.dataset.from) : undefined;
         this.commit();
         this.closeMenu();
       }),

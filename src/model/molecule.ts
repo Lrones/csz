@@ -64,6 +64,8 @@ export interface Bond {
   position?: -1 | 0 | 1;
   /** With element colours: overrides the atoms' colorBonds setting for this bond. */
   colored?: BondColoring;
+  /** With colored 'full': the atom (one of a, b) whose colour the whole bond takes. */
+  colorFrom?: number;
   /**
    * Per-ring override of the aromatic circle, set on every bond of the ring: true = circle,
    * false = Kekulé double bonds, unset = follow the global "Aromatic circles" option.
@@ -145,7 +147,7 @@ export class Molecule {
     }
     for (const b of other.bonds.values()) {
       const id = this.newId();
-      this.bonds.set(id, { ...b, id, a: map.get(b.a)!, b: map.get(b.b)! });
+      this.bonds.set(id, { ...b, id, a: map.get(b.a)!, b: map.get(b.b)!, ...(b.colorFrom !== undefined ? { colorFrom: map.get(b.colorFrom) } : {}) });
     }
     for (const h of other.haptics.values()) this.addHaptic(map.get(h.metal)!, h.atoms.map((x) => map.get(x)!));
     for (const b of other.brackets.values()) {

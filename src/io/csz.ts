@@ -52,6 +52,7 @@ function bondOut(b: Bond): Bond {
   if (b.position !== undefined && out.order === 2) out.position = b.position;
   const col = coloring(b.colored);
   if (col !== undefined) out.colored = col;
+  if (col === 'full' && (b.colorFrom === b.a || b.colorFrom === b.b)) out.colorFrom = b.colorFrom;
   if (typeof b.aroCircle === 'boolean') out.aroCircle = b.aroCircle;
   return out;
 }

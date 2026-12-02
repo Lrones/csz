@@ -312,6 +312,14 @@ function color(ctx: Ctx, atom: Atom): string {
  * can colour its bond halves (colorBonds), and a bond can override that (colored).
  */
 function bondColor(ctx: Ctx, atom: Atom, bond?: Bond, other?: Atom): string {
+  if (bond?.colored === 'full' && other) {
+    // The bond itself asks for one colour: the chosen end, else a heteroatom over carbon,
+    // else the first atom of the bond.
+    const a = ctx.mol.atom(bond.a);
+    const b = ctx.mol.atom(bond.b);
+    const from = bond.colorFrom === b.id ? b : bond.colorFrom === a.id ? a : a.el === 'C' && b.el !== 'C' ? b : a;
+    return color(ctx, from);
+  }
   const mode = (x: Atom) => bond?.colored ?? x.colorBonds ?? ctx.o.bondColoring ?? 'no';
   const own = mode(atom);
   const theirs = other ? mode(other) : 'no';

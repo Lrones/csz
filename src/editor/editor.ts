@@ -1002,7 +1002,8 @@ export class Editor {
 
   /**
    * Colour buttons of the bond menu: "as atoms" (follow the atoms' settings), black, half, and
-   * the whole bond in the colour of one end (one button per end when the elements differ).
+   * the whole bond in the colour of one end (one button per coloured end when the elements
+   * differ). Options that would look the same are offered only once.
    */
   private bondColorButtons(bd: { a: number; b: number; colored?: BondColoring; colorFrom?: number; color?: string }): string {
     const a = this.mol.atom(bd.a);
@@ -1013,20 +1014,24 @@ export class Editor {
       `<button data-col="${col}"${from !== undefined ? ` data-from="${from}"` : ''} class="icon-only${active ? ' active' : ''}" title="${title}" aria-label="${title}">${icon}</button>`;
     const ca = elementColor(a.el, 'jmol');
     const cb = elementColor(b.el, 'jmol');
+    // Which end a plain 'full' (no colorFrom) paints: heteroatom over carbon, else the first atom.
+    const dflt = a.el === 'C' && b.el !== 'C' ? b.id : a.id;
+    const fullFrom = bd.colorFrom === a.id || bd.colorFrom === b.id ? bd.colorFrom : dflt;
+    // "Whole bond in the colour of a black atom" looks exactly like "Black", so it is offered
+    // only once, as "Black", which is then also marked for such a setting.
+    const fullBlack = cur === 'full' && ca.toLowerCase() !== cb.toLowerCase() && isBlack(elementColor(this.mol.atom(fullFrom).el, 'jmol'));
     const out = [
       btn('auto', colorBondIcon(ca, cb, true), 'As atoms: follow the colour settings of the two atoms (atom menu, or the Bonds setting at the top)', cur === 'auto'),
-      btn('no', colorBondIcon('#000', '#000'), 'Black', cur === 'no'),
+      btn('no', colorBondIcon('#000', '#000'), 'Black', cur === 'no' || fullBlack),
     ];
     // Same colour at both ends: half and "all A / all B" would look alike, so one "coloured" button.
     if (ca.toLowerCase() === cb.toLowerCase()) {
       if (!isBlack(ca)) out.push(btn('full', colorBondIcon(ca, ca), 'Coloured: whole bond in the atoms\' colour', cur === 'full' || cur === 'half'));
     } else {
       out.push(btn('half', colorBondIcon(ca, cb), 'Half: each half in the colour of its atom', cur === 'half'));
-      // Which end a plain 'full' (no colorFrom) paints: heteroatom over carbon, else the first atom.
-      const dflt = a.el === 'C' && b.el !== 'C' ? b.id : a.id;
-      const fullFrom = bd.colorFrom === a.id || bd.colorFrom === b.id ? bd.colorFrom : dflt;
       for (const x of [a, b]) {
         const c = elementColor(x.el, 'jmol');
+        if (isBlack(c)) continue; // same as "Black"
         out.push(btn('full', colorBondIcon(c, c), `Whole bond in the colour of ${esc(x.el)}`, cur === 'full' && fullFrom === x.id, x.id));
       }
     }

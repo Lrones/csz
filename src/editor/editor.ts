@@ -1940,13 +1940,16 @@ export class Editor {
     const icon = (k: string, l: string) => document.querySelector(`[data-bond="${k}"]`)?.innerHTML ?? esc(l);
     const own = this.bondOwnColorControls(bd);
     this.menu.innerHTML =
+      `<div class="bond-menu"><div class="bond-menu-main">` +
       `<div class="grid bond-menu-grid">${items.map(([k, l]) => `<button data-b="${k}" title="${esc(l)}" aria-label="${esc(l)}" class="${k === current ? 'active' : ''}">${icon(k, l)}</button>`).join('')}</div>` +
-      `<div class="row"><button data-flip class="icon-only" title="Flip direction" aria-label="Flip direction">${FLIP_ICON}</button><button data-del class="icon-only" title="Delete bond" aria-label="Delete bond">${DELETE_BOND_ICON}</button>${own.button}</div>${own.submenu}` +
-      // Both ends black (e.g. C–C): every colour option would look the same, so no colour row,
-      // unless the bond has a colour of its own (the row then resets it).
+      `<div class="row"><button data-flip class="icon-only" title="Flip direction" aria-label="Flip direction">${FLIP_ICON}</button><button data-del class="icon-only" title="Delete bond" aria-label="Delete bond">${DELETE_BOND_ICON}</button>${own.button}</div>${own.submenu}</div>` +
+      // Colours to the right of the bond buttons. Both ends black (e.g. C–C): every colour option
+      // would look the same, so no colour column (the menu is narrower then), unless the bond has
+      // a colour of its own (the column then resets it).
       ((bd.color || (this.settings.colors === 'jmol' && !(isBlack(elementColor(this.mol.atom(bd.a).el, 'jmol')) && isBlack(elementColor(this.mol.atom(bd.b).el, 'jmol')))))
-        ? `<div class="row"><span>Colored bond</span>${this.bondColorButtons(bd)}</div>`
+        ? `<div class="bond-menu-colours"><span>Colours</span><div class="grid">${this.bondColorButtons(bd)}</div></div>`
         : '') +
+      `</div>` +
       (bondRing ? this.ringCircleRow(bondRing) : '');
     if (bondRing) this.bindRingCircle(bondRing);
     this.menu.querySelectorAll<HTMLButtonElement>('[data-b]').forEach((btn) =>

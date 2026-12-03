@@ -1,4 +1,8 @@
 :root {
+  /* The app has a light design only: form controls must not turn dark when the browser or an
+     embedding viewer in dark mode asks for a dark colour scheme (a viewer may set
+     style="color-scheme: dark" on <html>, hence !important). */
+  color-scheme: light !important;
   --bg: #f4f5f7;
   --panel: #ffffff;
   --border: #d9dce1;
@@ -967,4 +971,34 @@ section.collapsed > :not(h3) {
   font: inherit;
   margin: 4px 0;
   resize: vertical;
+}
+
+/* Bond menu: bond buttons on the left, colours on the right, slightly separated. */
+.context-menu:has(> .bond-menu) {
+  min-width: 0;
+}
+.bond-menu {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+.bond-menu .bond-menu-grid {
+  margin-bottom: 0;
+}
+.bond-menu .bond-menu-main > .row {
+  margin-bottom: 0;
+}
+.bond-menu-colours {
+  padding-left: 10px;
+  border-left: 1px solid var(--border);
+}
+.bond-menu-colours > span {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+  margin-bottom: 4px;
+}
+.bond-menu-colours .grid {
+  grid-template-columns: repeat(2, auto);
+  justify-content: start;
 }

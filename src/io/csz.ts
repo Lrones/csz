@@ -1,4 +1,4 @@
-import { BRACKET_KINDS, Molecule, type Atom, type Bond, type BondColoring, type Bracket, type Haptic } from '../model/molecule';
+import { BRACKET_KINDS, Molecule, type Atom, type Bond, type BondColoring, type Bracket, type Haptic, type TextBox } from '../model/molecule';
 
 /**
  * The .csz format: plain JSON, the source of truth for every drawing.
@@ -16,6 +16,8 @@ export interface CszDocument {
     haptics: Haptic[];
     /** Brackets around ions or repeating units (optional). */
     brackets?: Bracket[];
+    /** Free text boxes (optional). */
+    texts?: TextBox[];
   };
   /** Free-form view settings (style, colour scheme...). */
   settings?: Record<string, unknown>;
@@ -65,6 +67,10 @@ function bracketOut(b: Bracket): Bracket {
   return out;
 }
 
+function textOut(t: TextBox): TextBox {
+  return { id: t.id, x: round(t.x), y: round(t.y), text: String(t.text) };
+}
+
 export function toCsz(mol: Molecule, settings?: Record<string, unknown>): CszDocument {
   return {
     format: CSZ_FORMAT,
@@ -74,6 +80,7 @@ export function toCsz(mol: Molecule, settings?: Record<string, unknown>): CszDoc
       bonds: [...mol.bonds.values()].map(bondOut),
       haptics: [...mol.haptics.values()].map((h) => ({ id: h.id, metal: h.metal, atoms: [...h.atoms] })),
       ...(mol.brackets.size ? { brackets: [...mol.brackets.values()].map(bracketOut) } : {}),
+      ...(mol.texts.size ? { texts: [...mol.texts.values()].map(textOut) } : {}),
     },
     ...(settings ? { settings } : {}),
   };
@@ -103,6 +110,10 @@ export function parseCsz(text: string): { molecule: Molecule; settings?: Record<
   for (const b of doc.molecule.brackets ?? []) {
     if (typeof b.id !== 'number' || ![b.x1, b.y1, b.x2, b.y2].every((v) => typeof v === 'number')) throw new Error('Invalid bracket');
     mol.brackets.set(b.id, bracketOut(b));
+  }
+  for (const t of doc.molecule.texts ?? []) {
+    if (typeof t.id !== 'number' || typeof t.x !== 'number' || typeof t.y !== 'number' || typeof t.text !== 'string') throw new Error('Invalid text box');
+    mol.texts.set(t.id, textOut(t));
   }
   mol.syncNextId();
   return { molecule: mol, settings: doc.settings };

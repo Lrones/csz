@@ -106,6 +106,17 @@ export interface Bracket {
   sub?: string;
 }
 
+/**
+ * A free text box (notes, conditions, formula and molar mass...). (x, y) is the top left corner
+ * in model units; lines are separated by "\n". Text may use the label markup _x, ^x, _{..}, ^{..}.
+ */
+export interface TextBox {
+  id: number;
+  x: number;
+  y: number;
+  text: string;
+}
+
 /** Distance from p to the nearer of the two bracket lines (vertical sides). */
 export function bracketDistance(b: Bracket, p: Point): number {
   return Math.min(distToSegment(p, { x: b.x1, y: b.y1 }, { x: b.x1, y: b.y2 }), distToSegment(p, { x: b.x2, y: b.y1 }, { x: b.x2, y: b.y2 }));
@@ -116,6 +127,7 @@ export class Molecule {
   bonds = new Map<number, Bond>();
   haptics = new Map<number, Haptic>();
   brackets = new Map<number, Bracket>();
+  texts = new Map<number, TextBox>();
   private nextId = 1;
 
   newId(): number {
@@ -156,6 +168,10 @@ export class Molecule {
       const id = this.newId();
       this.brackets.set(id, { ...b, id, x1: b.x1 + dx, x2: b.x2 + dx, y1: b.y1 + dy, y2: b.y2 + dy });
     }
+    for (const t of other.texts.values()) {
+      const id = this.newId();
+      this.texts.set(id, { ...t, id, x: t.x + dx, y: t.y + dy });
+    }
     return [...map.values()];
   }
 
@@ -163,6 +179,12 @@ export class Molecule {
     const b: Bracket = { id: this.newId(), kind, x1: Math.min(x1, x2), y1: Math.min(y1, y2), x2: Math.max(x1, x2), y2: Math.max(y1, y2), ...extra };
     this.brackets.set(b.id, b);
     return b;
+  }
+
+  addText(x: number, y: number, text: string): TextBox {
+    const t: TextBox = { id: this.newId(), x, y, text };
+    this.texts.set(t.id, t);
+    return t;
   }
 
   /** Atoms inside a bracket's rectangle. */
@@ -258,6 +280,7 @@ export class Molecule {
     for (const b of this.bonds.values()) m.bonds.set(b.id, { ...b });
     for (const h of this.haptics.values()) m.haptics.set(h.id, { ...h, atoms: [...h.atoms] });
     for (const b of this.brackets.values()) m.brackets.set(b.id, { ...b });
+    for (const t of this.texts.values()) m.texts.set(t.id, { ...t });
     m.nextId = this.nextId;
     return m;
   }
@@ -287,7 +310,7 @@ export class Molecule {
   /** Ensures newly created ids never collide after loading external data. */
   syncNextId(): void {
     let max = 0;
-    for (const map of [this.atoms, this.bonds, this.haptics, this.brackets]) for (const k of map.keys()) max = Math.max(max, k);
+    for (const map of [this.atoms, this.bonds, this.haptics, this.brackets, this.texts]) for (const k of map.keys()) max = Math.max(max, k);
     this.nextId = max + 1;
   }
 

@@ -1,9 +1,9 @@
 import { analyse, cleanStructure, isRDKitLoaded, loadRDKit } from '../chem/rdkit';
 import { parseCsz, serializeCsz } from '../io/csz';
-import { formula, implicitHydrogens } from '../model/chemistry';
+import { formula, formulaMarkup, implicitHydrogens } from '../model/chemistry';
 import { ABBREVIATIONS, abbreviation, attachmentElement, findAbbreviation } from '../model/abbreviations';
 import { defaultHighlight, elementColor, isElementSymbol } from '../model/elements';
-import { Molecule, bracketDistance, dist, distToSegment, type Atom, type BondColoring, type BondOrder, type Bracket, type BracketKind, type Point } from '../model/molecule';
+import { Molecule, bracketDistance, dist, distToSegment, type Atom, type BondColoring, type BondOrder, type Bracket, type BracketKind, type Point, type TextBox } from '../model/molecule';
 
 /** Escapes text for an HTML attribute or element. */
 function esc(s: string): string {
@@ -39,7 +39,7 @@ function coloringButtons(current: BondColoring, col: string, el: string): string
   ];
   return items.map(([k, icon, t]) => `<button data-col="${k}" class="icon-only${k === current ? ' active' : ''}" title="${esc(t)}" aria-label="${esc(t)}">${icon}</button>`).join('');
 }
-import { aromaticRings, bracketSvg, doubleBondPlacement, hasLabel, renderBody, ringCircleOverride } from '../render/render';
+import { aromaticRings, bounds, bracketSvg, doubleBondPlacement, hasLabel, renderBody, ringCircleOverride, textBoxExtent } from '../render/render';
 import { styleById, type DrawingStyle } from '../render/style';
 import { eraseAlong, eraseAt, removeBondTidy } from './erase';
 import { ElementKeys } from './keys';
@@ -54,13 +54,14 @@ import {
   type BondTool,
 } from './sketch';
 
-export type Tool = 'draw' | 'erase' | 'select' | 'lasso' | 'bracket';
+export type Tool = 'draw' | 'erase' | 'select' | 'lasso' | 'bracket' | 'text';
 export type Template = { kind: 'bond' } | { kind: 'ring'; n: number; aromatic: boolean } | { kind: 'element'; el: string };
 type Hover =
   | { type: 'atom'; id: number }
   | { type: 'bond'; id: number }
   | { type: 'haptic'; id: number }
   | { type: 'bracket'; id: number }
+  | { type: 'text'; id: number }
   | null;
 
 export interface ViewSettings {
@@ -146,7 +147,7 @@ export class Editor {
   private gesture:
     | { mode: 'stroke'; points: Point[] }
     | { mode: 'erase'; last: Point; changed: boolean }
-    | { mode: 'drag'; atoms: number[]; brackets?: number[]; start: Point; last: Point; moved: boolean }
+    | { mode: 'drag'; atoms: number[]; brackets?: number[]; texts?: number[]; editText?: number; start: Point; last: Point; moved: boolean }
     | { mode: 'bracket'; start: Point; end: Point }
     | { mode: 'pan'; last: { x: number; y: number } }
     | { mode: 'select'; points: Point[]; add: boolean }
@@ -161,6 +162,10 @@ export class Editor {
   private longPress: { start: { x: number; y: number }; timer: number } | null = null;
   /** Selected atoms (select / lasso tools); a bond counts as selected when both its atoms are. */
   selection = new Set<number>();
+  /** Selected text boxes (they move and are deleted with the selected atoms). */
+  textSelection = new Set<number>();
+  /** Called when the context menu closes (a text box being edited is committed then). */
+  private onMenuClose: (() => void) | null = null;
   /** Last press with the select/lasso tool, to recognise a double click or double tap. */
   private lastSelectTap: { time: number; x: number; y: number } | null = null;
   /** Mouse position over the drawing (model units), for keyboard paste. */
@@ -485,8 +490,12 @@ export class Editor {
       const br = this.mol.brackets.get(h.id)!;
       const line = (x: number) => `<line x1="${x * bl}" y1="${br.y1 * bl}" x2="${x * bl}" y2="${br.y2 * bl}" stroke="#dbe6fe" stroke-width="${0.25 * bl}" stroke-linecap="round"/>`;
       under = line(br.x1) + line(br.x2);
+    } else if (h?.type === 'text' && this.mol.texts.has(h.id)) {
+      under = this.textRect(this.mol.texts.get(h.id)!, '#dbe6fe');
     }
     for (const id of [...this.selection]) if (!this.mol.atoms.has(id)) this.selection.delete(id);
+    for (const id of [...this.textSelection]) if (!this.mol.texts.has(id)) this.textSelection.delete(id);
+    for (const id of this.textSelection) under = this.textRect(this.mol.texts.get(id)!, '#bfdbfe') + under;
     if (this.selection.size) {
       let sel = '';
       for (const b of this.mol.bonds.values()) {
@@ -615,6 +624,8 @@ export class Editor {
   private hitTest(p: Point): Hover {
     const a = nearestAtom(this.mol, p, 0.32);
     if (a) return { type: 'atom', id: a.id };
+    const t = this.textAt(p);
+    if (t) return { type: 'text', id: t.id };
     // Bonds and η bonds compete: the closer line wins (an η line can run close to ring bonds).
     let best: Hover = null;
     let bestD = 0.18;
@@ -640,6 +651,31 @@ export class Editor {
     return best;
   }
 
+  /** Background mark of a text box (hover, selection) in the overlay. */
+  private textRect(t: TextBox, fill: string): string {
+    const bl = this.style.bondLength;
+    const e = this.textExtent(t);
+    const pad = 0.08;
+    return `<rect x="${(e.x1 - pad) * bl}" y="${(e.y1 - pad) * bl}" width="${(e.x2 - e.x1 + 2 * pad) * bl}" height="${(e.y2 - e.y1 + 2 * pad) * bl}" rx="${0.08 * bl}" fill="${fill}"/>`;
+  }
+
+  /** Extent of a text box in model units. */
+  private textExtent(t: TextBox): { x1: number; y1: number; x2: number; y2: number } {
+    const k = this.style.bondLength;
+    const e = textBoxExtent(t, this.style);
+    return { x1: e.x1 / k, y1: e.y1 / k, x2: e.x2 / k, y2: e.y2 / k };
+  }
+
+  /** The text box under p (topmost first). */
+  private textAt(p: Point): TextBox | null {
+    const pad = 0.1;
+    for (const t of [...this.mol.texts.values()].reverse()) {
+      const e = this.textExtent(t);
+      if (p.x >= e.x1 - pad && p.x <= e.x2 + pad && p.y >= e.y1 - pad && p.y <= e.y2 + pad) return t;
+    }
+    return null;
+  }
+
   private setHover(h: Hover): void {
     const same = h?.type === this.hover?.type && h?.id === this.hover?.id;
     if (same) return;
@@ -661,6 +697,7 @@ export class Editor {
     }
     if (h.type === 'bond') return 'Bond · 1/2/3 order, W wedge, H hash, B bold, D dative, - dashed, . dotted, F flip, Del delete';
     if (h.type === 'bracket') return 'Brackets · drag to move, right-click for charge or n, Del delete';
+    if (h.type === 'text') return 'Text · drag to move, click with the text tool or right-click to edit, Del delete';
     return 'η bond · Del delete, right-click for more';
   }
 
@@ -703,6 +740,33 @@ export class Editor {
       this.gesture = { mode: 'pan', last: { x: e.clientX, y: e.clientY } };
       return;
     }
+    if (this.hover?.type === 'text' && this.tool !== 'erase') {
+      // A text box is moved by dragging it (any tool but the eraser); a click with the text
+      // tool edits it. A selected text box moves with the whole selection.
+      const id = this.hover.id;
+      const withSel = this.textSelection.has(id);
+      this.gesture = {
+        mode: 'drag',
+        atoms: withSel ? [...this.selection] : [],
+        brackets: withSel ? this.bracketsOfSelection() : [],
+        texts: withSel ? [...this.textSelection] : [id],
+        editText: this.tool === 'text' ? id : undefined,
+        start: p,
+        last: p,
+        moved: false,
+      };
+      return;
+    }
+    if (this.tool === 'text') {
+      // A new text box: the click marks the start of its first line.
+      const t = this.mol.addText(p.x, p.y - (this.style.fontSize * 0.6) / this.style.bondLength, '');
+      this.gesture = null;
+      this.render();
+      // Opened after this press has finished (a press outside an open menu closes it).
+      const [cx, cy] = [e.clientX, e.clientY];
+      window.setTimeout(() => this.openTextMenu(t.id, cx, cy, true), 0);
+      return;
+    }
     if (this.tool === 'bracket' && this.hover?.type !== 'bracket') {
       this.gesture = { mode: 'bracket', start: p, end: p };
       return;
@@ -743,14 +807,8 @@ export class Editor {
           this.renderOverlay();
           this.emitChange();
         }
-        // Brackets around a fully selected part move with it.
-        const brackets = [...this.mol.brackets.values()]
-          .filter((br) => {
-            const inside = this.mol.atomsInBracket(br);
-            return inside.length > 0 && inside.every((id) => this.selection.has(id));
-          })
-          .map((br) => br.id);
-        this.gesture = { mode: 'drag', atoms: [...this.selection], brackets, start: p, last: p, moved: false };
+        // Brackets around a fully selected part, and selected text boxes, move with it.
+        this.gesture = { mode: 'drag', atoms: [...this.selection], brackets: this.bracketsOfSelection(), texts: [...this.textSelection], start: p, last: p, moved: false };
         // Holding still on the selection turns the press into a rotation about this atom/bond.
         const pivot =
           h!.type === 'atom'
@@ -834,6 +892,12 @@ export class Editor {
         br.y1 += p.y - g.last.y;
         br.y2 += p.y - g.last.y;
       }
+      for (const id of g.texts ?? []) {
+        const t = this.mol.texts.get(id);
+        if (!t) continue;
+        t.x += p.x - g.last.x;
+        t.y += p.y - g.last.y;
+      }
       g.last = p;
       g.moved = true;
       this.render();
@@ -908,6 +972,7 @@ export class Editor {
     }
     if (g.mode === 'drag') {
       if (g.moved) this.commit();
+      else if (g.editText !== undefined) this.openTextMenu(g.editText, e.clientX, e.clientY);
       return;
     }
     if (g.mode === 'pan') return;
@@ -1060,6 +1125,98 @@ export class Editor {
       button: `<button data-bond-color-menu class="icon-only color-wheel${active}" title="Colour of its own for this bond" aria-label="Bond colour" aria-expanded="false">${COLOR_WHEEL_ICON}</button>`,
       submenu: `<div class="row bond-color-sub" hidden><span>Colour</span>${swatches}<label class="icon-only color-wheel" title="Other colour…" aria-label="Other colour">${COLOR_WHEEL_ICON}${picker}</label></div>`,
     };
+  }
+
+  /** Brackets around a fully selected part (they move with the selection). */
+  private bracketsOfSelection(): number[] {
+    return [...this.mol.brackets.values()]
+      .filter((br) => {
+        const inside = this.mol.atomsInBracket(br);
+        return inside.length > 0 && inside.every((id) => this.selection.has(id));
+      })
+      .map((br) => br.id);
+  }
+
+  /** Opens the text editor of a text box at a screen position. */
+  private openTextMenu(id: number, clientX: number, clientY: number, isNew = false): void {
+    const wrap = this.svg.parentElement!.getBoundingClientRect();
+    this.menu.style.left = `${Math.min(clientX - wrap.left + 4, wrap.width - 260)}px`;
+    this.menu.style.top = `${clientY - wrap.top + 16}px`;
+    this.menu.hidden = false;
+    this.textMenu(id, isNew);
+  }
+
+  /**
+   * Text box editor: a text area (Enter = new line, Ctrl+Enter or Esc = done), changes show
+   * live and are committed when the menu closes; an empty text box is removed.
+   */
+  private textMenu(id: number, isNew = false): void {
+    const t = this.mol.texts.get(id)!;
+    const before = t.text;
+    this.menu.innerHTML = `
+      <div class="row"><span>Text</span></div>
+      <textarea data-f="text" rows="3" cols="28" placeholder="Text · _2 subscript, ^+ superscript, _{12} ^{2+}" title="Free text. Markup: _x or _{..} subscript, ^x or ^{..} superscript. Ctrl+Enter or Esc: done">${esc(t.text)}</textarea>
+      <div class="row"><button data-done>Done</button>${isNew ? '' : '<button data-del>Delete text</button>'}</div>`;
+    const area = this.menu.querySelector('textarea')!;
+    area.addEventListener('input', () => {
+      t.text = area.value;
+      this.render();
+    });
+    area.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Escape' || (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey))) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        this.closeMenu();
+      }
+    });
+    this.menu.querySelector('[data-done]')!.addEventListener('click', () => this.closeMenu());
+    this.menu.querySelector('[data-del]')?.addEventListener('click', () => {
+      t.text = '';
+      this.closeMenu();
+    });
+    this.onMenuClose = () => {
+      if (!this.mol.texts.has(id)) return;
+      if (!t.text.trim()) {
+        this.mol.texts.delete(id);
+        this.hover = null;
+        this.commit();
+      } else if (t.text !== before || isNew) this.commit();
+      else this.render();
+    };
+    const focus = () => {
+      area.focus();
+      area.setSelectionRange(area.value.length, area.value.length);
+    };
+    focus();
+    window.setTimeout(focus, 0); // the press on the canvas may still move the focus
+  }
+
+  /**
+   * Inserts the molecular formula and the molar mass as a text box centred below the selected
+   * structure (the whole connected parts of the selection), or below the whole drawing.
+   */
+  insertFormula(): void {
+    let ids: number[];
+    if (this.selection.size) {
+      const set = new Set<number>();
+      for (const id of this.selection) if (!set.has(id)) for (const x of this.connected(id)) set.add(x);
+      ids = [...set];
+    } else ids = [...this.mol.atoms.keys()];
+    if (!ids.length) {
+      this.cb.onStatus?.('Nothing to describe · draw or select a structure first');
+      return;
+    }
+    const part = this.mol.subset(ids);
+    part.brackets.clear();
+    const f = formula(part);
+    const text = `${formulaMarkup(f.parts, f.charge)}\nM = ${f.mw.toFixed(2)} g/mol`;
+    const k = this.style.bondLength;
+    const b = bounds(part, this.style);
+    const t = this.mol.addText(0, (b.y + b.h) / k + 0.25, text);
+    const e = this.textExtent(t);
+    t.x = (b.x + b.w / 2) / k - (e.x2 - e.x1) / 2;
+    this.commit();
+    this.cb.onStatus?.('Formula and molar mass added · drag to move, right-click to edit');
   }
 
   /** Menu of a bracket pair: kind, superscript (charge) and subscript (n), delete. */
@@ -1235,7 +1392,10 @@ export class Editor {
 
   /** Selects the atoms inside the rectangle (select tool) or the lasso path. */
   private finishSelection(pts: Point[], add: boolean): void {
-    if (!add) this.selection.clear();
+    if (!add) {
+      this.selection.clear();
+      this.textSelection.clear();
+    }
     const length = pts.reduce((s, q, i) => (i ? s + dist(pts[i - 1], q) : 0), 0);
     if (length >= 0.15) {
       const inside =
@@ -1246,6 +1406,10 @@ export class Editor {
               return q.x >= Math.min(a.x, b.x) && q.x <= Math.max(a.x, b.x) && q.y >= Math.min(a.y, b.y) && q.y <= Math.max(a.y, b.y);
             };
       for (const a of this.mol.atoms.values()) if (inside(a)) this.selection.add(a.id);
+      for (const t of this.mol.texts.values()) {
+        const ex = this.textExtent(t);
+        if (inside({ x: (ex.x1 + ex.x2) / 2, y: (ex.y1 + ex.y2) / 2 })) this.textSelection.add(t.id);
+      }
     }
     this.renderOverlay();
     this.emitChange();
@@ -1254,13 +1418,15 @@ export class Editor {
 
   selectAll(): void {
     this.selection = new Set(this.mol.atoms.keys());
+    this.textSelection = new Set(this.mol.texts.keys());
     this.renderOverlay();
     this.emitChange();
   }
 
   clearSelection(): void {
-    if (!this.selection.size) return;
+    if (!this.selection.size && !this.textSelection.size) return;
     this.selection.clear();
+    this.textSelection.clear();
     this.renderOverlay();
     this.emitChange();
   }
@@ -1408,6 +1574,7 @@ export class Editor {
     if (h.type === 'atom') this.mol.removeAtom(h.id);
     else if (h.type === 'bond') removeBondTidy(this.mol, h.id);
     else if (h.type === 'bracket') this.mol.brackets.delete(h.id);
+    else if (h.type === 'text') this.mol.texts.delete(h.id);
     else this.mol.removeHaptic(h.id);
     this.hover = null;
     this.commit();
@@ -1444,9 +1611,11 @@ export class Editor {
       return;
     }
     const h = this.hover;
-    if ((e.key === 'Delete' || e.key === 'Backspace') && this.selection.size) {
+    if ((e.key === 'Delete' || e.key === 'Backspace') && (this.selection.size || this.textSelection.size)) {
       for (const id of this.selection) if (this.mol.atoms.has(id)) this.mol.removeAtom(id);
+      for (const id of this.textSelection) this.mol.texts.delete(id);
       this.selection.clear();
+      this.textSelection.clear();
       this.hover = null;
       this.commit();
       e.preventDefault();
@@ -1477,7 +1646,7 @@ export class Editor {
       this.commit();
       return;
     }
-    if (h?.type === 'haptic' || h?.type === 'bracket') return;
+    if (h?.type === 'haptic' || h?.type === 'bracket' || h?.type === 'text') return;
     if (h?.type === 'atom' && (e.key === '+' || e.key === '=' || e.key === '-' || e.key === '0')) {
       const a = this.mol.atom(h.id);
       a.charge = e.key === '0' ? 0 : a.charge + (e.key === '-' ? -1 : 1);
@@ -1543,6 +1712,7 @@ export class Editor {
     this.menu.hidden = false;
     if (!h) this.ringMenu(ring!);
     else if (h.type === 'bracket') this.bracketMenu(h.id);
+    else if (h.type === 'text') this.textMenu(h.id);
     else if (h.type === 'atom') this.atomMenu(h.id);
     else if (h.type === 'bond') this.bondMenu(h.id);
     else this.hapticMenu(h.id);
@@ -1609,6 +1779,9 @@ export class Editor {
   closeMenu(): void {
     this.menu.hidden = true;
     this.menu.innerHTML = '';
+    const done = this.onMenuClose;
+    this.onMenuClose = null;
+    done?.();
   }
 
   private atomMenu(id: number): void {

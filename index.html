@@ -54,10 +54,11 @@
           <h3>Tool</h3>
           <div class="grid">
             <button data-tool="draw" class="active" title="Draw: click, drag or sketch freehand">✎ Draw</button>
-            <button data-tool="erase" title="Erase atoms and bonds">⌫ Erase</button>
             <button data-tool="select" title="Select with a rectangle; drag the selection to move it, Del deletes it">⬚ Select</button>
-            <button data-tool="lasso" title="Select with a freehand lasso; drag the selection to move it, Del deletes it">➰ Lasso</button>
+            <button data-tool="lasso" title="Select with a freehand lasso; drag the selection to move it, Del deletes it"><svg class="tool-icon" viewBox="0 0 16 14" width="15" height="13" aria-hidden="true"><ellipse cx="8" cy="5.5" rx="6.6" ry="4.2" stroke-dasharray="2.4 1.7"/><path d="M4.6 9.2 Q3.4 11.6 6.2 13"/></svg> Lasso</button>
             <button data-tool="bracket" title="Brackets: drag a rectangle, or tap a structure to enclose it. Right-click a bracket for square [ ], round ( ) or curly { }, charge or n. New brackets use the last kind picked.">{([])}<span class="subsup"><sup>+</sup><sub>n</sub></span></button>
+            <button data-tool="text" title="Text box: click where the text should start and type; click a text box to edit it, drag to move it. Markup: _2 subscript, ^+ superscript, _{12} ^{2+}"><span class="text-tool-icon">T</span> Text</button>
+            <button data-cmd="formula" title="Insert the molecular formula and molar mass below the selected structure (or below the whole drawing when nothing is selected)">C<sub>x</sub>H<sub>y</sub></button>
             <button data-cmd="clean" class="wide" title="Clean structure: standard bond lengths and angles for the selection, or everything when nothing is selected (Shift+C)">✧ Clean structure</button>
           </div>
         </section>

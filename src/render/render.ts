@@ -2,7 +2,7 @@ import { implicitHydrogens, isOverValent, lonePairCount } from '../model/chemist
 import { abbreviation, isParsed } from '../model/abbreviations';
 import { markupSegs, type Seg } from '../model/label-parser';
 import { elementColor, isMetal } from '../model/elements';
-import type { Atom, Bond, BondColoring, Bracket, Molecule, Point } from '../model/molecule';
+import type { Atom, Bond, BondColoring, Bracket, Molecule, Point, TextBox } from '../model/molecule';
 import type { DrawingStyle } from './style';
 
 export interface RenderOptions {
@@ -919,6 +919,7 @@ export function renderBody(mol: Molecule, o: RenderOptions): string {
   for (const a of mol.atoms.values()) drawElectrons(ctx, a);
   drawAnnotations(ctx);
   for (const br of mol.brackets.values()) drawBracket(ctx, br);
+  for (const t of mol.texts.values()) ctx.out.push(textBoxSvg(t, o.style));
   return ctx.out.join('\n');
 }
 
@@ -970,6 +971,34 @@ export function bracketSvg(b: Bracket, style: DrawingStyle, color = '#000'): str
   return out.join('');
 }
 
+/** Line height of text boxes, as a multiple of the font size. */
+const TEXT_LINE = 1.25;
+
+/** Extent of a text box in pt (top left corner, width, height). */
+export function textBoxExtent(t: TextBox, style: DrawingStyle): { x1: number; y1: number; x2: number; y2: number } {
+  const fs = style.fontSize;
+  const lines = t.text.split('\n');
+  const w = Math.max(fs * 0.3, ...lines.map((l) => layoutSegs(markupSegs(l), fs).width));
+  const x1 = t.x * style.bondLength;
+  const y1 = t.y * style.bondLength;
+  return { x1, y1, x2: x1 + w, y2: y1 + lines.length * fs * TEXT_LINE };
+}
+
+/** A free text box: one <text> per line, label markup for sub- and superscripts. */
+export function textBoxSvg(t: TextBox, style: DrawingStyle, color = '#000'): string {
+  const fs = style.fontSize;
+  const x = t.x * style.bondLength;
+  const y = t.y * style.bondLength;
+  return t.text
+    .split('\n')
+    .map((line, i) => {
+      if (!line) return '';
+      const g = layoutSegs(markupSegs(line), fs);
+      return `<text x="${fmt(x)}" y="${fmt(y + fs * (i * TEXT_LINE + 0.95))}" font-size="${fmt(fs)}" font-family="${style.fontFamily}" fill="${color}" xml:space="preserve">${segTspans(g.runs, fs)}</text>`;
+    })
+    .join('');
+}
+
 function drawBracket(ctx: Ctx, b: Bracket): void {
   ctx.out.push(bracketSvg(b, ctx.o.style));
 }
@@ -1012,7 +1041,7 @@ function dist(a: { x: number; y: number }, b: { x: number; y: number }): number 
 
 /** Bounding box of the drawing in pt. */
 export function bounds(mol: Molecule, style: DrawingStyle): { x: number; y: number; w: number; h: number } {
-  if (mol.atoms.size === 0 && mol.brackets.size === 0) return { x: 0, y: 0, w: 0, h: 0 };
+  if (mol.atoms.size === 0 && mol.brackets.size === 0 && mol.texts.size === 0) return { x: 0, y: 0, w: 0, h: 0 };
   let minX = Infinity;
   let minY = Infinity;
   let maxX = -Infinity;
@@ -1024,6 +1053,13 @@ export function bounds(mol: Molecule, style: DrawingStyle): { x: number; y: numb
     maxX = Math.max(maxX, b.x2 * k + textW + style.lineWidth * 3);
     minY = Math.min(minY, b.y1 * k - style.fontSize * 0.5);
     maxY = Math.max(maxY, b.y2 * k + style.fontSize * 0.6);
+  }
+  for (const t of mol.texts.values()) {
+    const e = textBoxExtent(t, style);
+    minX = Math.min(minX, e.x1);
+    maxX = Math.max(maxX, e.x2);
+    minY = Math.min(minY, e.y1);
+    maxY = Math.max(maxY, e.y2);
   }
   for (const a of mol.atoms.values()) {
     const x = a.x * style.bondLength;

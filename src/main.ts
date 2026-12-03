@@ -582,6 +582,7 @@ const commands: Record<string, () => void> = {
     );
     download('structure.svg', svg, 'image/svg+xml');
   },
+  formula: () => editor.insertFormula(),
   // Group abbreviations are written out in full (needs RDKit for their layout).
   'export-mol': async () =>
     download('structure.mol', toMolfileV3000(await expandAbbreviations(editor.mol), 'CSZ export'), 'chemical/x-mdl-molfile'),

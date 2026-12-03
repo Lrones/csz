@@ -128,6 +128,18 @@ export function formula(mol: Molecule): FormulaResult {
   return { formula: text, parts, charge, mw, exactMass: exact - charge * ELECTRON_MASS };
 }
 
+/** Hill formula in label markup: C_{9}H_{8}O_{4}, isotopes as ^{13}C, charge as ^{2+}. */
+export function formulaMarkup(parts: [string, number][], charge: number): string {
+  const body = parts
+    .map(([k, n]) => {
+      const m = /^\^(\d+)(.+)$/.exec(k);
+      return (m ? `^{${m[1]}}${m[2]}` : k) + (n > 1 ? `_{${n}}` : '');
+    })
+    .join('');
+  const q = charge ? `^{${Math.abs(charge) > 1 ? Math.abs(charge) : ''}${charge > 0 ? '+' : '−'}}` : '';
+  return body + q;
+}
+
 /** Valence electrons of main-group elements that can carry lone pairs. */
 const VALENCE_ELECTRONS: Record<string, number> = {
   B: 3, Al: 3, Ga: 3, In: 3, Tl: 3,

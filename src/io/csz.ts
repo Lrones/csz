@@ -40,7 +40,6 @@ function atomOut(a: Atom): Atom {
   if (a.partial !== undefined) out.partial = a.partial;
   if (a.radical) out.radical = a.radical;
   if (a.lonePairs !== undefined) out.lonePairs = a.lonePairs;
-  if (Number.isInteger(a.lonePairCount) && a.lonePairCount! >= 0 && a.lonePairCount! <= 4) out.lonePairCount = a.lonePairCount;
   if (a.showLabel && a.el === 'C') out.showLabel = true;
   if (a.hCount !== undefined) out.hCount = a.hCount;
   if (a.colorH) out.colorH = true;

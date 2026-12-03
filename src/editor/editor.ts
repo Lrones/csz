@@ -1,6 +1,6 @@
 import { analyse, cleanStructure, isRDKitLoaded, loadRDKit } from '../chem/rdkit';
 import { parseCsz, serializeCsz } from '../io/csz';
-import { formula, formulaMarkup, implicitHydrogens } from '../model/chemistry';
+import { formula, formulaMarkup, implicitHydrogens, lonePairCount } from '../model/chemistry';
 import { ABBREVIATIONS, abbreviation, attachmentElement, findAbbreviation } from '../model/abbreviations';
 import { defaultHighlight, elementColor, isElementSymbol } from '../model/elements';
 import { Molecule, bracketDistance, dist, distToSegment, type Atom, type BondColoring, type BondOrder, type Bracket, type BracketKind, type Point, type TextBox } from '../model/molecule';
@@ -1811,6 +1811,11 @@ export class Editor {
           return `<button data-lp="${k}" class="${cur === k ? 'active' : ''}">${l}</button>`;
         })
         .join('')}</div>
+      ${
+        lonePairCount(this.mol, a) || a.lonePairCount !== undefined
+          ? `<div class="row"><span>Number</span><button data-lpn="-1" title="One lone pair less">−</button><b title="${a.lonePairCount === undefined ? 'From the valence electrons' : 'Set by hand'}">${a.lonePairCount ?? lonePairCount(this.mol, a)}</b><button data-lpn="1" title="One lone pair more">+</button><button data-lpn="auto" class="${a.lonePairCount === undefined ? 'active' : ''}" title="Number from the valence electrons, bonds and charge">auto</button></div>`
+          : `<div class="row"><span>Number</span><b>0</b><button data-lpn="1" title="Draw a lone pair anyway">+</button></div>`
+      }
       <div class="row"><span>Isotope</span><input data-f="iso" type="number" min="1" max="300" placeholder="natural" value="${a.isotope ?? ''}"/></div>
       <div class="row"><span>H count</span><input data-f="h" type="number" min="0" max="4" placeholder="auto" value="${a.hCount ?? ''}"/>${
         this.settings.colors === 'jmol'
@@ -1843,6 +1848,18 @@ export class Editor {
       btn.addEventListener('click', () => {
         const n = Number(btn.dataset.rad);
         a.radical = n === 1 || n === 2 ? n : undefined;
+        this.commit();
+        this.closeMenu();
+      }),
+    );
+    this.menu.querySelectorAll<HTMLButtonElement>('[data-lpn]').forEach((btn) =>
+      btn.addEventListener('click', () => {
+        const v = btn.dataset.lpn!;
+        if (v === 'auto') a.lonePairCount = undefined;
+        else {
+          a.lonePairCount = Math.max(0, Math.min(4, (a.lonePairCount ?? lonePairCount(this.mol, a)) + Number(v)));
+          if (a.lonePairs === false) a.lonePairs = undefined; // a number set by hand is meant to be seen
+        }
         this.commit();
         this.closeMenu();
       }),

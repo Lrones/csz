@@ -4,7 +4,7 @@ import { fromMolfileV3000, toMolfileV3000 } from '../src/io/molfile';
 import { addRing } from '../src/editor/sketch';
 import { formula, implicitHydrogens, lonePairCount } from '../src/model/chemistry';
 import { Molecule } from '../src/model/molecule';
-import { aromaticRings, chargeSeparated, electronAngles, renderBody, ringEllipse } from '../src/render/render';
+import { aromaticRings, chargeSeparated, electronSlots, renderBody, ringEllipse } from '../src/render/render';
 import { ferrocene } from '../src/examples';
 import { STYLES } from '../src/render/style';
 
@@ -90,18 +90,43 @@ describe('aromatic circles', () => {
 
 describe('lone pair placement', () => {
   const deg = (a: number[]) => a.map((x) => Math.round(((((x * 180) / Math.PI) % 360) + 360) % 360));
-  it('places the two pairs of a carbonyl O at 120° to the bond', () => {
-    expect(deg(electronAngles([Math.PI / 2], 2))).toEqual([210, 330]);
+  const rad = (d: number) => (d * Math.PI) / 180;
+  it('puts the two pairs of a carbonyl O (bond down) left and right, like :O:', () => {
+    expect(deg(electronSlots([rad(90)], 2))).toEqual([0, 180]);
   });
-  it('spreads three pairs of a terminal halogen at 90° steps', () => {
-    expect(deg(electronAngles([0], 3))).toEqual([90, 180, 270]);
+  it('puts the three pairs of a terminal halogen on the three free sides', () => {
+    expect(deg(electronSlots([0], 3))).toEqual([270, 90, 180]);
   });
-  it('puts both pairs of an ether O into the big gap, evenly', () => {
-    const a = deg(electronAngles([(150 * Math.PI) / 180, (30 * Math.PI) / 180], 2));
-    expect(a).toEqual([230, 310]);
+  it('keeps the pairs of an ether O off the sides crowded by its bonds', () => {
+    expect(deg(electronSlots([rad(150), rad(30)], 2))).toEqual([270, 90]);
   });
-  it('spreads pairs evenly around a free ion', () => {
-    expect(deg(electronAngles([], 4))).toEqual([270, 0, 90, 180]);
+  it('uses all four sides around a free ion', () => {
+    expect(deg(electronSlots([], 4))).toEqual([270, 0, 90, 180]);
+  });
+  it('uses a corner only when the sides are taken', () => {
+    expect(deg(electronSlots([0, rad(90), rad(180), rad(270)], 1))).toHaveLength(1);
+    expect(deg(electronSlots([0, rad(90), rad(180), rad(270)], 1))[0] % 90).toBe(45);
+  });
+});
+
+describe('lone pair drawing', () => {
+  it('draws each pair as two dots at a fixed spacing, parallel to the side of the label', () => {
+    const m = new Molecule();
+    m.addAtom('O', 0, 0);
+    const dots = [...render(m, { lonePairs: 'dots' }).matchAll(/<circle cx="([-\d.]+)" cy="([-\d.]+)"[^>]*fill="#000"/g)].map((x) => [Number(x[1]), Number(x[2])]);
+    expect(dots).toHaveLength(4);
+    const spacing = (i: number) => Math.hypot(dots[i][0] - dots[i + 1][0], dots[i][1] - dots[i + 1][1]);
+    expect(spacing(0)).toBeCloseTo(spacing(2), 6);
+    // Top pair horizontal, bottom pair horizontal (water as a free atom: four sides).
+    expect(dots[0][1]).toBeCloseTo(dots[1][1], 6);
+  });
+  it('can show a chosen number of lone pairs on an atom, kept in .csz', () => {
+    const m = new Molecule();
+    const o = m.addAtom('O', 0, 0, { lonePairCount: 1 });
+    expect(render(m).match(/<circle[^>]*fill="#000"/g)).toHaveLength(2);
+    expect(parseCsz(serializeCsz(m)).molecule.atom(o.id).lonePairCount).toBe(1);
+    o.lonePairs = false; // hide wins
+    expect(render(m)).not.toMatch(/<circle[^>]*fill="#000"/);
   });
 });
 

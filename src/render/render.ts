@@ -701,42 +701,59 @@ function drawLabel(ctx: Ctx, atom: Atom): void {
 }
 
 /**
- * Lone pairs and unpaired electrons around an atom, placed in the free directions: away from
- * bonds, from the H of the label and from the charge at the upper right.
+ * Positions for n electron items (lone pairs, unpaired electrons) around an atom label, as
+ * screen angles (y down): the four sides of the label (top, right, bottom, left) are used
+ * first, the four corners only when the sides are crowded by bonds, H or charge. Among all
+ * choices the one whose closest item is farthest from the taken directions wins, then the
+ * one with the items farthest apart. Returned in the order top, right, bottom, left
+ * (corners in between), so that a set is drawn the same way every time.
  */
-/**
- * Symmetric directions for n electron items around an atom: the items go into
- * the free gaps between the taken directions, each gap split evenly, so that
- * e.g. the two lone pairs of a carbonyl O sit at 120° to the bond.
- */
-export function electronAngles(taken: number[], n: number): number[] {
-  if (n === 0) return [];
+export function electronSlots(taken: number[], n: number): number[] {
+  if (n <= 0) return [];
   const TAU = Math.PI * 2;
-  if (!taken.length) return Array.from({ length: n }, (_, i) => -Math.PI / 2 + (i * TAU) / n);
+  const deg = Math.PI / 180;
+  const CORNER_WEIGHT = 0.6;
   const norm = (a: number) => ((a % TAU) + TAU) % TAU;
-  const t = taken.map(norm).sort((a, b) => a - b);
-  const gaps = t.map((a, i) => ({ start: a, size: i + 1 < t.length ? t[i + 1] - a : t[0] + TAU - a, count: 0 }));
-  for (let k = 0; k < n; k++) {
-    let best = gaps[0];
-    for (const g of gaps) {
-      const d = g.size / (g.count + 1) - best.size / (best.count + 1);
-      // Near ties go to the larger gap, so pairs stay together on the open side.
-      const tie = 0.25;
-      if (g.size > best.size + 1e-6 ? d > -tie : d > tie) best = g;
+  const sep = (a: number, b: number) => {
+    const d = Math.abs(norm(a) - norm(b));
+    return Math.min(d, TAU - d);
+  };
+  // top, top right, right, bottom right, bottom, bottom left, left, top left
+  const slots = [-90, -45, 0, 45, 90, 135, 180, 225].map((d) => d * deg);
+  const corner = (k: number) => k % 2 === 1;
+  // A corner counts as less free than it is, so that the sides are preferred.
+  const eff = slots.map((a, k) => (taken.length ? Math.min(...taken.map((t) => sep(a, t))) : Math.PI) * (corner(k) ? CORNER_WEIGHT : 1));
+  if (n >= slots.length) return slots.slice();
+  let best: { set: number[]; key: number[] } | null = null;
+  const pick = (start: number, set: number[]) => {
+    if (set.length === n) {
+      const minEff = Math.min(...set.map((k) => eff[k]));
+      let minSep = Math.PI;
+      for (let x = 0; x < set.length; x++) for (let y = x + 1; y < set.length; y++) minSep = Math.min(minSep, sep(slots[set[x]], slots[set[y]]));
+      const sides = set.filter((k) => !corner(k)).length;
+      // Compared in 5° steps, so that tiny differences do not beat a nicer layout.
+      const key = [Math.round(minEff / (5 * deg)), Math.round(minSep / (5 * deg)), sides, set.reduce((sum, k) => sum + eff[k], 0)];
+      const i = best ? key.findIndex((v, j) => v !== best!.key[j]) : -1;
+      if (!best || (i >= 0 && key[i] > best.key[i])) best = { set: [...set], key };
+      return;
     }
-    best.count++;
-  }
-  const out: number[] = [];
-  for (const g of gaps) for (let k = 1; k <= g.count; k++) out.push(g.start + (g.size * k) / (g.count + 1));
-  return out;
+    for (let k = start; k < slots.length; k++) pick(k + 1, [...set, k]);
+  };
+  pick(0, []);
+  return best!.set.map((k) => slots[k]);
 }
 
+/**
+ * Lone pairs and unpaired electrons around an atom, at the sides of its label (see
+ * electronSlots). A lone pair is always two dots at a fixed spacing, like a colon set
+ * parallel to the side of the label, or a short bar; an unpaired electron is one dot.
+ */
 function drawElectrons(ctx: Ctx, atom: Atom): void {
   const { mol, o } = ctx;
   const s = o.style;
   const mode = o.lonePairs ?? 'off';
-  const showPairs = atom.lonePairs ?? mode !== 'off';
-  const pairs = showPairs ? lonePairCount(mol, atom) : 0;
+  const showPairs = atom.lonePairs ?? (mode !== 'off' || atom.lonePairCount !== undefined);
+  const pairs = showPairs ? (atom.lonePairCount ?? lonePairCount(mol, atom)) : 0;
   const singles = atom.radical ?? 0;
   if (!pairs && !singles) return;
   const p = ctx.pos(atom);
@@ -752,28 +769,34 @@ function drawElectrons(ctx: Ctx, atom: Atom): void {
   if (labelled && implicitHydrogens(mol, atom) > 0) {
     taken.push({ right: 0, left: Math.PI, up: -Math.PI / 2, down: Math.PI / 2 }[hSide(mol, atom)]);
   }
-  // The charge sits upper right; with no bonds the even layout already leaves that free.
-  if (atom.charge && taken.length) taken.push(-Math.PI / 4);
+  // The charge sits upper right.
+  if (atom.charge) taken.push(-Math.PI / 4);
   const items: ('pair' | 'single')[] = [...Array(singles).fill('single'), ...Array(pairs).fill('pair')];
-  const angles = electronAngles(taken, items.length);
+  const angles = electronSlots(taken, items.length);
+  // Fixed sizes, relative to the font size: distance from the label, spacing of the two dots.
+  const box = labelled ? { hw: textWidth(atom.el, fs) / 2, hh: fs * 0.36 } : { hw: s.lineWidth, hh: s.lineWidth };
+  const away = fs * 0.17;
+  const half = fs * 0.12; // half the distance between the two dots of a pair
+  const dot = Math.max(s.lineWidth * 0.9, fs * 0.05);
   items.forEach((item, idx) => {
-    const best = angles[idx];
-    const ux = Math.cos(best);
-    const uy = Math.sin(best);
-    // Outside the symbol box (wider than high), or close to a bare vertex.
-    const box = labelled ? { hw: textWidth(atom.el, fs) / 2, hh: fs * 0.36 } : { hw: s.lineWidth, hh: s.lineWidth };
-    const t = Math.min(Math.abs(ux) > 1e-6 ? box.hw / Math.abs(ux) : Infinity, Math.abs(uy) > 1e-6 ? box.hh / Math.abs(uy) : Infinity);
-    const r = t + fs * 0.2;
-    const c = { x: p.x + ux * r, y: p.y + uy * r };
-    const dot = s.lineWidth * 0.95;
-    const gap = fs * 0.14;
+    const a = angles[idx];
+    const ux = Math.round(Math.cos(a) * 1e6) / 1e6;
+    const uy = Math.round(Math.sin(a) * 1e6) / 1e6;
+    const side = Math.abs(ux) < 1e-6 || Math.abs(uy) < 1e-6;
+    // Centre: beside the middle of a side of the label box, or off a corner.
+    const c = side
+      ? { x: p.x + ux * (box.hw + away), y: p.y + uy * (box.hh + away) }
+      : { x: p.x + Math.sign(ux) * (box.hw + away * 0.6), y: p.y + Math.sign(uy) * (box.hh + away * 0.6) };
+    // The pair lies along the side (or across the corner direction).
+    const tx = -uy;
+    const ty = ux;
     if (item === 'single' || mode !== 'bar') {
-      const offsets = item === 'single' ? [0] : [-gap, gap];
-      for (const k of offsets) ctx.out.push(`<circle cx="${fmt(c.x - uy * k)}" cy="${fmt(c.y + ux * k)}" r="${fmt(dot)}" fill="#000"/>`);
+      const offsets = item === 'single' ? [0] : [-half, half];
+      for (const k of offsets) ctx.out.push(`<circle cx="${fmt(c.x + tx * k)}" cy="${fmt(c.y + ty * k)}" r="${fmt(dot)}" fill="#000"/>`);
     } else {
-      const half = fs * 0.24;
+      const len = fs * 0.24;
       ctx.out.push(
-        `<line x1="${fmt(c.x - uy * half)}" y1="${fmt(c.y + ux * half)}" x2="${fmt(c.x + uy * half)}" y2="${fmt(c.y - ux * half)}" stroke="#000" stroke-width="${fmt(s.lineWidth)}" stroke-linecap="round"/>`,
+        `<line x1="${fmt(c.x - tx * len)}" y1="${fmt(c.y - ty * len)}" x2="${fmt(c.x + tx * len)}" y2="${fmt(c.y + ty * len)}" stroke="#000" stroke-width="${fmt(s.lineWidth)}" stroke-linecap="round"/>`,
       );
     }
   });

@@ -3,6 +3,7 @@ import { abbreviation, isParsed } from '../model/abbreviations';
 import { markupSegs, type Seg } from '../model/label-parser';
 import { elementColor, isMetal } from '../model/elements';
 import type { Atom, Bond, BondColoring, Bracket, Molecule, Point, TextBox } from '../model/molecule';
+import { measureText } from './fonts';
 import { STYLES, type DrawingStyle } from './style';
 
 export interface RenderOptions {
@@ -49,14 +50,7 @@ const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replac
 
 /** Approximate advance widths (fraction of font size) for Arial/Helvetica. */
 function textWidth(s: string, size: number): number {
-  let w = 0;
-  for (const ch of s) {
-    if (/[A-Z]/.test(ch)) w += ch === 'I' ? 0.28 : ch === 'M' || ch === 'W' ? 0.83 : 0.68;
-    else if (/[a-z]/.test(ch)) w += /[il]/.test(ch) ? 0.23 : ch === 'm' ? 0.83 : ch === 'r' ? 0.34 : 0.53;
-    else if (/[0-9]/.test(ch)) w += 0.56;
-    else w += 0.58;
-  }
-  return w * size;
+  return measureText(cur.fontFamily, s, size);
 }
 
 /**

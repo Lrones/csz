@@ -1,0 +1,133 @@
+import { builtinFont, fontFaces, glyphOf } from './fonts';
+
+/**
+ * Turns the text of a rendered CSZ drawing into outlines (filled paths) drawn with the built-in
+ * fonts, so an exported SVG looks the same in every program and on every device, whatever fonts
+ * are installed there. Works on the SVG that render.ts writes: <text> elements with x, y,
+ * font-size, font-family, fill and text-anchor, holding plain text and <tspan>s with dy,
+ * font-size, font-style and fill. The drawing data embedded as metadata is left as it is.
+ */
+
+interface Run {
+  text: string;
+  size: number;
+  dy: number;
+  italic: boolean;
+  fill: string;
+}
+
+const attr = (tag: string, name: string): string | undefined => new RegExp(`(?:^|\\s)${name}="([^"]*)"`).exec(tag)?.[1];
+
+const unescape = (s: string) => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
+
+const num = (v: string | undefined, d: number) => {
+  const n = Number(v);
+  return v !== undefined && Number.isFinite(n) ? n : d;
+};
+
+const fmt = (n: number) => String(Math.round(n * 100) / 100);
+
+function runsOf(open: string, body: string): Run[] {
+  const size = num(attr(open, 'font-size'), 10);
+  const italic = attr(open, 'font-style') === 'italic';
+  const fill = attr(open, 'fill') ?? '#000';
+  const runs: Run[] = [];
+  const re = /<tspan([^>]*)>([\s\S]*?)<\/tspan>|([^<]+)/g;
+  for (let m; (m = re.exec(body)); ) {
+    if (m[3] !== undefined) {
+      runs.push({ text: unescape(m[3]), size, dy: 0, italic, fill });
+      continue;
+    }
+    const t = m[1];
+    runs.push({
+      text: unescape(m[2].replace(/<[^>]*>/g, '')),
+      size: num(attr(t, 'font-size'), size),
+      dy: num(attr(t, 'dy'), 0),
+      italic: (attr(t, 'font-style') ?? (italic ? 'italic' : 'normal')) === 'italic',
+      fill: attr(t, 'fill') ?? fill,
+    });
+  }
+  return runs;
+}
+
+/** Circled plus and minus (charges in the "⊕ ⊖" style), which the built-in fonts lack. */
+function circled(ch: string, x: number, y: number, size: number): string {
+  const r = size * 0.3;
+  const cx = x + size * 0.36;
+  const cy = y - size * 0.33;
+  const w = size * 0.06;
+  const ring = `M${fmt(cx - r)} ${fmt(cy)}a${fmt(r)} ${fmt(r)} 0 1 0 ${fmt(2 * r)} 0a${fmt(r)} ${fmt(r)} 0 1 0 ${fmt(-2 * r)} 0Z` +
+    `M${fmt(cx - r + w)} ${fmt(cy)}a${fmt(r - w)} ${fmt(r - w)} 0 1 1 ${fmt(2 * (r - w))} 0a${fmt(r - w)} ${fmt(r - w)} 0 1 1 ${fmt(-2 * (r - w))} 0Z`;
+  const a = r * 0.6;
+  const h = `M${fmt(cx - a)} ${fmt(cy - w / 2)}h${fmt(2 * a)}v${fmt(w)}h${fmt(-2 * a)}Z`;
+  const v = ch === '⊕' ? `M${fmt(cx - w / 2)} ${fmt(cy - a)}h${fmt(w)}v${fmt(2 * a)}h${fmt(-w)}Z` : '';
+  return ring + h + v;
+}
+
+const CIRCLED_ADVANCE = 0.72;
+
+/** Width and outline of one text run starting at (x, y). */
+function layoutRun(family: string, r: Run, x: number, y: number, draw: boolean): { width: number; d: string; missing: string } {
+  const fonts = fontFaces(family, r.italic);
+  let d = '';
+  let missing = '';
+  let w = 0;
+  let prev: ReturnType<typeof glyphOf> = null;
+  for (const ch of r.text) {
+    if (ch === '⊕' || ch === '⊖') {
+      if (draw) d += circled(ch, x + w, y, r.size);
+      w += CIRCLED_ADVANCE * r.size;
+      prev = null;
+      continue;
+    }
+    const g = glyphOf(fonts, ch);
+    if (!g) {
+      missing += ch;
+      w += 0.6 * r.size;
+      prev = null;
+      continue;
+    }
+    if (prev && prev.font === g.font) w += (g.font.getKerningValue(prev.glyph, g.glyph) / g.font.unitsPerEm) * r.size;
+    if (draw && ch.trim()) d += g.glyph.getPath(x + w, y, r.size).toPathData(2);
+    w += ((g.glyph.advanceWidth ?? 0) / g.font.unitsPerEm) * r.size;
+    prev = g;
+  }
+  return { width: w, d, missing };
+}
+
+/** The outlines of one <text> element, grouped by colour. */
+function textToPath(open: string, body: string): string {
+  const family = builtinFont(attr(open, 'font-family')).family;
+  const runs = runsOf(open, body);
+  let x = num(attr(open, 'x'), 0);
+  let y = num(attr(open, 'y'), 0);
+  const anchor = attr(open, 'text-anchor');
+  if (anchor === 'middle' || anchor === 'end') {
+    const total = runs.reduce((w, r) => w + layoutRun(family, r, 0, 0, false).width, 0);
+    x -= anchor === 'middle' ? total / 2 : total;
+  }
+  const byFill = new Map<string, string>();
+  let missing = '';
+  for (const r of runs) {
+    y += r.dy;
+    const out = layoutRun(family, r, x, y, true);
+    x += out.width;
+    missing += out.missing;
+    if (out.d) byFill.set(r.fill, (byFill.get(r.fill) ?? '') + out.d);
+  }
+  const label = runs.map((r) => r.text).join('');
+  const paths = [...byFill].map(([fill, d]) => `<path d="${d}" fill="${fill}"/>`).join('');
+  // aria-label keeps the text findable for screen readers and search.
+  const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+  const note = missing ? ` data-missing-glyphs="${esc(missing)}"` : '';
+  return `<g role="img" aria-label="${esc(label)}"${note}>${paths}</g>`;
+}
+
+/** The SVG with every <text> element replaced by outlines in the built-in fonts. */
+export function outlineText(svg: string): string {
+  // The embedded drawing data (<metadata>) is never touched.
+  const parts = svg.split(/(<metadata[\s\S]*?<\/metadata>)/);
+  return parts
+    .map((p) => (p.startsWith('<metadata') ? p : p.replace(/<text(\s[^>]*)?>([\s\S]*?)<\/text>/g, (_m, open = '', body) => textToPath(open, body))))
+    .join('');
+}

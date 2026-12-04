@@ -1,3 +1,4 @@
+import { BUILTIN_FONTS, builtinFont } from './fonts';
 /**
  * Drawing styles ("style sheets"): journal presets and the user's own, saved in the browser.
  * Lengths in pt. Preset values read from the publishers' ChemDraw style sheets (CDX document
@@ -61,23 +62,15 @@ function scaled(
 }
 
 export const STYLES: DrawingStyle[] = [
-  scaled('acs', 'ACS 1996 (JACS, Org. Lett.)', 14.4, 0.6, 2.0, 0.18, 'Arial, Helvetica, sans-serif', 10),
-  scaled('angew', 'Angewandte Chemie', 17, 0.75, 2.6, 0.18, 'Arial, Helvetica, sans-serif', 12),
-  scaled('nature', 'Nature', 10.8, 0.6, 1.56, 0.18, 'Helvetica, Arial, sans-serif', 6),
-  scaled('rsc', 'RSC', 12.15, 0.4, 1.55, 0.2, 'Arial, Helvetica, sans-serif', 7),
-  scaled('beilstein', 'Beilstein', 11.5, 0.5, 1.6, 0.18, 'Arial, Helvetica, sans-serif', 8),
+  scaled('acs', 'ACS 1996 (JACS, Org. Lett.)', 14.4, 0.6, 2.0, 0.18, 'Arimo', 10),
+  scaled('angew', 'Angewandte Chemie', 17, 0.75, 2.6, 0.18, 'Arimo', 12),
+  scaled('nature', 'Nature', 10.8, 0.6, 1.56, 0.18, 'Arimo', 6),
+  scaled('rsc', 'RSC', 12.15, 0.4, 1.55, 0.2, 'Arimo', 7),
+  scaled('beilstein', 'Beilstein', 11.5, 0.5, 1.6, 0.18, 'Arimo', 8),
 ];
 
-/** Fonts offered in the style dialog (with fallbacks); any other CSS font list can be typed. */
-export const FONTS: [string, string][] = [
-  ['Arial', 'Arial, Helvetica, sans-serif'],
-  ['Helvetica', 'Helvetica, Arial, sans-serif'],
-  ['Times New Roman', "'Times New Roman', Times, serif"],
-  ['Calibri', 'Calibri, Carlito, sans-serif'],
-  ['Segoe UI', "'Segoe UI', system-ui, sans-serif"],
-  ['Verdana', 'Verdana, Geneva, sans-serif'],
-  ['Georgia', 'Georgia, serif'],
-];
+/** Fonts offered in the style dialog: only the fonts built into CSZ (see fonts.ts). */
+export const FONTS: [string, string][] = BUILTIN_FONTS.map((f) => [f.label, f.css]);
 
 const num = (v: unknown, lo: number, hi: number, dflt: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : dflt);
 const oneOf = <T extends string>(v: unknown, opts: readonly T[], dflt: T): T => (opts.includes(v as T) ? (v as T) : dflt);
@@ -94,7 +87,8 @@ export function normalizeStyle(v: unknown, base: DrawingStyle = STYLES[0]): Draw
     bondSpacing: num(s.bondSpacing, 0.05, 0.5, base.bondSpacing),
     margin: num(s.margin, 0, 20, base.margin),
     hashSpacing: num(s.hashSpacing, 0.3, 20, base.hashSpacing),
-    fontFamily: typeof s.fontFamily === 'string' && s.fontFamily.trim() && !/[<>"{};]/.test(s.fontFamily) ? s.fontFamily.trim().slice(0, 120) : base.fontFamily,
+    // Only built-in fonts: other names (also from older files) map to the closest one.
+    fontFamily: builtinFont(typeof s.fontFamily === 'string' && s.fontFamily.trim() ? s.fontFamily : base.fontFamily).css,
     fontSize: num(s.fontSize, 2, 72, base.fontSize),
     subScale: num(s.subScale, 0.4, 1, base.subScale ?? DEFAULTS.subScale),
     chargeStyle: oneOf(s.chargeStyle, ['plain', 'circled'] as const, base.chargeStyle ?? DEFAULTS.chargeStyle),

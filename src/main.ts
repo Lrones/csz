@@ -14,6 +14,8 @@ import { customElementColors, defaultElementColor, elementColor, setCustomElemen
 import { Molecule, type BondColoring } from './model/molecule';
 import { cszMetadata, extractCszFromSvg } from './io/svg-embed';
 import { renderSvgDocument } from './render/render';
+import { registerFonts } from './render/fonts';
+import { outlineText } from './render/outline';
 import { initStyleDialog } from './style-dialog';
 
 const $ = <T extends HTMLElement>(sel: string) => document.querySelector(sel) as T;
@@ -26,6 +28,7 @@ try {
   storage = undefined;
 }
 const recent = new RecentElements(storage);
+registerFonts();
 const editor = new Editor($('#canvas') as unknown as SVGSVGElement, $('#context-menu'), {
   onChange: (info) => {
     $('#p-formula').innerHTML = info.formula;
@@ -43,6 +46,8 @@ const editor = new Editor($('#canvas') as unknown as SVGSVGElement, $('#context-
     if (recent.dynamic().join() !== before) renderElementButtons();
   },
 });
+// Redraw once the built-in fonts are ready (the first drawing may use a fallback font).
+void document.fonts?.ready.then(() => editor.render());
 editor.fit();
 
 // ---------------------------------------------------------------- settings
@@ -565,12 +570,13 @@ function updateUndoButtons(): void {
 /** The drawing as a stand-alone SVG with the CSZ data embedded (opens again in CSZ). */
 function drawingSvg(): string {
   const json = serializeCsz(editor.mol, { ...editor.settings });
-  return renderSvgDocument(
+  // Letters as outlines in the built-in fonts: the file looks the same in every program.
+  return outlineText(renderSvgDocument(
     editor.mol,
     { style: editor.style, colors: editor.settings.colors, dativeArrows: editor.settings.dativeArrows, aromaticCircles: editor.settings.aromaticCircles, hapticStyle: editor.settings.hapticStyle, bondGradient: editor.settings.bondGradient, bondColoring: editor.settings.bondColoring, lonePairs: editor.settings.lonePairs },
     cszMetadata(json),
     (editor.settings.exportScale ?? 100) / 100,
-  );
+  ));
 }
 
 /**

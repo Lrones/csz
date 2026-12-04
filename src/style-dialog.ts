@@ -93,7 +93,6 @@ export function initStyleDialog(editor: Editor, styleSelect: HTMLSelectElement, 
       return unit === 'pt' ? String(pt) : unit === 'mm' ? (k === 'bondLength' ? '0.1' : '0.01') : String(pt);
     };
     const isUser = s.id.startsWith('user:');
-    const fontKnown = FONTS.some(([, css]) => css === s.fontFamily);
     dlg.innerHTML = `
       <form method="dialog" class="style-form" novalidate>
         <header><h2>Style: ${esc(s.name)}</h2>
@@ -105,8 +104,7 @@ export function initStyleDialog(editor: Editor, styleSelect: HTMLSelectElement, 
           <label>Line ends <select data-k="lineCap"><option value="round" ${s.lineCap === 'round' ? 'selected' : ''}>round</option><option value="butt" ${s.lineCap === 'butt' ? 'selected' : ''}>square</option></select></label>
         </fieldset>
         <fieldset><legend>Text</legend>
-          <label>Font <select data-font>${FONTS.map(([n, css]) => `<option value="${esc(css)}" ${css === s.fontFamily ? 'selected' : ''}>${esc(n)}</option>`).join('')}<option value="" ${fontKnown ? '' : 'selected'}>other…</option></select></label>
-          <label title="Any installed font; a CSS font list with fallbacks is fine" ${fontKnown ? 'hidden' : ''} data-font-other>Font name <input type="text" data-k="fontFamily" value="${esc(s.fontFamily)}"/></label>
+          <label title="Fonts built into CSZ: drawings look the same everywhere, exported SVGs carry the letters as outlines">Font <select data-font>${FONTS.map(([n, css]) => `<option value="${esc(css)}" ${css === s.fontFamily ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></label>
           <label>Font size <span><input type="number" min="2" max="72" step="0.5" data-k="fontSize" value="${s.fontSize}"/> pt</span></label>
           <label title="Size of sub- and superscripts (H₂, charges, isotopes) in % of the font size">Sub-/superscripts <span><input type="number" min="40" max="100" step="5" data-k="subScale" data-scale="100" value="${Math.round(s.subScale * 100)}"/> %</span></label>
           <label>Charges <select data-k="chargeStyle"><option value="plain" ${s.chargeStyle === 'plain' ? 'selected' : ''}>+ −</option><option value="circled" ${s.chargeStyle === 'circled' ? 'selected' : ''}>⊕ ⊖</option></select></label>
@@ -157,9 +155,7 @@ export function initStyleDialog(editor: Editor, styleSelect: HTMLSelectElement, 
       }),
     );
     q<HTMLSelectElement>('[data-font]').addEventListener('change', (e) => {
-      const css = (e.target as HTMLSelectElement).value;
-      q<HTMLElement>('[data-font-other]').hidden = !!css;
-      if (css) apply({ fontFamily: css });
+      apply({ fontFamily: (e.target as HTMLSelectElement).value });
     });
     q<HTMLInputElement>('[data-export-scale]').addEventListener('change', (e) => {
       const v = Number((e.target as HTMLInputElement).value);

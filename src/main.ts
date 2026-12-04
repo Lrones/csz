@@ -17,6 +17,7 @@ import { renderSvgDocument } from './render/render';
 import { registerFonts } from './render/fonts';
 import { missingGlyphs, outlineText } from './render/outline';
 import { initStyleDialog } from './style-dialog';
+import { deleteTemplate, exportTemplates, importTemplates, loadTemplates, renameTemplate, saveTemplate, templateCategories, templateMolecule, userTemplates, type UserTemplate } from './io/user-templates';
 
 const $ = <T extends HTMLElement>(sel: string) => document.querySelector(sel) as T;
 
@@ -416,6 +417,129 @@ for (const g of GEOMETRIES) {
   btn.addEventListener('click', () => editor.insertTemplate(buildGeometry(g.id)));
   $('#geo-buttons').appendChild(btn);
 }
+// The user's own templates: kept in this browser only; export/import as a file on request.
+loadTemplates();
+/** Template being renamed in the save form (null: the form saves a new template). */
+let editingTemplate: string | null = null;
+function setTemplateForm(t: UserTemplate | null): void {
+  editingTemplate = t?.name ?? null;
+  $<HTMLInputElement>('#tpl-name').value = t?.name ?? '';
+  $<HTMLInputElement>('#tpl-cat').value = t?.category ?? '';
+  $('#tpl-submit').textContent = t ? 'Rename' : 'Save';
+  $('#tpl-cancel').hidden = !t;
+  if (t) $<HTMLInputElement>('#tpl-name').focus();
+}
+function templateTile(t: UserTemplate): HTMLElement {
+  const tile = document.createElement('div');
+  tile.className = 'tpl-tile';
+  const btn = document.createElement('button');
+  btn.title = `Insert ${t.name}`;
+  let preview = '';
+  try {
+    preview = renderSvgDocument(templateMolecule(t), { style: editor.style, colors: editor.settings.colors, dativeArrows: editor.settings.dativeArrows, aromaticCircles: editor.settings.aromaticCircles });
+  } catch {
+    // unreadable: name only
+  }
+  btn.innerHTML = preview.replace(/<\?xml[^>]*>/, '');
+  const label = document.createElement('span');
+  label.textContent = t.name;
+  btn.append(label);
+  btn.addEventListener('click', () => editor.insertTemplate(templateMolecule(t)));
+  const small = (cls: string, text: string, title: string, fn: () => void) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = cls;
+    b.textContent = text;
+    b.title = title;
+    b.setAttribute('aria-label', title);
+    b.addEventListener('click', fn);
+    return b;
+  };
+  const edit = small('tpl-edit', '✎', `Rename ${t.name} or change its group`, () => setTemplateForm(t));
+  const del = small('tpl-del', '×', `Delete template ${t.name}`, () => {
+    deleteTemplate(t.name);
+    if (editingTemplate === t.name) setTemplateForm(null);
+    renderUserTemplates();
+    statusEl.textContent = `Template ${t.name} deleted.`;
+  });
+  tile.append(btn, edit, del);
+  return tile;
+}
+/** The library: templates without a group first, then one heading per group. */
+function renderUserTemplates(): void {
+  const box = $('#user-templates');
+  box.innerHTML = '';
+  const list = userTemplates();
+  const cats = templateCategories();
+  $('#tpl-cats').innerHTML = cats.map((c) => `<option value="${c.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')}"></option>`).join('');
+  if (!list.length) {
+    box.innerHTML = '<span class="tpl-empty">Select a structure (or nothing for all), name it and save.</span>';
+    return;
+  }
+  for (const t of list.filter((x) => !x.category)) box.append(templateTile(t));
+  for (const c of cats) {
+    const h = document.createElement('div');
+    h.className = 'tpl-cat';
+    h.textContent = c;
+    box.append(h);
+    for (const t of list.filter((x) => x.category === c)) box.append(templateTile(t));
+  }
+}
+renderUserTemplates();
+$('#tpl-cancel').addEventListener('click', () => setTemplateForm(null));
+$('#tpl-save').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const nameEl = $<HTMLInputElement>('#tpl-name');
+  const name = nameEl.value.trim();
+  const cat = $<HTMLInputElement>('#tpl-cat').value;
+  if (!name) {
+    nameEl.focus();
+    statusEl.textContent = 'Give the template a name.';
+    return;
+  }
+  if (editingTemplate) {
+    const old = editingTemplate;
+    renameTemplate(old, name, cat);
+    setTemplateForm(null);
+    renderUserTemplates();
+    statusEl.textContent = `Template ${old} updated.`;
+    return;
+  }
+  const part = editor.templatePart();
+  if (!part.atoms.size) {
+    statusEl.textContent = 'Nothing to save: draw a structure first.';
+    return;
+  }
+  const replaced = userTemplates().some((t) => t.name === name);
+  const stored = saveTemplate(name, part, cat);
+  setTemplateForm(null);
+  renderUserTemplates();
+  statusEl.textContent = stored
+    ? `Template ${name} ${replaced ? 'replaced' : 'saved'} (in this browser only).`
+    : `Template ${name} kept for this session only: the browser does not allow storing it.`;
+});
+$('#tpl-export').addEventListener('click', () => {
+  if (!userTemplates().length) {
+    statusEl.textContent = 'No templates to export yet.';
+    return;
+  }
+  download('csz-template-library.json', exportTemplates(), 'application/json');
+});
+const tplFile = $<HTMLInputElement>('#tpl-file');
+$('#tpl-import').addEventListener('click', () => tplFile.click());
+tplFile.addEventListener('change', async () => {
+  const f = tplFile.files?.[0];
+  tplFile.value = '';
+  if (!f) return;
+  try {
+    const n = importTemplates(await f.text());
+    renderUserTemplates();
+    statusEl.textContent = `${n} template${n === 1 ? '' : 's'} imported.`;
+  } catch (err) {
+    statusEl.textContent = `Import failed: ${(err as Error).message}`;
+  }
+});
+
 $<HTMLSelectElement>('#tpl-molecule').addEventListener('change', async (e) => {
   const sel = e.target as HTMLSelectElement;
   const name = sel.value;

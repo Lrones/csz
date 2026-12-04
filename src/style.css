@@ -1099,3 +1099,72 @@ section.collapsed > :not(h3) {
     grid-template-columns: 1fr;
   }
 }
+
+/* The user's own templates */
+.my-templates .tpl-tile {
+  position: relative;
+}
+.my-templates .tpl-tile > button:first-child {
+  width: 100%;
+}
+.my-templates .tpl-tile svg {
+  width: 100%;
+  height: 34px;
+}
+.my-templates .tpl-del {
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  min-height: 0;
+  padding: 0 4px;
+  font-size: 11px;
+  line-height: 14px;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+}
+.my-templates .tpl-del:hover {
+  color: #c62828;
+}
+.tpl-save,
+.tpl-file {
+  display: flex;
+  gap: 4px;
+  margin-top: 4px;
+}
+.tpl-save {
+  flex-wrap: wrap;
+}
+.tpl-save input {
+  flex: 1 1 40%;
+  min-width: 0;
+}
+.my-templates .tpl-cat {
+  grid-column: 1 / -1;
+  margin-top: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.my-templates .tpl-edit {
+  position: absolute;
+  top: 1px;
+  left: 1px;
+  min-height: 0;
+  padding: 0 4px;
+  font-size: 11px;
+  line-height: 14px;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+}
+.my-templates .tpl-edit:hover {
+  color: var(--accent);
+}
+.tpl-file button {
+  flex: 1;
+}
+.my-templates .tpl-empty {
+  grid-column: 1 / -1;
+  font-size: 11px;
+}

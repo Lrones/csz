@@ -94,6 +94,22 @@
         <section>
           <h3>Templates</h3>
           <div class="grid geo-grid" id="geo-buttons"></div>
+          <div class="tpl-list my-templates">
+            <span>My templates</span>
+            <div class="grid geo-grid" id="user-templates"></div>
+            <form id="tpl-save" class="tpl-save">
+              <input type="text" id="tpl-name" maxlength="60" placeholder="Name" aria-label="Template name"/>
+              <input type="text" id="tpl-cat" maxlength="40" placeholder="Group" list="tpl-cats" aria-label="Template group" title="Group in your library, e.g. Ligands (optional)"/>
+              <datalist id="tpl-cats"></datalist>
+              <button type="submit" id="tpl-submit" title="Save the selection (or the whole drawing) as a template">Save</button>
+              <button type="button" id="tpl-cancel" hidden>Cancel</button>
+            </form>
+            <div class="tpl-file">
+              <button type="button" id="tpl-export" title="Download your whole template library as one file">Export library</button>
+              <button type="button" id="tpl-import" title="Add the templates of an exported library file">Import</button>
+              <input type="file" id="tpl-file" accept=".json,application/json" hidden/>
+            </div>
+          </div>
           <label class="tpl-list">Molecules
             <select id="tpl-molecule">
               <option value="">Insert a molecule…</option>

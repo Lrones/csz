@@ -307,6 +307,12 @@ export class Editor {
     return true;
   }
 
+  /** What "Save as template" keeps: the selection (with brackets around it), or the whole drawing. */
+  templatePart(): Molecule {
+    const ids = [...this.selection].filter((id) => this.mol.atoms.has(id));
+    return ids.length ? this.mol.subset(ids) : this.mol.clone();
+  }
+
   cut(): boolean {
     if (!this.copy()) return false;
     const ids = this.selection.size ? [...this.selection] : [...this.mol.atoms.keys()];

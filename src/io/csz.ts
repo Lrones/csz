@@ -60,6 +60,7 @@ function bondOut(b: Bond): Bond {
   if (col === 'full' && (b.colorFrom === b.a || b.colorFrom === b.b)) out.colorFrom = b.colorFrom;
   if (typeof b.aroCircle === 'boolean') out.aroCircle = b.aroCircle;
   if (typeof b.color === 'string' && /^#[0-9a-f]{6}$/i.test(b.color)) out.color = b.color.toLowerCase();
+  if (typeof b.highlight === 'string' && /^#[0-9a-f]{6}$/i.test(b.highlight)) out.highlight = b.highlight.toLowerCase();
   return out;
 }
 

@@ -1006,6 +1006,11 @@ export function renderBody(mol: Molecule, o: RenderOptions): string {
   ctx.ext = new Map();
   for (const a of mol.atoms.values()) if (boxes.get(a.id)) drawLabel(ctx, a);
   const labels = ctx.out.splice(0);
+  // Bond highlights first, under the atom highlights: broad bands with round ends, so the
+  // highlights of neighbouring bonds join into one stroke.
+  for (const b of mol.bonds.values()) {
+    if (b.highlight) ctx.out.push(bondHighlightSvg(ctx.pos(mol.atom(b.a)), ctx.pos(mol.atom(b.b)), b.highlight, o.style.fontSize));
+  }
   for (const a of mol.atoms.values()) {
     const e = a.highlight && ctx.ext.get(a.id);
     if (e) ctx.out.push(highlightSvg(a.highlightPart === 'head' ? e.head : e, a.highlight!, o.style.fontSize));
@@ -1020,6 +1025,12 @@ export function renderBody(mol: Molecule, o: RenderOptions): string {
   for (const t of mol.texts.values()) ctx.out.push(textBoxSvg(t, o.style));
   // Signs the fonts lack (⊕ ⊖, arrows) are drawn as outlines, the same as in an exported SVG.
   return outlineText(ctx.out.join('\n'), HAS_DRAWN_SIGN);
+}
+
+/** Highlighter band along a bond (from atom to atom, round ends). */
+export function bondHighlightSvg(p: Point, q: Point, color: string, fs: number): string {
+  const stroke = /^#[0-9a-fA-F]{6}$/.test(color) ? color : '#fff176';
+  return `<line x1="${fmt(p.x)}" y1="${fmt(p.y)}" x2="${fmt(q.x)}" y2="${fmt(q.y)}" stroke="${stroke}" stroke-width="${fmt(fs * 1.1)}" stroke-linecap="round"/>`;
 }
 
 /**
@@ -1164,7 +1175,8 @@ export function bounds(mol: Molecule, style: DrawingStyle): { x: number; y: numb
   for (const a of mol.atoms.values()) {
     const x = a.x * style.bondLength;
     const y = a.y * style.bondLength;
-    const pad = hasLabel(mol, a) ? style.fontSize * 1.6 : style.lineWidth * 2;
+    const banded = mol.bondsOf(a.id).some((b) => b.highlight);
+    const pad = hasLabel(mol, a) ? style.fontSize * 1.6 : banded ? style.fontSize * 0.6 : style.lineWidth * 2;
     const g = groupLabel(mol, a, style);
     minX = Math.min(minX, x - pad + (g ? Math.min(0, g.startX) : 0));
     maxX = Math.max(maxX, x + pad + (g ? Math.max(0, g.startX + g.width) : 0));

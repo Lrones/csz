@@ -29,3 +29,17 @@ describe('highlight on the head atom or the whole label', () => {
     expect(shape(render(m))).toBe('circle');
   });
 });
+
+describe('bond highlights', () => {
+  it('draw a broad band under the bond and are saved', () => {
+    const m = new Molecule();
+    const a = m.addAtom('C', 0, 0);
+    const b = m.addAtom('C', 1, 0);
+    const bd = m.addBond(a.id, b.id, 1, { highlight: '#fff59d' });
+    const svg = render(m);
+    const band = svg.indexOf('stroke="#fff59d"');
+    expect(band).toBeGreaterThan(-1);
+    expect(band).toBeLessThan(svg.indexOf('stroke="#000000"'));
+    expect(parseCsz(serializeCsz(m)).molecule.bonds.get(bd.id)!.highlight).toBe('#fff59d');
+  });
+});

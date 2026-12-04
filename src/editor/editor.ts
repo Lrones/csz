@@ -15,6 +15,9 @@ function esc(s: string): string {
  * the ends with the atom colours over a grey line ("as atoms").
  */
 /** Black or nearly black: colouring a bond in it changes nothing. */
+/** Default highlighter colour of a bond (a light yellow marker). */
+const BOND_HIGHLIGHT = '#fff59d';
+
 function isBlack(hex: string): boolean {
   const v = hex.replace('#', '');
   return [0, 2, 4].every((i) => parseInt(v.slice(i, i + 2), 16) < 0x30);
@@ -516,7 +519,9 @@ export class Editor {
       const b = this.mol.bonds.get(h.id)!;
       const p = this.mol.atom(b.a);
       const q = this.mol.atom(b.b);
-      under = `<line x1="${p.x * bl}" y1="${p.y * bl}" x2="${q.x * bl}" y2="${q.y * bl}" stroke="#dbe6fe" stroke-width="${0.3 * bl}" stroke-linecap="round"/>`;
+      const mark = `<line x1="${p.x * bl}" y1="${p.y * bl}" x2="${q.x * bl}" y2="${q.y * bl}" stroke-width="${0.3 * bl}" stroke-linecap="round"`;
+      if (b.highlight) marksOver += `${mark} stroke="#2563eb" stroke-opacity="0.28"/>`;
+      else under = `${mark} stroke="#dbe6fe"/>`;
     } else if (h?.type === 'haptic' && this.mol.haptics.has(h.id)) {
       const hp = this.mol.haptics.get(h.id)!;
       const m = this.mol.atom(hp.metal);
@@ -1135,6 +1140,15 @@ export class Editor {
    * Highlight row of the atom menu: on/off (first switched on in the complementary colour of
    * the element), a colour picker, and the custom colours already used in this drawing.
    */
+  /** Highlight row of the bond menu: on/off, colour picker, colours already used for highlights. */
+  private bondHighlightRow(bd: { highlight?: string }): string {
+    const used = [...new Set([...this.mol.atoms.values(), ...this.mol.bonds.values()].map((x) => x.highlight).filter((c): c is string => !!c))];
+    const cur = bd.highlight ?? BOND_HIGHLIGHT;
+    return `<div class="row bond-hl"><span>Highlight</span><button data-bhl-toggle class="${bd.highlight ? 'active' : ''}" title="Highlight this bond">${bd.highlight ? 'on' : 'off'}</button><input type="color" data-bhl-pick value="${cur}" title="Choose the highlight colour"/>${used
+      .map((c) => `<button data-bhl="${c}" class="swatch${bd.highlight === c ? ' active' : ''}" style="background:${c}" title="Highlight colour used in this drawing">&nbsp;</button>`)
+      .join('')}</div>`;
+  }
+
   private highlightRow(a: Atom): string {
     const custom = [...new Set([...this.mol.atoms.values()].filter((x) => x.highlight && x.highlight !== defaultHighlight(x.el)).map((x) => x.highlight!))];
     const cur = a.highlight ?? defaultHighlight(a.el);
@@ -2080,11 +2094,33 @@ export class Editor {
         ? `<div class="bond-menu-colours"><span>Colours</span><div class="grid">${this.bondColorButtons(bd)}</div></div>`
         : '') +
       `</div>` +
+      this.bondHighlightRow(bd) +
       (bondRing ? this.ringCircleRow(bondRing) : '');
     if (bondRing) this.bindRingCircle(bondRing);
     this.menu.querySelectorAll<HTMLButtonElement>('[data-b]').forEach((btn) =>
       btn.addEventListener('click', () => {
         applyBondTool(this.mol.bonds.get(id)!, btn.dataset.b as BondTool);
+        this.commit();
+        this.closeMenu();
+      }),
+    );
+    this.menu.querySelector('[data-bhl-toggle]')?.addEventListener('click', () => {
+      bd.highlight = bd.highlight ? undefined : BOND_HIGHLIGHT;
+      this.commit();
+      this.closeMenu();
+    });
+    const hlPick = this.menu.querySelector<HTMLInputElement>('[data-bhl-pick]');
+    hlPick?.addEventListener('input', () => {
+      bd.highlight = hlPick.value; // live preview while choosing
+      this.render();
+    });
+    hlPick?.addEventListener('change', () => {
+      bd.highlight = hlPick.value;
+      this.commit();
+    });
+    this.menu.querySelectorAll<HTMLButtonElement>('[data-bhl]').forEach((btn) =>
+      btn.addEventListener('click', () => {
+        bd.highlight = btn.dataset.bhl;
         this.commit();
         this.closeMenu();
       }),

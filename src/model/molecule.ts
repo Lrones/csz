@@ -82,6 +82,8 @@ export interface Bond {
    * false = Kekulé double bonds, unset = follow the global "Aromatic circles" option.
    */
   aroCircle?: boolean;
+  /** Highlighter colour (#rrggbb) behind the bond, a broad band along it. */
+  highlight?: string;
 }
 
 /** Multicentre η^n bond from a metal to a π system (e.g. Cp in ferrocene). */

@@ -107,7 +107,6 @@ export function initStyleDialog(editor: Editor, styleSelect: HTMLSelectElement, 
           <label title="Fonts built into CSZ: drawings look the same everywhere, exported SVGs carry the letters as outlines">Font <select data-font>${FONTS.map(([n, css]) => `<option value="${esc(css)}" ${css === s.fontFamily ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></label>
           <label>Font size <span><input type="number" min="2" max="72" step="0.5" data-k="fontSize" value="${s.fontSize}"/> pt</span></label>
           <label title="Size of sub- and superscripts (H₂, charges, isotopes) in % of the font size">Sub-/superscripts <span><input type="number" min="40" max="100" step="5" data-k="subScale" data-scale="100" value="${Math.round(s.subScale * 100)}"/> %</span></label>
-          <label>Charges <select data-k="chargeStyle"><option value="plain" ${s.chargeStyle === 'plain' ? 'selected' : ''}>+ −</option><option value="circled" ${s.chargeStyle === 'circled' ? 'selected' : ''}>⊕ ⊖</option></select></label>
         </fieldset>
         <fieldset><legend>Display</legend>
           <label title="Carbon atoms with their label (C, CH, CH₂, CH₃) or as bare vertices">Carbon labels <select data-k="carbons"><option value="none" ${s.carbons === 'none' ? 'selected' : ''}>none (skeletal)</option><option value="terminal" ${s.carbons === 'terminal' ? 'selected' : ''}>terminal CH₃</option><option value="all" ${s.carbons === 'all' ? 'selected' : ''}>all carbons</option></select></label>

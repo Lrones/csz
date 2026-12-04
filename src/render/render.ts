@@ -1,9 +1,10 @@
-import { implicitHydrogens, isOverValent, lonePairCount } from '../model/chemistry';
+import { chargeKind, implicitHydrogens, isOverValent, lonePairCount } from '../model/chemistry';
 import { abbreviation, isParsed } from '../model/abbreviations';
 import { markupSegs, type Seg } from '../model/label-parser';
 import { elementColor, isMetal } from '../model/elements';
 import type { Atom, Bond, BondColoring, Bracket, Molecule, Point, TextBox } from '../model/molecule';
 import { measureText } from './fonts';
+import { HAS_DRAWN_SIGN, outlineText } from './outline';
 import { STYLES, type DrawingStyle } from './style';
 
 export interface RenderOptions {
@@ -585,10 +586,12 @@ function drawHaptic(ctx: Ctx, h: { metal: number; atoms: number[] }): void {
   }
 }
 
-function chargeText(charge: number): string {
+/** Charge label: formal charges circled (⊕ ⊖), ionic charges plain (+ −). */
+function chargeText(mol: Molecule, atom: Atom): string {
+  const charge = atom.charge;
   if (!charge) return '';
   const n = Math.abs(charge);
-  const sign = cur.chargeStyle === 'circled' ? (charge > 0 ? '⊕' : '⊖') : charge > 0 ? '+' : '−';
+  const sign = chargeKind(mol, atom) === 'formal' ? (charge > 0 ? '⊕' : '⊖') : charge > 0 ? '+' : '−';
   return (n > 1 ? String(n) : '') + sign;
 }
 
@@ -699,7 +702,7 @@ function drawLabel(ctx: Ctx, atom: Atom): void {
     `<text x="${fmt(x)}" y="${fmt(base - fs * 0.45)}" text-anchor="${anchor}" font-size="${fmt(sub)}" ${font} fill="${col}">${esc(txt)}</text>`;
   if (atom.charge) {
     // Charge sits at the upper right of the symbol (after H when H is on the right).
-    parts.push(sup(chargeText(atom.charge), hLeft ? p.x + elW / 2 + fs * 0.03 : right + fs * 0.03, 'start'));
+    parts.push(sup(chargeText(ctx.mol, atom), hLeft ? p.x + elW / 2 + fs * 0.03 : right + fs * 0.03, 'start'));
   }
   if (atom.isotope) parts.push(sup(String(atom.isotope), p.x - elW / 2 - fs * 0.03, 'end'));
   // Extent of the symbol and the H beside it (charges and isotopes stay outside a highlight).
@@ -935,7 +938,8 @@ export function renderBody(mol: Molecule, o: RenderOptions): string {
   drawAnnotations(ctx);
   for (const br of mol.brackets.values()) drawBracket(ctx, br);
   for (const t of mol.texts.values()) ctx.out.push(textBoxSvg(t, o.style));
-  return ctx.out.join('\n');
+  // Signs the fonts lack (⊕ ⊖, arrows) are drawn as outlines, the same as in an exported SVG.
+  return outlineText(ctx.out.join('\n'), HAS_DRAWN_SIGN);
 }
 
 /**

@@ -165,3 +165,23 @@ export function lonePairCount(mol: Molecule, atom: Atom): number {
   }
   return Math.max(0, Math.floor(e / 2));
 }
+
+/**
+ * Whether an atom's charge is shown as a formal charge (circled ⊕ ⊖) or an ionic charge (+ −).
+ * Set per atom; automatically, a charge is formal when the atom's bonded structure is neutral
+ * overall (nitro groups, N-oxides, ylides, zwitterions) and ionic otherwise (free ions, salts,
+ * carboxylates, ammonium ions).
+ */
+export function chargeKind(mol: Molecule, atom: Atom): 'formal' | 'ionic' {
+  if (atom.chargeKind) return atom.chargeKind;
+  if (!mol.bondsOf(atom.id).length) return 'ionic';
+  const seen = new Set([atom.id]);
+  const todo = [atom.id];
+  let net = 0;
+  while (todo.length) {
+    const id = todo.pop()!;
+    net += mol.atom(id).charge;
+    for (const n of mol.neighbors(id)) if (!seen.has(n.id)) (seen.add(n.id), todo.push(n.id));
+  }
+  return net === 0 ? 'formal' : 'ionic';
+}

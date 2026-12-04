@@ -50,6 +50,9 @@ function runsOf(open: string, body: string): Run[] {
   return runs;
 }
 
+/** Text holding signs that CSZ draws itself; outlined on screen too, so it looks as exported. */
+export const HAS_DRAWN_SIGN = new RegExp(`[${Object.keys(DRAWN_SIGNS).join('')}]`);
+
 /** Characters left out of an outlined SVG because no built-in font has them. */
 export function missingGlyphs(svg: string): string {
   const out = new Set<string>();
@@ -171,11 +174,11 @@ function textToPath(open: string, body: string): string {
   return `<g role="img" aria-label="${esc(label)}"${note}>${paths}</g>`;
 }
 
-/** The SVG with every <text> element replaced by outlines in the built-in fonts. */
-export function outlineText(svg: string): string {
+/** The SVG with every <text> element (or each one whose content matches `only`) replaced by outlines in the built-in fonts. */
+export function outlineText(svg: string, only?: RegExp): string {
   // The embedded drawing data (<metadata>) is never touched.
   const parts = svg.split(/(<metadata[\s\S]*?<\/metadata>)/);
   return parts
-    .map((p) => (p.startsWith('<metadata') ? p : p.replace(/<text(\s[^>]*)?>([\s\S]*?)<\/text>/g, (_m, open = '', body) => textToPath(open, body))))
+    .map((p) => (p.startsWith('<metadata') ? p : p.replace(/<text(\s[^>]*)?>([\s\S]*?)<\/text>/g, (m, open = '', body) => (only && !only.test(body) ? m : textToPath(open, body)))))
     .join('');
 }

@@ -1,6 +1,6 @@
 import { analyse, cleanStructure, isRDKitLoaded, loadRDKit } from '../chem/rdkit';
 import { parseCsz, serializeCsz } from '../io/csz';
-import { formula, formulaMarkup, implicitHydrogens } from '../model/chemistry';
+import { chargeKind, formula, formulaMarkup, implicitHydrogens } from '../model/chemistry';
 import { ABBREVIATIONS, abbreviation, attachmentElement, findAbbreviation } from '../model/abbreviations';
 import { defaultHighlight, elementColor, isElementSymbol } from '../model/elements';
 import { Molecule, bracketDistance, dist, distToSegment, type Atom, type BondColoring, type BondOrder, type Bracket, type BracketKind, type Point, type TextBox } from '../model/molecule';
@@ -1816,11 +1816,21 @@ export class Editor {
     done?.();
   }
 
+  /** Formal (circled) or ionic (plain) charge, or automatic. */
+  private chargeKindRow(a: Atom): string {
+    const auto = chargeKind(this.mol, { ...a, chargeKind: undefined });
+    const opt = (v: string, label: string, title: string) =>
+      `<button data-ck="${v}" class="${(a.chargeKind ?? '') === v ? 'active' : ''}" title="${title}">${label}</button>`;
+    return `<div class="row"><span>Charge type</span>${opt('', `auto: ${auto}`, 'Formal charge (circled) in a neutral bonded structure, ionic charge (plain) otherwise')}${opt('formal', 'formal', 'Formal charge: drawn circled (⊕ ⊖)')}${opt('ionic', 'ionic', 'Ionic charge: drawn plain (+ −)')}</div>`;
+  }
+
+
   private atomMenu(id: number): void {
     const a = this.mol.atom(id);
     this.menu.innerHTML = `
       <div class="row"><span>Label</span><input data-f="el" value="${esc(a.abbr ?? a.el)}" maxlength="40" title="Element symbol, group abbreviation (OMe, Ph, Boc...) or any text (R, X, Nu...)"/></div>
       <div class="row"><span>Charge</span><button data-c="-1">−</button><b data-f="charge">${a.charge > 0 ? '+' : ''}${a.charge}</b><button data-c="1">+</button></div>
+      ${a.charge ? this.chargeKindRow(a) : ''}
       <div class="row"><span>Partial</span><button data-p="δ+">δ+</button><button data-p="δ−">δ−</button><button data-p="">none</button></div>
       <div class="row"><span>Radical</span>${(
         [
@@ -1932,6 +1942,13 @@ export class Editor {
     this.menu.querySelectorAll<HTMLButtonElement>('[data-c]').forEach((btn) =>
       btn.addEventListener('click', () => {
         a.charge += Number(btn.dataset.c);
+        this.commit();
+        this.atomMenu(id);
+      }),
+    );
+    this.menu.querySelectorAll<HTMLButtonElement>('[data-ck]').forEach((btn) =>
+      btn.addEventListener('click', () => {
+        a.chargeKind = (btn.dataset.ck || undefined) as Atom['chargeKind'];
         this.commit();
         this.atomMenu(id);
       }),

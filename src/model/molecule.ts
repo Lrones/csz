@@ -26,6 +26,11 @@ export interface Atom {
   charge: number;
   /** Mass number for isotope labels, undefined = natural abundance. */
   isotope?: number;
+  /**
+   * Kind of the charge: 'formal' is drawn circled (⊕ ⊖), 'ionic' plain (+ −). Unset = automatic
+   * (see chargeKind in chemistry.ts).
+   */
+  chargeKind?: 'formal' | 'ionic';
   /** Partial charge label, e.g. 'δ+' or 'δ−'. Purely annotative. */
   partial?: 'δ+' | 'δ−';
   /** Unpaired electrons drawn as dots: 1 = radical, 2 = diradical (triplet carbene...). */

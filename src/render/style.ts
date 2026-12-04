@@ -23,7 +23,6 @@ export interface DrawingStyle {
   /** Size of sub- and superscripts as a fraction of the font size. */
   subScale: number;
   /** Charges as + / − or circled ⊕ / ⊖. */
-  chargeStyle: 'plain' | 'circled';
   /** Carbon labels: none (skeletal), terminal CH3 groups, or every carbon. */
   carbons: 'none' | 'terminal' | 'all';
   /** Implicit hydrogens on heteroatoms (OH, NH2) are written. */
@@ -38,7 +37,6 @@ export interface DrawingStyle {
 
 export const DEFAULTS = {
   subScale: 0.7,
-  chargeStyle: 'plain',
   carbons: 'none',
   hetH: true,
   lineCap: 'round',
@@ -91,7 +89,6 @@ export function normalizeStyle(v: unknown, base: DrawingStyle = STYLES[0]): Draw
     fontFamily: builtinFont(typeof s.fontFamily === 'string' && s.fontFamily.trim() ? s.fontFamily : base.fontFamily).css,
     fontSize: num(s.fontSize, 2, 72, base.fontSize),
     subScale: num(s.subScale, 0.4, 1, base.subScale ?? DEFAULTS.subScale),
-    chargeStyle: oneOf(s.chargeStyle, ['plain', 'circled'] as const, base.chargeStyle ?? DEFAULTS.chargeStyle),
     carbons: oneOf(s.carbons, ['none', 'terminal', 'all'] as const, base.carbons ?? DEFAULTS.carbons),
     hetH: typeof s.hetH === 'boolean' ? s.hetH : (base.hetH ?? DEFAULTS.hetH),
     lineCap: oneOf(s.lineCap, ['round', 'butt'] as const, base.lineCap ?? DEFAULTS.lineCap),

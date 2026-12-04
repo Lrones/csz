@@ -37,6 +37,7 @@ function atomOut(a: Atom): Atom {
   const out: Atom = { id: a.id, el: a.el, x: round(a.x), y: round(a.y), charge: a.charge ?? 0 };
   if (a.abbr !== undefined) out.abbr = a.abbr;
   if (a.isotope !== undefined) out.isotope = a.isotope;
+  if (a.chargeKind === 'formal' || a.chargeKind === 'ionic') out.chargeKind = a.chargeKind;
   if (a.partial !== undefined) out.partial = a.partial;
   if (a.radical) out.radical = a.radical;
   if (a.lonePairs !== undefined) out.lonePairs = a.lonePairs;

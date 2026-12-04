@@ -24,10 +24,9 @@ describe('style presets and validation', () => {
     expect(styleById('beilstein')).toMatchObject({ bondLength: 11.5, lineWidth: 0.5, boldWidth: 1.6, fontSize: 8 });
   });
   it('fills in missing values and clamps nonsense', () => {
-    const s = normalizeStyle({ bondLength: -4, fontFamily: 'x"><script>', chargeStyle: 'odd', chainAngle: 300 });
+    const s = normalizeStyle({ bondLength: -4, fontFamily: 'x"><script>', chainAngle: 300 });
     expect(s.bondLength).toBe(3);
     expect(s.fontFamily).toBe(base.fontFamily);
-    expect(s.chargeStyle).toBe('plain');
     expect(s.chainAngle).toBe(180);
     expect(s.snapAngle).toBe(15);
   });
@@ -51,11 +50,7 @@ describe('style options in the renderer', () => {
     expect(render(m)).toContain('<tspan>H</tspan>');
     expect(render(m, { hetH: false })).not.toContain('<tspan>H</tspan>');
   });
-  it('draws circled charges and square line ends when asked', () => {
-    const m = new Molecule();
-    m.addAtom('N', 0, 0, { charge: 1 });
-    expect(render(m, { chargeStyle: 'circled' })).toContain('⊕');
-    expect(render(m)).toContain('>+<');
+  it('draws square line ends when asked', () => {
     const e = ethanol();
     expect(render(e, { lineCap: 'butt' })).toContain('stroke-linecap="butt"');
   });

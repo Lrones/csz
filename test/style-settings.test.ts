@@ -97,3 +97,23 @@ describe('drawing geometry from the style', () => {
     expect(angleAt(m109)).toBeCloseTo(109.5, 0);
   });
 });
+
+describe('highlight sizes in the style', () => {
+  it('have defaults per preset and can be changed', async () => {
+    const { STYLES, normalizeStyle } = await import('../src/render/style');
+    const { renderBody } = await import('../src/render/render');
+    const { Molecule } = await import('../src/model/molecule');
+    const acs = STYLES[0];
+    expect(acs.bondHighlight).toBeCloseTo(14.4 * 0.286, 3);
+    expect(acs.atomHighlight).toBeCloseTo(10 * 0.18, 3);
+    // An older saved style without the values: derived from its own sizes.
+    const old = normalizeStyle({ bondLength: 20, fontSize: 12 });
+    expect(old.bondHighlight).toBeCloseTo(20 * 0.286, 3);
+    const m = new Molecule();
+    const a = m.addAtom('C', 0, 0);
+    const b = m.addAtom('C', 1, 0);
+    m.addBond(a.id, b.id, 1, { highlight: '#fff59d' });
+    const svg = renderBody(m, { style: { ...acs, bondHighlight: 7 }, colors: 'mono', dativeArrows: true });
+    expect(svg).toContain('stroke="#fff59d" stroke-width="7"');
+  });
+});

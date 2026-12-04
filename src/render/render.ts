@@ -1009,11 +1009,11 @@ export function renderBody(mol: Molecule, o: RenderOptions): string {
   // Bond highlights first, under the atom highlights: broad bands with round ends, so the
   // highlights of neighbouring bonds join into one stroke.
   for (const b of mol.bonds.values()) {
-    if (b.highlight) ctx.out.push(bondHighlightSvg(ctx.pos(mol.atom(b.a)), ctx.pos(mol.atom(b.b)), b.highlight, o.style.bondLength));
+    if (b.highlight) ctx.out.push(bondHighlightSvg(ctx.pos(mol.atom(b.a)), ctx.pos(mol.atom(b.b)), b.highlight, o.style.bondHighlight));
   }
   for (const a of mol.atoms.values()) {
     const e = a.highlight && ctx.ext.get(a.id);
-    if (e) ctx.out.push(highlightSvg(a.highlightPart === 'head' ? e.head : e, a.highlight!, o.style.fontSize));
+    if (e) ctx.out.push(highlightSvg(a.highlightPart === 'head' ? e.head : e, a.highlight!, o.style.fontSize, o.style.atomHighlight));
   }
   for (const h of mol.haptics.values()) drawHaptic(ctx, h);
   for (const b of mol.bonds.values()) drawBond(ctx, ctx.aroBonds.has(b.id) ? { ...b, order: 1, position: undefined } : b);
@@ -1027,22 +1027,19 @@ export function renderBody(mol: Molecule, o: RenderOptions): string {
   return outlineText(ctx.out.join('\n'), HAS_DRAWN_SIGN);
 }
 
-/** Width of a bond highlight in bond lengths: the editor's selection mark of a bond (0.26) + 10 %. */
-export const BOND_HIGHLIGHT_WIDTH = 0.26 * 1.1;
-
-/** Highlighter band along a bond (from atom to atom, round ends), as wide as a bond's selection mark + 10 %. */
-export function bondHighlightSvg(p: Point, q: Point, color: string, bondLength: number): string {
+/** Highlighter band of the given width along a bond (from atom to atom, round ends). */
+export function bondHighlightSvg(p: Point, q: Point, color: string, width: number): string {
   const stroke = /^#[0-9a-fA-F]{6}$/.test(color) ? color : '#fff176';
-  return `<line x1="${fmt(p.x)}" y1="${fmt(p.y)}" x2="${fmt(q.x)}" y2="${fmt(q.y)}" stroke="${stroke}" stroke-width="${fmt(bondLength * BOND_HIGHLIGHT_WIDTH)}" stroke-linecap="round"/>`;
+  return `<line x1="${fmt(p.x)}" y1="${fmt(p.y)}" x2="${fmt(q.x)}" y2="${fmt(q.y)}" stroke="${stroke}" stroke-width="${fmt(width)}" stroke-linecap="round"/>`;
 }
 
 /**
  * Highlighter behind a label, under the bonds: a circle around a short label (one symbol),
  * a box with clearly rounded corners around a wider one.
  */
-export function highlightSvg(e: { x1: number; y1: number; x2: number; y2: number }, color: string, fs: number): string {
+export function highlightSvg(e: { x1: number; y1: number; x2: number; y2: number }, color: string, fs: number, padding = fs * 0.18): string {
   const fill = /^#[0-9a-fA-F]{6}$/.test(color) ? color : '#fff176';
-  const pad = fs * 0.18;
+  const pad = padding;
   const w = e.x2 - e.x1 + 2 * pad;
   const h = e.y2 - e.y1 + 2 * pad;
   if (w <= h * 1.25) {
@@ -1179,7 +1176,7 @@ export function bounds(mol: Molecule, style: DrawingStyle): { x: number; y: numb
     const x = a.x * style.bondLength;
     const y = a.y * style.bondLength;
     const banded = mol.bondsOf(a.id).some((b) => b.highlight);
-    const pad = hasLabel(mol, a) ? style.fontSize * 1.6 : banded ? (style.bondLength * BOND_HIGHLIGHT_WIDTH) / 2 : style.lineWidth * 2;
+    const pad = hasLabel(mol, a) ? style.fontSize * 1.6 : banded ? (style.bondHighlight ?? style.bondLength * 0.286) / 2 : style.lineWidth * 2;
     const g = groupLabel(mol, a, style);
     minX = Math.min(minX, x - pad + (g ? Math.min(0, g.startX) : 0));
     maxX = Math.max(maxX, x + pad + (g ? Math.max(0, g.startX + g.width) : 0));

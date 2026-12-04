@@ -22,7 +22,6 @@ export interface DrawingStyle {
   fontSize: number;
   /** Size of sub- and superscripts as a fraction of the font size. */
   subScale: number;
-  /** Charges as + / − or circled ⊕ / ⊖. */
   /** Carbon labels: none (skeletal), terminal CH3 groups, or every carbon. */
   carbons: 'none' | 'terminal' | 'all';
   /** Implicit hydrogens on heteroatoms (OH, NH2) are written. */
@@ -33,6 +32,10 @@ export interface DrawingStyle {
   chainAngle: number;
   /** Angle grid for drawn bonds (degrees). */
   snapAngle: number;
+  /** Width of the highlight band along a bond. */
+  bondHighlight: number;
+  /** Free space between an atom label and the edge of its highlight. */
+  atomHighlight: number;
 }
 
 export const DEFAULTS = {
@@ -56,7 +59,12 @@ function scaled(
 ): DrawingStyle {
   // Margin and hash spacing are not in every sheet; scale the ACS 1996 values (1.6 / 2.5 pt at 14.4 pt).
   const k = bondLength / 14.4;
-  return { id, name, bondLength, lineWidth, boldWidth, bondSpacing, fontFamily, fontSize, margin: 1.6 * k, hashSpacing: 2.5 * k, ...DEFAULTS };
+  // Highlights: a bond band as wide as the editor's selection mark of a bond + 10 %; the label
+  // highlight 0.18 font sizes larger than the label.
+  return {
+    id, name, bondLength, lineWidth, boldWidth, bondSpacing, fontFamily, fontSize, margin: 1.6 * k, hashSpacing: 2.5 * k,
+    bondHighlight: bondLength * 0.286, atomHighlight: fontSize * 0.18, ...DEFAULTS,
+  };
 }
 
 export const STYLES: DrawingStyle[] = [
@@ -94,6 +102,9 @@ export function normalizeStyle(v: unknown, base: DrawingStyle = STYLES[0]): Draw
     lineCap: oneOf(s.lineCap, ['round', 'butt'] as const, base.lineCap ?? DEFAULTS.lineCap),
     chainAngle: num(s.chainAngle, 90, 180, base.chainAngle ?? DEFAULTS.chainAngle),
     snapAngle: num(s.snapAngle, 1, 90, base.snapAngle ?? DEFAULTS.snapAngle),
+    // Older styles without these values: derived from their own bond length and font size.
+    bondHighlight: num(s.bondHighlight, 0.5, 50, typeof s.bondLength === 'number' ? s.bondLength * 0.286 : base.bondHighlight),
+    atomHighlight: num(s.atomHighlight, 0, 20, typeof s.fontSize === 'number' ? s.fontSize * 0.18 : base.atomHighlight),
   };
 }
 

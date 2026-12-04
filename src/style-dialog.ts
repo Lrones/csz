@@ -29,6 +29,11 @@ const LENGTHS: [keyof DrawingStyle, string, string][] = [
   ['margin', 'Label margin', 'Free space between a bond end and an atom label'],
 ];
 
+const HIGHLIGHTS: [keyof DrawingStyle, string, string][] = [
+  ['bondHighlight', 'Bond highlight width', 'Width of the highlight band along a bond'],
+  ['atomHighlight', 'Label highlight margin', 'Free space between an atom label and the edge of its highlight'],
+];
+
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
 
 function readUnit(): LengthUnit {
@@ -103,6 +108,9 @@ export function initStyleDialog(editor: Editor, styleSelect: HTMLSelectElement, 
           <label title="Distance between the two lines of a double bond, in % of the bond length">Double bond spacing <span><input type="number" min="5" max="50" step="1" data-k="bondSpacing" data-scale="100" value="${Math.round(s.bondSpacing * 100)}"/> %</span></label>
           <label>Line ends <select data-k="lineCap"><option value="round" ${s.lineCap === 'round' ? 'selected' : ''}>round</option><option value="butt" ${s.lineCap === 'butt' ? 'selected' : ''}>square</option></select></label>
         </fieldset>
+        <fieldset><legend>Highlights</legend>
+          ${HIGHLIGHTS.map(([k, l, tt]) => `<label title="${tt}">${l} <span><input type="number" min="0" step="${stepOf(k)}" data-len="${k}" value="${f(s[k] as number)}"/> ${unit}</span></label>`).join('')}
+        </fieldset>
         <fieldset><legend>Text</legend>
           <label title="Fonts built into CSZ: drawings look the same everywhere, exported SVGs carry the letters as outlines">Font <select data-font>${FONTS.map(([n, css]) => `<option value="${esc(css)}" ${css === s.fontFamily ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></label>
           <label>Font size <span><input type="number" min="2" max="72" step="0.5" data-k="fontSize" value="${s.fontSize}"/> pt</span></label>
@@ -141,7 +149,7 @@ export function initStyleDialog(editor: Editor, styleSelect: HTMLSelectElement, 
     dlg.querySelectorAll<HTMLInputElement>('[data-len]').forEach((inp) =>
       inp.addEventListener('change', () => {
         const v = Number(inp.value);
-        if (Number.isFinite(v) && v > 0) apply({ [inp.dataset.len!]: fromUnit(v, unit) });
+        if (Number.isFinite(v) && v >= 0) apply({ [inp.dataset.len!]: fromUnit(v, unit) });
       }),
     );
     dlg.querySelectorAll<HTMLInputElement | HTMLSelectElement>('[data-k]').forEach((el) =>

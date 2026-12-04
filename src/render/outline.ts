@@ -1,4 +1,4 @@
-import { builtinFont, fontFaces, glyphOf } from './fonts';
+import { builtinFont, DRAWN_SIGNS, fontFaces, glyphOf } from './fonts';
 
 /**
  * Turns the text of a rendered CSZ drawing into outlines (filled paths) drawn with the built-in
@@ -50,6 +50,13 @@ function runsOf(open: string, body: string): Run[] {
   return runs;
 }
 
+/** Characters left out of an outlined SVG because no built-in font has them. */
+export function missingGlyphs(svg: string): string {
+  const out = new Set<string>();
+  for (const m of svg.matchAll(/data-missing-glyphs="([^"]*)"/g)) for (const ch of unescape(m[1])) out.add(ch);
+  return [...out].join('');
+}
+
 /** Circled plus and minus (charges in the "⊕ ⊖" style), which the built-in fonts lack. */
 function circled(ch: string, x: number, y: number, size: number): string {
   const r = size * 0.3;
@@ -64,7 +71,48 @@ function circled(ch: string, x: number, y: number, size: number): string {
   return ring + h + v;
 }
 
-const CIRCLED_ADVANCE = 0.72;
+const rect = (x: number, y: number, w: number, h: number) => `M${fmt(x)} ${fmt(y)}h${fmt(w)}v${fmt(h)}h${fmt(-w)}Z`;
+
+/** Horizontal arrows: full heads (→ ← ↔) or half heads (harpoons of ⇌), on the maths axis. */
+function arrow(x0: number, x1: number, y: number, size: number, right: 'full' | 'up' | 'down' | null, left: 'full' | 'up' | 'down' | null): string {
+  const t = size * 0.06;
+  const hl = size * 0.26;
+  const hw = size * 0.16;
+  let d = rect(x0 + (left ? hl * 0.6 : 0), y - t / 2, x1 - x0 - (left ? hl * 0.6 : 0) - (right ? hl * 0.6 : 0), t);
+  const head = (tip: number, dir: 1 | -1, kind: 'full' | 'up' | 'down') => {
+    const base = tip - dir * hl;
+    const up = kind === 'down' ? y : y - hw;
+    const down = kind === 'up' ? y + t / 2 : y + hw;
+    const top = kind === 'down' ? y - t / 2 : up;
+    return `M${fmt(tip)} ${fmt(y)}L${fmt(base)} ${fmt(top)}L${fmt(base + dir * hl * 0.35)} ${fmt(y)}L${fmt(base)} ${fmt(down)}Z`;
+  };
+  if (right) d += head(x1, 1, right);
+  if (left) d += head(x0, -1, left);
+  return d;
+}
+
+/** Outline of a sign the fonts lack (DRAWN_SIGNS), starting at x on baseline y. */
+function drawnSign(ch: string, x: number, y: number, size: number): string {
+  const w = DRAWN_SIGNS[ch] * size;
+  const a = x + size * 0.08;
+  const b = x + w - size * 0.08;
+  const axis = y - size * 0.33;
+  switch (ch) {
+    case '⊕':
+    case '⊖':
+      return circled(ch, x, y, size);
+    case '→':
+      return arrow(a, b, axis, size, 'full', null);
+    case '←':
+      return arrow(a, b, axis, size, null, 'full');
+    case '↔':
+      return arrow(a, b, axis, size, 'full', 'full');
+    case '⇌':
+      return arrow(a, b, axis - size * 0.1, size, 'up', null) + arrow(a, b, axis + size * 0.1, size, null, 'down');
+    default: // ⇄
+      return arrow(a, b, axis - size * 0.12, size, 'full', null) + arrow(a, b, axis + size * 0.12, size, null, 'full');
+  }
+}
 
 /** Width and outline of one text run starting at (x, y). */
 function layoutRun(family: string, r: Run, x: number, y: number, draw: boolean): { width: number; d: string; missing: string } {
@@ -74,9 +122,9 @@ function layoutRun(family: string, r: Run, x: number, y: number, draw: boolean):
   let w = 0;
   let prev: ReturnType<typeof glyphOf> = null;
   for (const ch of r.text) {
-    if (ch === '⊕' || ch === '⊖') {
-      if (draw) d += circled(ch, x + w, y, r.size);
-      w += CIRCLED_ADVANCE * r.size;
+    if (ch in DRAWN_SIGNS) {
+      if (draw) d += drawnSign(ch, x + w, y, r.size);
+      w += DRAWN_SIGNS[ch] * r.size;
       prev = null;
       continue;
     }

@@ -15,7 +15,7 @@ import { Molecule, type BondColoring } from './model/molecule';
 import { cszMetadata, extractCszFromSvg } from './io/svg-embed';
 import { renderSvgDocument } from './render/render';
 import { registerFonts } from './render/fonts';
-import { outlineText } from './render/outline';
+import { missingGlyphs, outlineText } from './render/outline';
 import { initStyleDialog } from './style-dialog';
 
 const $ = <T extends HTMLElement>(sel: string) => document.querySelector(sel) as T;
@@ -571,12 +571,15 @@ function updateUndoButtons(): void {
 function drawingSvg(): string {
   const json = serializeCsz(editor.mol, { ...editor.settings });
   // Letters as outlines in the built-in fonts: the file looks the same in every program.
-  return outlineText(renderSvgDocument(
+  const svg = outlineText(renderSvgDocument(
     editor.mol,
     { style: editor.style, colors: editor.settings.colors, dativeArrows: editor.settings.dativeArrows, aromaticCircles: editor.settings.aromaticCircles, hapticStyle: editor.settings.hapticStyle, bondGradient: editor.settings.bondGradient, bondColoring: editor.settings.bondColoring, lonePairs: editor.settings.lonePairs },
     cszMetadata(json),
     (editor.settings.exportScale ?? 100) / 100,
   ));
+  const missing = missingGlyphs(svg);
+  if (missing) statusEl.textContent = `Not in the built-in fonts, left out of the SVG: ${missing}`;
+  return svg;
 }
 
 /**

@@ -3,6 +3,10 @@ import arimoLatin from '@fontsource/arimo/files/arimo-latin-400-normal.woff?inli
 import arimoGreek from '@fontsource/arimo/files/arimo-greek-400-normal.woff?inline';
 import arimoLatinI from '@fontsource/arimo/files/arimo-latin-400-italic.woff?inline';
 import arimoGreekI from '@fontsource/arimo/files/arimo-greek-400-italic.woff?inline';
+import arimoExt from '@fontsource/arimo/files/arimo-latin-ext-400-normal.woff?inline';
+import arimoExtI from '@fontsource/arimo/files/arimo-latin-ext-400-italic.woff?inline';
+import tinosExt from '@fontsource/tinos/files/tinos-latin-ext-400-normal.woff?inline';
+import tinosExtI from '@fontsource/tinos/files/tinos-latin-ext-400-italic.woff?inline';
 import tinosLatin from '@fontsource/tinos/files/tinos-latin-400-normal.woff?inline';
 import tinosGreek from '@fontsource/tinos/files/tinos-greek-400-normal.woff?inline';
 import tinosLatinI from '@fontsource/tinos/files/tinos-latin-400-italic.woff?inline';
@@ -28,12 +32,19 @@ export const BUILTIN_FONTS: BuiltinFont[] = [
 ];
 
 const LATIN = 'U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD';
+const LATIN_EXT = 'U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF';
 const GREEK = 'U+0370-0377,U+037A-037F,U+0384-038A,U+038C,U+038E-03A1,U+03A3-03FF';
 
 /** Font files per family and style, in fallback order, each with its Unicode range. */
 const FILES: Record<string, { normal: [string, string][]; italic: [string, string][] }> = {
-  Arimo: { normal: [[arimoLatin, LATIN], [arimoGreek, GREEK]], italic: [[arimoLatinI, LATIN], [arimoGreekI, GREEK]] },
-  Tinos: { normal: [[tinosLatin, LATIN], [tinosGreek, GREEK]], italic: [[tinosLatinI, LATIN], [tinosGreekI, GREEK]] },
+  Arimo: {
+    normal: [[arimoLatin, LATIN], [arimoExt, LATIN_EXT], [arimoGreek, GREEK]],
+    italic: [[arimoLatinI, LATIN], [arimoExtI, LATIN_EXT], [arimoGreekI, GREEK]],
+  },
+  Tinos: {
+    normal: [[tinosLatin, LATIN], [tinosExt, LATIN_EXT], [tinosGreek, GREEK]],
+    italic: [[tinosLatinI, LATIN], [tinosExtI, LATIN_EXT], [tinosGreekI, GREEK]],
+  },
 };
 
 /** The built-in font a stored font name stands for: serif fonts become Tinos, anything else Arimo. */
@@ -66,6 +77,12 @@ export function fontFaces(family: string, italic = false): Font[] {
   return fonts;
 }
 
+/**
+ * Signs the fonts lack, which CSZ draws itself (outline.ts): advance width in em.
+ * Circled charges and the arrows used in schemes and text boxes.
+ */
+export const DRAWN_SIGNS: Record<string, number> = { '⊕': 0.72, '⊖': 0.72, '→': 1, '←': 1, '↔': 1, '⇌': 1, '⇄': 1 };
+
 /** The glyph for a character and the font it comes from, or null when no built-in file has it. */
 export function glyphOf(fonts: Font[], ch: string): { font: Font; glyph: Glyph } | null {
   for (const font of fonts) if (font.hasChar(ch)) return { font, glyph: font.charToGlyph(ch) };
@@ -80,7 +97,7 @@ export function measureText(family: string, text: string, size: number, italic =
   for (const ch of text) {
     const g = glyphOf(fonts, ch);
     if (!g) {
-      w += 0.6 * size; // drawn as a shape (⊕, ⊖) or not available
+      w += (DRAWN_SIGNS[ch] ?? 0.6) * size; // drawn as a shape, or not available
       prev = null;
       continue;
     }

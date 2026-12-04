@@ -61,3 +61,18 @@ describe('SVG export with outlined text', () => {
     expect(out).not.toContain('data-missing-glyphs');
   });
 });
+
+describe('extended characters', () => {
+  it('has Latin Extended letters and draws reaction arrows', async () => {
+    const { missingGlyphs } = await import('../src/render/outline');
+    const out = outlineText('<svg><text x="0" y="0" font-size="10" font-family="Arimo" fill="#000">łčő A → B ⇌ C ← ↔ ⇄</text></svg>');
+    expect(missingGlyphs(out)).toBe('');
+    const tinos = outlineText('<svg><text x="0" y="0" font-size="10" font-family="Tinos" fill="#000">Łódź</text></svg>');
+    expect(missingGlyphs(tinos)).toBe('');
+  });
+
+  it('reports characters no built-in font has', async () => {
+    const { missingGlyphs } = await import('../src/render/outline');
+    expect(missingGlyphs(outlineText('<svg><text x="0" y="0" font-size="10" font-family="Arimo" fill="#000">a 中 b</text></svg>'))).toBe('中');
+  });
+});

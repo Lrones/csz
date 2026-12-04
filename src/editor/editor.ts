@@ -39,7 +39,7 @@ function coloringButtons(current: BondColoring, col: string, el: string): string
   ];
   return items.map(([k, icon, t]) => `<button data-col="${k}" class="icon-only${k === current ? ' active' : ''}" title="${esc(t)}" aria-label="${esc(t)}">${icon}</button>`).join('');
 }
-import { aromaticRings, bounds, bracketSvg, doubleBondPlacement, hasLabel, renderBody, ringCircleOverride, textBoxExtent } from '../render/render';
+import { aromaticRings, bounds, bracketSvg, doubleBondPlacement, hasLabel, partialPosition, renderBody, ringCircleOverride, textBoxExtent } from '../render/render';
 import { normalizeStyle, styleById, type DrawingStyle } from '../render/style';
 import { eraseAlong, eraseAt, removeBondTidy } from './erase';
 import { ElementKeys } from './keys';
@@ -63,6 +63,8 @@ type Hover =
   | { type: 'haptic'; id: number }
   | { type: 'bracket'; id: number }
   | { type: 'text'; id: number }
+  /** The partial charge (δ+, δ−) of atom `id`. */
+  | { type: 'partial'; id: number }
   | null;
 
 export interface ViewSettings {
@@ -156,6 +158,7 @@ export class Editor {
     | { mode: 'erase'; last: Point; changed: boolean }
     | { mode: 'drag'; atoms: number[]; brackets?: number[]; texts?: number[]; editText?: number; start: Point; last: Point; moved: boolean }
     | { mode: 'bracket'; start: Point; end: Point }
+    | { mode: 'partial'; id: number; moved: boolean }
     | { mode: 'pan'; last: { x: number; y: number } }
     | { mode: 'select'; points: Point[]; add: boolean }
     | { mode: 'rotate'; pivot: Point; orig: Map<number, Point>; angle: number; fine: number }
@@ -270,6 +273,7 @@ export class Editor {
         charge: a.charge,
         isotope: a.isotope,
         partial: a.partial,
+        partialAngle: a.partialAngle,
         hCount: a.hCount,
       });
       map.set(a.id, n.id);
@@ -524,6 +528,13 @@ export class Editor {
       under = line(br.x1) + line(br.x2);
     } else if (h?.type === 'text' && this.mol.texts.has(h.id)) {
       under = this.textRect(this.mol.texts.get(h.id)!, '#dbe6fe');
+    } else if (h?.type === 'partial' && this.mol.atoms.has(h.id)) {
+      const a = this.mol.atom(h.id);
+      const q = this.partialAt(a);
+      const r = (this.style.fontSize * (hasLabel(this.mol, a) ? 1 : 0.9)) / bl;
+      // The circle the partial charge moves on, and the charge itself.
+      marksOver += `<circle cx="${a.x * bl}" cy="${a.y * bl}" r="${r * bl}" fill="none" stroke="#2563eb" stroke-opacity="0.35" stroke-width="${0.6}" stroke-dasharray="2 2"/>`;
+      marksOver += `<circle cx="${q.x * bl}" cy="${q.y * bl}" r="${this.style.fontSize * 0.5}" fill="#2563eb" fill-opacity="0.18"/>`;
     }
     for (const id of [...this.selection]) if (!this.mol.atoms.has(id)) this.selection.delete(id);
     for (const id of [...this.textSelection]) if (!this.mol.texts.has(id)) this.textSelection.delete(id);
@@ -653,7 +664,24 @@ export class Editor {
     return { x: this.view.ox + (e.clientX - r.left) / this.view.s, y: this.view.oy + (e.clientY - r.top) / this.view.s };
   }
 
+  /** Position of an atom's partial charge, as drawn. */
+  private partialAt(a: Atom): Point {
+    return partialPosition(this.mol, a, this.style, !!(this.settings.showCip && this.atomCip?.get(a.id)));
+  }
+
   private hitTest(p: Point): Hover {
+    // Partial charges first: small marks next to atoms that would otherwise catch the pointer.
+    let pBest: Atom | null = null;
+    let pD = (this.style.fontSize * 0.55) / this.style.bondLength;
+    for (const x of this.mol.atoms.values()) {
+      if (!x.partial) continue;
+      const d = dist(p, this.partialAt(x));
+      if (d < pD && d < dist(p, x)) {
+        pD = d;
+        pBest = x;
+      }
+    }
+    if (pBest) return { type: 'partial', id: pBest.id };
     const a = nearestAtom(this.mol, p, 0.32);
     if (a) return { type: 'atom', id: a.id };
     const t = this.textAt(p);
@@ -721,6 +749,7 @@ export class Editor {
   private describeHover(): string {
     const h = this.hover;
     if (!h) return '';
+    if (h.type === 'partial') return 'Partial charge · drag to move it around the atom (shift: 15° steps), Del to remove, right-click for the atom menu';
     if (h.type === 'atom') {
       const a = this.mol.atom(h.id);
       if (a.abbr) return `Group ${a.abbr} · type a symbol or abbreviation, right-click for more`;
@@ -770,6 +799,11 @@ export class Editor {
     }
     if (e.button === 1 || (e.button === 0 && e.altKey)) {
       this.gesture = { mode: 'pan', last: { x: e.clientX, y: e.clientY } };
+      return;
+    }
+    if (this.hover?.type === 'partial') {
+      // A partial charge moves on a circle around its atom (any tool).
+      this.gesture = { mode: 'partial', id: this.hover.id, moved: false };
       return;
     }
     if (this.hover?.type === 'text' && this.tool !== 'erase') {
@@ -907,6 +941,14 @@ export class Editor {
     } else if (g.mode === 'bracket') {
       g.end = p;
       this.renderOverlay();
+    } else if (g.mode === 'partial') {
+      const a = this.mol.atoms.get(g.id);
+      if (!a) return;
+      let deg = (Math.atan2(p.y - a.y, p.x - a.x) * 180) / Math.PI;
+      if (e.shiftKey) deg = Math.round(deg / 15) * 15; // shift: steps of 15°
+      a.partialAngle = Math.round(deg * 10) / 10;
+      g.moved = true;
+      this.render();
     } else if (g.mode === 'rotate') {
       this.updateRotate(p);
     } else if (g.mode === 'drag') {
@@ -1000,6 +1042,10 @@ export class Editor {
     if (g.mode === 'rotate') {
       if (g.angle + g.fine !== 0) this.commit();
       this.cb.onStatus?.('');
+      return;
+    }
+    if (g.mode === 'partial') {
+      if (g.moved) this.commit();
       return;
     }
     if (g.mode === 'drag') {
@@ -1607,7 +1653,10 @@ export class Editor {
     else if (h.type === 'bond') removeBondTidy(this.mol, h.id);
     else if (h.type === 'bracket') this.mol.brackets.delete(h.id);
     else if (h.type === 'text') this.mol.texts.delete(h.id);
-    else this.mol.removeHaptic(h.id);
+    else if (h.type === 'partial') {
+      const a = this.mol.atoms.get(h.id);
+      if (a) [a.partial, a.partialAngle] = [undefined, undefined];
+    } else this.mol.removeHaptic(h.id);
     this.hover = null;
     this.commit();
   }
@@ -1745,7 +1794,7 @@ export class Editor {
     if (!h) this.ringMenu(ring!);
     else if (h.type === 'bracket') this.bracketMenu(h.id);
     else if (h.type === 'text') this.textMenu(h.id);
-    else if (h.type === 'atom') this.atomMenu(h.id);
+    else if (h.type === 'atom' || h.type === 'partial') this.atomMenu(h.id);
     else if (h.type === 'bond') this.bondMenu(h.id);
     else this.hapticMenu(h.id);
   }
@@ -1831,7 +1880,7 @@ export class Editor {
       <div class="row"><span>Label</span><input data-f="el" value="${esc(a.abbr ?? a.el)}" maxlength="40" title="Element symbol, group abbreviation (OMe, Ph, Boc...) or any text (R, X, Nu...)"/></div>
       <div class="row"><span>Charge</span><button data-c="-1">−</button><b data-f="charge">${a.charge > 0 ? '+' : ''}${a.charge}</b><button data-c="1">+</button></div>
       ${a.charge ? this.chargeKindRow(a) : ''}
-      <div class="row"><span>Partial</span><button data-p="δ+">δ+</button><button data-p="δ−">δ−</button><button data-p="">none</button></div>
+      <div class="row"><span>Partial</span><button data-p="δ+" class="${a.partial === 'δ+' ? 'active' : ''}">δ+</button><button data-p="δ−" class="${a.partial === 'δ−' ? 'active' : ''}">δ−</button><button data-p="">none</button>${a.partial && a.partialAngle !== undefined ? '<button data-p-auto title="Back to the freest spot around the atom">auto place</button>' : ''}</div>
       <div class="row"><span>Radical</span>${(
         [
           ['0', 'none'],
@@ -1924,6 +1973,11 @@ export class Editor {
         this.closeMenu();
       }),
     );
+    this.menu.querySelector('[data-p-auto]')?.addEventListener('click', () => {
+      a.partialAngle = undefined;
+      this.commit();
+      this.closeMenu();
+    });
     this.menu.querySelector('[data-colh]')?.addEventListener('click', () => {
       a.colorH = a.colorH ? undefined : true;
       this.commit();

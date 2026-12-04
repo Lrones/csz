@@ -155,6 +155,8 @@ h3 {
   background: #fff;
   touch-action: none;
   cursor: crosshair;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 .status {

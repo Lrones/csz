@@ -33,6 +33,8 @@ export interface Atom {
   chargeKind?: 'formal' | 'ionic';
   /** Partial charge label, e.g. 'δ+' or 'δ−'. Purely annotative. */
   partial?: 'δ+' | 'δ−';
+  /** Direction of the partial charge from the atom in degrees (0 = right, 90 = down); unset = the freest direction. */
+  partialAngle?: number;
   /** Unpaired electrons drawn as dots: 1 = radical, 2 = diradical (triplet carbene...). */
   radical?: 1 | 2;
   /** Lone pairs on this atom: true/false overrides the view setting. */

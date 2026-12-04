@@ -39,6 +39,7 @@ function atomOut(a: Atom): Atom {
   if (a.isotope !== undefined) out.isotope = a.isotope;
   if (a.chargeKind === 'formal' || a.chargeKind === 'ionic') out.chargeKind = a.chargeKind;
   if (a.partial !== undefined) out.partial = a.partial;
+  if (a.partial !== undefined && typeof a.partialAngle === 'number' && Number.isFinite(a.partialAngle)) out.partialAngle = Math.round(a.partialAngle * 10) / 10;
   if (a.radical) out.radical = a.radical;
   if (a.lonePairs !== undefined) out.lonePairs = a.lonePairs;
   if (a.showLabel && a.el === 'C') out.showLabel = true;

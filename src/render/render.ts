@@ -812,6 +812,64 @@ function drawElectrons(ctx: Ctx, atom: Atom): void {
   });
 }
 
+/** Shortest angle between two directions, in degrees (0..180). */
+const angleDiff = (a: number, b: number) => Math.abs((((a - b) % 360) + 540) % 360 - 180);
+
+/**
+ * The freest direction around an atom (degrees, 0 = right, 90 = down) for an annotation such as
+ * a partial charge: as far as possible from bonds, η bonds, the label's H, charge and isotope and
+ * the R/S label. Among equally free directions the upper right wins.
+ */
+export function freestAngle(mol: Molecule, atom: Atom, cip = false): number {
+  const busy: number[] = [];
+  const deg = (dx: number, dy: number) => (Math.atan2(dy, dx) * 180) / Math.PI;
+  for (const n of mol.neighbors(atom.id)) busy.push(deg(n.x - atom.x, n.y - atom.y));
+  for (const h of mol.hapticsOf(atom.id)) {
+    const c = mol.centroid(h.atoms);
+    busy.push(deg(c.x - atom.x, c.y - atom.y));
+  }
+  const labelled = hasLabel(mol, atom) && !groupLabelText(atom);
+  if (labelled && labelHydrogens(mol, atom) > 0) busy.push({ right: 0, left: 180, up: -90, down: 90 }[hSide(mol, atom)]);
+  if (atom.charge) busy.push(-30);
+  if (atom.isotope) busy.push(-150);
+  if (cip) {
+    // The R/S label points away from the bonds.
+    let vx = 0;
+    let vy = 0;
+    for (const n of mol.neighbors(atom.id)) {
+      const l = Math.hypot(n.x - atom.x, n.y - atom.y) || 1;
+      vx -= (n.x - atom.x) / l;
+      vy -= (n.y - atom.y) / l;
+    }
+    busy.push(Math.hypot(vx, vy) < 0.3 ? -45 : deg(vx, vy));
+  }
+  if (!busy.length) return -45;
+  let best = -45;
+  let bestScore = -Infinity;
+  for (let a = -180; a < 180; a += 5) {
+    const free = Math.min(...busy.map((b) => angleDiff(a, b)));
+    const score = free - 0.01 * angleDiff(a, -45);
+    if (score > bestScore + 1e-9) {
+      bestScore = score;
+      best = a;
+    }
+  }
+  return best;
+}
+
+/** Whether the atom is drawn as a group abbreviation (OMe, CO2Me...). */
+function groupLabelText(atom: Atom): boolean {
+  return !!atom.abbr;
+}
+
+/** Where the partial charge (δ+, δ−) of an atom sits, in model units: on a circle of fixed radius around the atom. */
+export function partialPosition(mol: Molecule, atom: Atom, style: DrawingStyle, cip = false): Point & { angle: number } {
+  const angle = atom.partialAngle ?? freestAngle(mol, atom, cip);
+  const r = (hasLabel(mol, atom) ? style.fontSize * 1.0 : style.fontSize * 0.9) / style.bondLength;
+  const rad = (angle * Math.PI) / 180;
+  return { x: atom.x + Math.cos(rad) * r, y: atom.y + Math.sin(rad) * r, angle };
+}
+
 function drawAnnotations(ctx: Ctx): void {
   const { mol, o } = ctx;
   const s = o.style;
@@ -838,8 +896,11 @@ function drawAnnotations(ctx: Ctx): void {
       );
     }
     if (atom.partial) {
+      // On a circle of fixed radius around the atom: where the user dragged it, else the freest spot.
+      const k = s.bondLength;
+      const q = partialPosition(mol, atom, s, !!cip);
       ctx.out.push(
-        `<text x="${fmt(p.x + s.fontSize * 0.55)}" y="${fmt(p.y - s.fontSize * 0.6)}" font-size="${fmt(small)}" ${font} fill="${color(ctx, atom)}">${esc(atom.partial)}</text>`,
+        `<text x="${fmt(q.x * k)}" y="${fmt(q.y * k + small * 0.35)}" text-anchor="middle" font-size="${fmt(small)}" ${font} fill="${color(ctx, atom)}">${esc(atom.partial)}</text>`,
       );
     }
   }

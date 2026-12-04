@@ -1162,22 +1162,40 @@ export class Editor {
     const fullFrom = bd.colorFrom === a.id || bd.colorFrom === b.id ? bd.colorFrom : dflt;
     // "Whole bond in the colour of a black atom" looks exactly like "Black", so it is offered
     // only once, as "Black", which is then also marked for such a setting.
-    const fullBlack = cur === 'full' && ca.toLowerCase() !== cb.toLowerCase() && isBlack(elementColor(this.mol.atom(fullFrom).el, 'jmol'));
-    const out = [
-      btn('auto', colorBondIcon(ca, cb, true), 'As atoms: follow the colour settings of the two atoms (atom menu, or the Bonds setting at the top)', cur === 'auto'),
-      btn('no', colorBondIcon('#000', '#000'), 'Black', cur === 'no' || fullBlack),
+    // What "As atoms" looks like now (as the renderer decides it): the two end colours.
+    const mode = (x: Atom) => x.colorBonds ?? this.settings.bondColoring ?? 'no';
+    const mono = this.settings.colors !== 'jmol';
+    const endColor = (x: Atom, y: Atom, cx: string, cy: string) => {
+      if (mono) return '#000000';
+      if (mode(y) === 'full' && (mode(x) !== 'full' || (x.el === 'C' && y.el !== 'C'))) return cy;
+      return mode(x) !== 'no' ? cx : '#000000';
+    };
+    const norm = (c: string) => (isBlack(c) ? '#000000' : c.toLowerCase());
+    const look = (p: string, q: string) => `${norm(p)}|${norm(q)}`;
+    type Opt = { col: string; icon: string; title: string; active: boolean; from?: number; look: string };
+    const opts: Opt[] = [
+      { col: 'auto', icon: colorBondIcon(ca, cb, true), title: 'As atoms: follow the colour settings of the two atoms (atom menu, or the Bonds setting at the top)', active: cur === 'auto', look: look(endColor(a, b, ca, cb), endColor(b, a, cb, ca)) },
+      { col: 'no', icon: colorBondIcon('#000', '#000'), title: 'Black', active: cur === 'no', look: look('#000000', '#000000') },
     ];
-    // Same colour at both ends: half and "all A / all B" would look alike, so one "coloured" button.
     if (ca.toLowerCase() === cb.toLowerCase()) {
-      if (!isBlack(ca)) out.push(btn('full', colorBondIcon(ca, ca), 'Coloured: whole bond in the atoms\' colour', cur === 'full' || cur === 'half'));
+      // Same colour at both ends: half and "all A / all B" would look alike, so one "coloured" button.
+      opts.push({ col: 'full', icon: colorBondIcon(ca, ca), title: "Coloured: whole bond in the atoms' colour", active: cur === 'full' || cur === 'half', look: look(ca, ca) });
     } else {
-      out.push(btn('half', colorBondIcon(ca, cb), 'Half: each half in the colour of its atom', cur === 'half'));
+      opts.push({ col: 'half', icon: colorBondIcon(ca, cb), title: 'Half: each half in the colour of its atom', active: cur === 'half', look: look(ca, cb) });
       for (const x of [a, b]) {
         const c = elementColor(x.el, 'jmol');
-        if (isBlack(c)) continue; // same as "Black"
-        out.push(btn('full', colorBondIcon(c, c), `Whole bond in the colour of ${esc(x.el)}`, cur === 'full' && fullFrom === x.id, x.id));
+        opts.push({ col: 'full', icon: colorBondIcon(c, c), title: `Whole bond in the colour of ${esc(x.el)}`, active: cur === 'full' && fullFrom === x.id, from: x.id, look: look(c, c) });
       }
     }
+    // Options that look the same are offered once: the first one stays (As atoms before Black
+    // before the colours) and is marked when any of its look-alikes is the current setting.
+    const kept: Opt[] = [];
+    for (const o of opts) {
+      const twin = kept.find((k) => k.look === o.look);
+      if (twin) twin.active ||= o.active;
+      else kept.push(o);
+    }
+    const out = kept.map((o) => btn(o.col, o.icon, o.title, o.active, o.from));
     return out.join('');
   }
 

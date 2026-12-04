@@ -50,6 +50,8 @@ export const ABBREVIATIONS: Abbreviation[] = [
   { label: 'COOH', smiles: 'C(=O)O', formula: f('CHO2'), reversed: 'HOOC' },
   { label: 'CHO', smiles: 'C=O', formula: f('CHO'), reversed: 'OHC' },
   { label: 'CN', smiles: 'C#N', formula: f('CN'), reversed: 'NC' },
+  // Carbonyl ligand (carbon monoxide, M–CO), bound through C.
+  { label: 'CO', smiles: '[C]=O', formula: f('CO'), reversed: 'OC' },
   { label: 'NO2', smiles: '[N+](=O)[O-]', formula: f('NO2'), reversed: 'O2N' },
   { label: 'NMe2', smiles: 'N(C)C', formula: f('C2H6N'), reversed: 'Me2N' },
   { label: 'NHAc', smiles: 'NC(C)=O', formula: f('C2H4NO'), reversed: 'AcHN' },

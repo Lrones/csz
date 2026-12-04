@@ -1913,8 +1913,10 @@ export class Editor {
       <div class="row"><button data-del>Delete atom</button></div>`;
     const apply = () => {
       const el = (this.menu.querySelector('[data-f=el]') as HTMLInputElement).value.trim();
-      const norm = el.charAt(0).toUpperCase() + el.slice(1).toLowerCase();
-      const group = isElementSymbol(el) || isElementSymbol(norm) ? undefined : findAbbreviation(el);
+      // Case carries meaning (CO is carbon monoxide, Co cobalt): only an all-lowercase entry
+      // ("cl", "co") is read as the element with that symbol.
+      const norm = el === el.toLowerCase() ? el.charAt(0).toUpperCase() + el.slice(1) : el;
+      const group = isElementSymbol(norm) ? undefined : findAbbreviation(el);
       if (group) {
         if (group.label !== a.abbr) this.setLabel(id, group.label, true);
       } else if (isElementSymbol(norm) && (norm !== a.el || a.abbr)) {

@@ -1009,7 +1009,7 @@ export function renderBody(mol: Molecule, o: RenderOptions): string {
   // Bond highlights first, under the atom highlights: broad bands with round ends, so the
   // highlights of neighbouring bonds join into one stroke.
   for (const b of mol.bonds.values()) {
-    if (b.highlight) ctx.out.push(bondHighlightSvg(ctx.pos(mol.atom(b.a)), ctx.pos(mol.atom(b.b)), b.highlight, o.style.fontSize));
+    if (b.highlight) ctx.out.push(bondHighlightSvg(ctx.pos(mol.atom(b.a)), ctx.pos(mol.atom(b.b)), b.highlight, o.style.bondLength));
   }
   for (const a of mol.atoms.values()) {
     const e = a.highlight && ctx.ext.get(a.id);
@@ -1027,10 +1027,13 @@ export function renderBody(mol: Molecule, o: RenderOptions): string {
   return outlineText(ctx.out.join('\n'), HAS_DRAWN_SIGN);
 }
 
-/** Highlighter band along a bond (from atom to atom, round ends). */
-export function bondHighlightSvg(p: Point, q: Point, color: string, fs: number): string {
+/** Width of a bond highlight in bond lengths: the editor's selection mark of a bond (0.26) + 10 %. */
+export const BOND_HIGHLIGHT_WIDTH = 0.26 * 1.1;
+
+/** Highlighter band along a bond (from atom to atom, round ends), as wide as a bond's selection mark + 10 %. */
+export function bondHighlightSvg(p: Point, q: Point, color: string, bondLength: number): string {
   const stroke = /^#[0-9a-fA-F]{6}$/.test(color) ? color : '#fff176';
-  return `<line x1="${fmt(p.x)}" y1="${fmt(p.y)}" x2="${fmt(q.x)}" y2="${fmt(q.y)}" stroke="${stroke}" stroke-width="${fmt(fs * 1.1)}" stroke-linecap="round"/>`;
+  return `<line x1="${fmt(p.x)}" y1="${fmt(p.y)}" x2="${fmt(q.x)}" y2="${fmt(q.y)}" stroke="${stroke}" stroke-width="${fmt(bondLength * BOND_HIGHLIGHT_WIDTH)}" stroke-linecap="round"/>`;
 }
 
 /**
@@ -1176,7 +1179,7 @@ export function bounds(mol: Molecule, style: DrawingStyle): { x: number; y: numb
     const x = a.x * style.bondLength;
     const y = a.y * style.bondLength;
     const banded = mol.bondsOf(a.id).some((b) => b.highlight);
-    const pad = hasLabel(mol, a) ? style.fontSize * 1.6 : banded ? style.fontSize * 0.6 : style.lineWidth * 2;
+    const pad = hasLabel(mol, a) ? style.fontSize * 1.6 : banded ? (style.bondLength * BOND_HIGHLIGHT_WIDTH) / 2 : style.lineWidth * 2;
     const g = groupLabel(mol, a, style);
     minX = Math.min(minX, x - pad + (g ? Math.min(0, g.startX) : 0));
     maxX = Math.max(maxX, x + pad + (g ? Math.max(0, g.startX + g.width) : 0));

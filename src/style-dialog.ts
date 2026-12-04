@@ -86,8 +86,12 @@ export function initStyleDialog(editor: Editor, styleSelect: HTMLSelectElement, 
 
   function render(): void {
     const s = editor.style;
-    const f = (v: number) => String(Math.round(toUnit(v, unit) * 1000) / 1000);
-    const step = 'any';
+    const f = (v: number) => String(Math.round(toUnit(v, unit) * 100) / 100);
+    // Arrow-key steps: 0.1 pt for widths, coarser for the bond length.
+    const stepOf = (k: keyof DrawingStyle) => {
+      const pt = k === 'bondLength' ? 0.5 : 0.1;
+      return unit === 'pt' ? String(pt) : unit === 'mm' ? (k === 'bondLength' ? '0.1' : '0.01') : String(pt);
+    };
     const isUser = s.id.startsWith('user:');
     const fontKnown = FONTS.some(([, css]) => css === s.fontFamily);
     dlg.innerHTML = `
@@ -96,7 +100,7 @@ export function initStyleDialog(editor: Editor, styleSelect: HTMLSelectElement, 
           <label title="Unit of the lengths below">Unit <select data-unit>${(['pt', 'mm', 'px'] as const).map((u) => `<option ${u === unit ? 'selected' : ''}>${u}</option>`).join('')}</select></label>
         </header>
         <fieldset><legend>Bonds</legend>
-          ${LENGTHS.map(([k, l, t]) => `<label title="${t}">${l} <span><input type="number" min="0" step="${step}" data-len="${k}" value="${f(s[k] as number)}"/> ${unit}</span></label>`).join('')}
+          ${LENGTHS.map(([k, l, t]) => `<label title="${t}">${l} <span><input type="number" min="0" step="${stepOf(k)}" data-len="${k}" value="${f(s[k] as number)}"/> ${unit}</span></label>`).join('')}
           <label title="Distance between the two lines of a double bond, in % of the bond length">Double bond spacing <span><input type="number" min="5" max="50" step="1" data-k="bondSpacing" data-scale="100" value="${Math.round(s.bondSpacing * 100)}"/> %</span></label>
           <label>Line ends <select data-k="lineCap"><option value="round" ${s.lineCap === 'round' ? 'selected' : ''}>round</option><option value="butt" ${s.lineCap === 'butt' ? 'selected' : ''}>square</option></select></label>
         </fieldset>

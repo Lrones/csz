@@ -149,6 +149,8 @@ export class Editor {
   /** Whether the last key press applied an element (not a group), for the element usage stats. */
   private lastKeyWasElement = false;
   private view = { ox: -6, oy: -5, s: PX_PER_BOND };
+  /** Bond length the view scale was set for: a new bond length rescales the view, so text keeps its size on screen. */
+  private viewBl = 0;
   private gesture:
     | { mode: 'stroke'; points: Point[] }
     | { mode: 'erase'; last: Point; changed: boolean }
@@ -430,12 +432,18 @@ export class Editor {
     this.render();
   }
 
+  /** Default zoom: PX_PER_BOND for a 14.4 pt bond, so the same pt size looks the same in every style. */
+  private pxPerBond(): number {
+    return (PX_PER_BOND * this.style.bondLength) / 14.4;
+  }
+
   fit(): void {
     const rect = this.svg.getBoundingClientRect();
     const w = rect.width || 800;
     const h = rect.height || 600;
     if (this.mol.atoms.size === 0) {
-      this.view = { ox: -w / 2 / PX_PER_BOND, oy: -h / 2 / PX_PER_BOND, s: PX_PER_BOND };
+      const s0 = this.pxPerBond();
+      this.view = { ox: -w / 2 / s0, oy: -h / 2 / s0, s: s0 };
       return this.render();
     }
     let minX = Infinity;
@@ -448,7 +456,7 @@ export class Editor {
       maxX = Math.max(maxX, a.x);
       maxY = Math.max(maxY, a.y);
     }
-    const s = Math.min(PX_PER_BOND * 1.4, (w - 80) / (maxX - minX + 1.5), (h - 80) / (maxY - minY + 1.5));
+    const s = Math.min(this.pxPerBond() * 1.4, (w - 80) / (maxX - minX + 1.5), (h - 80) / (maxY - minY + 1.5));
     this.view = { s, ox: (minX + maxX) / 2 - w / 2 / s, oy: (minY + maxY) / 2 - h / 2 / s };
     this.render();
   }
@@ -459,6 +467,17 @@ export class Editor {
     setDrawingGeometry(this.style.chainAngle, this.style.snapAngle);
     const rect = this.svg.getBoundingClientRect();
     const bl = this.style.bondLength;
+    if (this.viewBl && this.viewBl !== bl) {
+      // Same screen size per pt: longer bonds look longer, fonts and line widths stay as they are.
+      const w = rect.width || 800;
+      const h = rect.height || 600;
+      const v = this.view;
+      const cx = v.ox + w / 2 / v.s;
+      const cy = v.oy + h / 2 / v.s;
+      const s = (v.s * bl) / this.viewBl;
+      this.view = { s, ox: cx - w / 2 / s, oy: cy - h / 2 / s };
+    }
+    this.viewBl = bl;
     const { ox, oy, s } = this.view;
     this.svg.setAttribute('viewBox', `${ox * bl} ${oy * bl} ${((rect.width || 800) / s) * bl} ${((rect.height || 600) / s) * bl}`);
     this.bodyLayer.innerHTML = renderBody(this.mol, {

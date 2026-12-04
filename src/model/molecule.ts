@@ -52,6 +52,8 @@ export interface Atom {
   colorBonds?: BondColoring;
   /** Highlighter colour (#rrggbb) behind the atom's label. */
   highlight?: string;
+  /** What the highlight covers: the whole label (default) or only the head atom, the one the bonds go to. */
+  highlightPart?: 'head';
 }
 
 export interface Bond {

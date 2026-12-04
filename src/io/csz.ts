@@ -45,6 +45,7 @@ function atomOut(a: Atom): Atom {
   if (a.hCount !== undefined) out.hCount = a.hCount;
   if (a.colorH) out.colorH = true;
   if (typeof a.highlight === 'string' && /^#[0-9a-f]{6}$/i.test(a.highlight)) out.highlight = a.highlight.toLowerCase();
+  if (a.highlightPart === 'head') out.highlightPart = 'head';
   const cb = coloring(a.colorBonds);
   if (cb) out.colorBonds = cb;
   return out;

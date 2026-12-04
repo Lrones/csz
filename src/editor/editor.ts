@@ -1094,7 +1094,7 @@ export class Editor {
     const cur = a.highlight ?? defaultHighlight(a.el);
     return `<div class="row"><span>Highlight</span><button data-hl-toggle class="${a.highlight ? 'active' : ''}" title="Highlight this label">${a.highlight ? 'on' : 'off'}</button><input type="color" data-hl-pick value="${cur}" title="Choose the highlight colour"/>${custom
       .map((c) => `<button data-hl="${c}" class="swatch${a.highlight === c ? ' active' : ''}" style="background:${c}" title="Colour used in this drawing">&nbsp;</button>`)
-      .join('')}</div>`;
+      .join('')}</div>${a.highlight && (a.abbr || implicitHydrogens(this.mol, a) > 0) ? `<div class="row"><span>Covers</span><button data-hl-part="head" class="${a.highlightPart === 'head' ? 'active' : ''}" title="Only the head atom, the one the bonds go to">head atom</button><button data-hl-part="" class="${a.highlightPart === 'head' ? '' : 'active'}" title="The whole label, with H and groups">whole label</button></div>` : ''}`;
   }
 
   /**
@@ -1901,6 +1901,13 @@ export class Editor {
       this.commit();
       this.closeMenu();
     });
+    this.menu.querySelectorAll<HTMLButtonElement>('[data-hl-part]').forEach((btn) =>
+      btn.addEventListener('click', () => {
+        a.highlightPart = btn.dataset.hlPart === 'head' ? 'head' : undefined;
+        this.commit();
+        this.atomMenu(a.id);
+      }),
+    );
     const pick = this.menu.querySelector<HTMLInputElement>('[data-hl-pick]');
     pick?.addEventListener('input', () => {
       a.highlight = pick.value; // live preview while choosing

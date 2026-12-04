@@ -192,6 +192,13 @@ function fmt(v: number): string {
   return (Math.round(v * 100) / 100).toString();
 }
 
+interface Extent {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+}
+
 interface Ctx {
   mol: Molecule;
   o: RenderOptions;
@@ -203,8 +210,8 @@ interface Ctx {
   aroBonds: Set<number>;
   /** Counter for unique gradient ids. */
   grad?: number;
-  /** Extent of each drawn label (for highlights). */
-  ext?: Map<number, { x1: number; y1: number; x2: number; y2: number }>;
+  /** Extent of each drawn label (for highlights), and of its head atom alone. */
+  ext?: Map<number, Extent & { head: Extent }>;
 }
 
 /**
@@ -620,7 +627,9 @@ function drawGroupLabel(ctx: Ctx, atom: Atom, g: GroupLabel): void {
   const col = color(ctx, atom);
   // Only the attachment atom carries the element colour (like the H of NH2); the rest is black.
   const spans = [segTspans(g.runs, fs, /^#0+$/.test(col) ? undefined : col)];
-  ctx.ext?.set(atom.id, { x1: p.x + g.startX, x2: p.x + g.startX + g.width, y1: p.y - fs * 0.5, y2: p.y + fs * 0.5 });
+  const y1 = p.y - fs * 0.5;
+  const y2 = p.y + fs * 0.5;
+  ctx.ext?.set(atom.id, { x1: p.x + g.startX, x2: p.x + g.startX + g.width, y1, y2, head: { x1: p.x - g.anchorW / 2, x2: p.x + g.anchorW / 2, y1, y2 } });
   ctx.out.push(
     `<text x="${fmt(p.x + g.startX)}" y="${fmt(p.y + fs * 0.36)}" font-size="${fmt(fs)}" font-family="${s.fontFamily}" fill="#000" data-abbr="${esc(atom.abbr!)}">${spans.join('')}</text>`,
   );
@@ -708,7 +717,14 @@ function drawLabel(ctx: Ctx, atom: Atom): void {
   // Extent of the symbol and the H beside it (charges and isotopes stay outside a highlight).
   const vUp = side === 'up' && h > 0 ? fs * 0.95 : 0;
   const vDown = side === 'down' && h > 0 ? fs * 0.95 : 0;
-  ctx.ext?.set(atom.id, { x1: left, x2: right, y1: p.y - fs * 0.5 - vUp, y2: p.y + fs * 0.5 + vDown });
+  const headW = /[_^]/.test(atom.el) ? layoutSegs(markupSegs(atom.el), fs).width : elW;
+  ctx.ext?.set(atom.id, {
+    x1: left,
+    x2: right,
+    y1: p.y - fs * 0.5 - vUp,
+    y2: p.y + fs * 0.5 + vDown,
+    head: { x1: p.x - headW / 2, x2: p.x + headW / 2, y1: p.y - fs * 0.5, y2: p.y + fs * 0.5 },
+  });
   ctx.out.push(...parts);
   if (o.editor && isOverValent(mol, atom)) {
     ctx.out.push(
@@ -929,7 +945,10 @@ export function renderBody(mol: Molecule, o: RenderOptions): string {
   ctx.ext = new Map();
   for (const a of mol.atoms.values()) if (boxes.get(a.id)) drawLabel(ctx, a);
   const labels = ctx.out.splice(0);
-  for (const a of mol.atoms.values()) if (a.highlight && ctx.ext.has(a.id)) ctx.out.push(highlightSvg(ctx.ext.get(a.id)!, a.highlight, o.style.fontSize));
+  for (const a of mol.atoms.values()) {
+    const e = a.highlight && ctx.ext.get(a.id);
+    if (e) ctx.out.push(highlightSvg(a.highlightPart === 'head' ? e.head : e, a.highlight!, o.style.fontSize));
+  }
   for (const h of mol.haptics.values()) drawHaptic(ctx, h);
   for (const b of mol.bonds.values()) drawBond(ctx, ctx.aroBonds.has(b.id) ? { ...b, order: 1, position: undefined } : b);
   for (const ring of aro) drawRingCircle(ctx, ring);

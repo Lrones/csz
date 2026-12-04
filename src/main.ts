@@ -563,6 +563,49 @@ function updateUndoButtons(): void {
   document.querySelectorAll<HTMLButtonElement>('[data-cmd=copy], [data-cmd=cut]').forEach((b) => (b.disabled = !hasAtoms));
 }
 
+/** The drawing as a stand-alone SVG with the CSZ data embedded (opens again in CSZ). */
+function drawingSvg(): string {
+  const json = serializeCsz(editor.mol, { ...editor.settings });
+  return renderSvgDocument(
+    editor.mol,
+    { style: editor.style, colors: editor.settings.colors, dativeArrows: editor.settings.dativeArrows, aromaticCircles: editor.settings.aromaticCircles, hapticStyle: editor.settings.hapticStyle, bondGradient: editor.settings.bondGradient, bondColoring: editor.settings.bondColoring, lonePairs: editor.settings.lonePairs },
+    cszMetadata(json),
+  );
+}
+
+/**
+ * Sends the drawing by email through the user's own apps, only on this explicit click: the
+ * system share sheet with the SVG attached where the browser offers it, otherwise the SVG is
+ * downloaded and an empty email opens in the default mail program (mailto:), to attach it.
+ * Nothing goes to any server of CSZ; the drawing leaves the device only when the user sends
+ * the email.
+ */
+async function emailDrawing(): Promise<void> {
+  if (!editor.mol.atoms.size && !editor.mol.texts.size) {
+    statusEl.textContent = 'Nothing to send: the drawing is empty.';
+    return;
+  }
+  const svg = drawingSvg();
+  const subject = 'Chemical structure';
+  const note = 'Drawn with CSZ. The attached structure.svg opens again in CSZ for editing (the drawing data is embedded).';
+  const file = new File([svg], 'structure.svg', { type: 'image/svg+xml' });
+  try {
+    if (navigator.canShare?.({ files: [file] })) {
+      await navigator.share({ files: [file], title: subject, text: note });
+      statusEl.textContent = 'Drawing handed to the app you chose.';
+      return;
+    }
+  } catch (err) {
+    if ((err as Error).name === 'AbortError') return; // share sheet closed
+    // Otherwise fall back to download + mail program.
+  }
+  download('structure.svg', svg, 'image/svg+xml');
+  const mail = document.createElement('a');
+  mail.href = `mailto:?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(note)}`;
+  mail.click();
+  statusEl.textContent = 'structure.svg was downloaded: attach it to the email that opened in your mail program.';
+}
+
 const commands: Record<string, () => void> = {
   undo: () => editor.undo(),
   redo: () => editor.redo(),
@@ -573,15 +616,8 @@ const commands: Record<string, () => void> = {
   new: () => editor.setMolecule(new Molecule()),
   open: () => fileInput.click(),
   save: () => download('structure.csz', editor.serialize(), 'application/json'),
-  'export-svg': () => {
-    const json = serializeCsz(editor.mol, { ...editor.settings });
-    const svg = renderSvgDocument(
-      editor.mol,
-      { style: editor.style, colors: editor.settings.colors, dativeArrows: editor.settings.dativeArrows, aromaticCircles: editor.settings.aromaticCircles, hapticStyle: editor.settings.hapticStyle, bondGradient: editor.settings.bondGradient, bondColoring: editor.settings.bondColoring, lonePairs: editor.settings.lonePairs },
-      cszMetadata(json),
-    );
-    download('structure.svg', svg, 'image/svg+xml');
-  },
+  'export-svg': () => download('structure.svg', drawingSvg(), 'image/svg+xml'),
+  email: () => void emailDrawing(),
   formula: () => editor.insertFormula(),
   // Group abbreviations are written out in full (needs RDKit for their layout).
   'export-mol': async () =>

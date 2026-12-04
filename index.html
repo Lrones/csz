@@ -33,6 +33,7 @@
       </div>
       <div class="group" id="settings-group">
         <label>Style <select id="style-select"></select></label>
+        <button id="style-edit" type="button" title="Style settings: bond length, line width, font, angles, export size… Save your own styles.">Style…</button>
         <label>Colours
           <select id="color-select">
             <option value="mono">Monochrome</option>
@@ -192,5 +193,6 @@
       </aside>
     </main>
     <script type="module" src="/src/main.ts"></script>
+      <dialog id="style-dialog" class="style-dialog" aria-label="Style settings"></dialog>
   </body>
 </html>

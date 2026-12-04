@@ -14,7 +14,7 @@ import { customElementColors, defaultElementColor, elementColor, setCustomElemen
 import { Molecule, type BondColoring } from './model/molecule';
 import { cszMetadata, extractCszFromSvg } from './io/svg-embed';
 import { renderSvgDocument } from './render/render';
-import { STYLES } from './render/style';
+import { initStyleDialog } from './style-dialog';
 
 const $ = <T extends HTMLElement>(sel: string) => document.querySelector(sel) as T;
 
@@ -48,8 +48,7 @@ editor.fit();
 // ---------------------------------------------------------------- settings
 
 const styleSelect = $<HTMLSelectElement>('#style-select');
-for (const s of STYLES) styleSelect.add(new Option(s.name, s.id));
-styleSelect.addEventListener('change', () => editor.updateSettings({ style: styleSelect.value }));
+const styleUi = initStyleDialog(editor, styleSelect, () => undefined);
 const colorSelect = $<HTMLSelectElement>('#color-select');
 colorSelect.addEventListener('change', () => {
   editor.updateSettings({ colors: colorSelect.value as 'mono' | 'jmol' });
@@ -79,7 +78,7 @@ showToolbar.addEventListener('change', () => {
 });
 
 function syncSettingsUi(): void {
-  styleSelect.value = editor.settings.style;
+  styleUi.fillSelect();
   colorSelect.value = editor.settings.colors;
   dative.checked = editor.settings.dativeArrows;
   gradient.checked = !!editor.settings.bondGradient;
@@ -570,6 +569,7 @@ function drawingSvg(): string {
     editor.mol,
     { style: editor.style, colors: editor.settings.colors, dativeArrows: editor.settings.dativeArrows, aromaticCircles: editor.settings.aromaticCircles, hapticStyle: editor.settings.hapticStyle, bondGradient: editor.settings.bondGradient, bondColoring: editor.settings.bondColoring, lonePairs: editor.settings.lonePairs },
     cszMetadata(json),
+    (editor.settings.exportScale ?? 100) / 100,
   );
 }
 

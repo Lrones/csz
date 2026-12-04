@@ -40,7 +40,7 @@ function coloringButtons(current: BondColoring, col: string, el: string): string
   return items.map(([k, icon, t]) => `<button data-col="${k}" class="icon-only${k === current ? ' active' : ''}" title="${esc(t)}" aria-label="${esc(t)}">${icon}</button>`).join('');
 }
 import { aromaticRings, bounds, bracketSvg, doubleBondPlacement, hasLabel, renderBody, ringCircleOverride, textBoxExtent } from '../render/render';
-import { styleById, type DrawingStyle } from '../render/style';
+import { normalizeStyle, styleById, type DrawingStyle } from '../render/style';
 import { eraseAlong, eraseAt, removeBondTidy } from './erase';
 import { ElementKeys } from './keys';
 import {
@@ -51,6 +51,7 @@ import {
   freeDirection,
   nearestAtom,
   nearestBond,
+  setDrawingGeometry,
   type BondTool,
 } from './sketch';
 
@@ -79,6 +80,10 @@ export interface ViewSettings {
   bondColoring?: BondColoring;
   /** η-bound rings when circles are off: dashed lines to all ring atoms, or charge-separated. */
   hapticStyle?: 'dashed' | 'ionic';
+  /** The drawing's own style (edited or one of the user's styles), used when `style` is its id. */
+  customStyle?: DrawingStyle;
+  /** Size of exported SVG documents in % (100 = the style's sizes in pt). */
+  exportScale?: number;
 }
 
 export interface EditorCallbacks {
@@ -223,7 +228,14 @@ export class Editor {
     return g;
   }
 
+  private styleCache: { src: DrawingStyle; style: DrawingStyle } | null = null;
+
   get style(): DrawingStyle {
+    const c = this.settings.customStyle;
+    if (c && c.id === this.settings.style) {
+      if (this.styleCache?.src !== c) this.styleCache = { src: c, style: normalizeStyle(c, styleById('acs')) };
+      return this.styleCache.style;
+    }
     return styleById(this.settings.style);
   }
 
@@ -444,6 +456,7 @@ export class Editor {
   // ---------------------------------------------------------------- rendering
 
   render(): void {
+    setDrawingGeometry(this.style.chainAngle, this.style.snapAngle);
     const rect = this.svg.getBoundingClientRect();
     const bl = this.style.bondLength;
     const { ox, oy, s } = this.view;

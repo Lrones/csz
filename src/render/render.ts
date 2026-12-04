@@ -3,7 +3,7 @@ import { abbreviation, isParsed } from '../model/abbreviations';
 import { markupSegs, type Seg } from '../model/label-parser';
 import { elementColor, isMetal } from '../model/elements';
 import type { Atom, Bond, BondColoring, Bracket, Molecule, Point, TextBox } from '../model/molecule';
-import type { DrawingStyle } from './style';
+import { STYLES, type DrawingStyle } from './style';
 
 export interface RenderOptions {
   style: DrawingStyle;
@@ -34,6 +34,8 @@ export interface RenderOptions {
   lonePairs?: 'off' | 'dots' | 'bar';
   /** Padding around the drawing in pt for exports. */
   padding?: number;
+  /** Export scale of a stand-alone SVG document (1 = 100 %, sizes in pt as in the style). */
+  scale?: number;
 }
 
 /** Label geometry in pt, relative to the atom position. */
@@ -57,8 +59,25 @@ function textWidth(s: string, size: number): number {
   return w * size;
 }
 
+/**
+ * Style of the drawing being rendered: options that change which labels exist (carbon labels,
+ * H on heteroatoms) and the sub-/superscript size. Set by renderBody; also read by the editor's
+ * hit tests between renders, so it always holds the style last drawn.
+ */
+let cur: DrawingStyle = STYLES[0];
+const subOf = (fs: number) => fs * (cur.subScale ?? 0.7);
+
+/** Hydrogens written in an atom's label: none on heteroatoms when the style hides them. */
+function labelHydrogens(mol: Molecule, atom: Atom): number {
+  if (isMetal(atom.el)) return 0;
+  if (atom.el !== 'C' && cur.hetH === false && atom.hCount === undefined) return 0;
+  return implicitHydrogens(mol, atom);
+}
+
 export function hasLabel(mol: Molecule, atom: Atom): boolean {
   if (atom.el !== 'C' || atom.abbr || atom.showLabel) return true;
+  if (cur.carbons === 'all' && !mol.hapticsOf(atom.id).length) return true;
+  if (cur.carbons === 'terminal' && mol.bondsOf(atom.id).length === 1 && !mol.hapticsOf(atom.id).length) return true;
   if (atom.charge || atom.isotope || atom.hCount !== undefined) return true;
   return mol.bondsOf(atom.id).length === 0 && mol.hapticsOf(atom.id).length === 0;
 }
@@ -99,7 +118,7 @@ export interface GroupLabel {
  */
 function labelRuns(text: string, fs: number): Run[] {
   const runs: Run[] = [];
-  const sub = fs * 0.7;
+  const sub = subOf(fs);
   for (let i = 0; i < text.length; i++) {
     const ch = text[i];
     const kind: Run['kind'] = /[0-9]/.test(ch) ? 'sub' : /[ist]/.test(ch) && /^(Pr|Bu)/.test(text.slice(i + 1)) ? 'italic' : 'normal';
@@ -149,7 +168,7 @@ export function layoutSegs(segs: Seg[], fs: number): GroupLabel {
   let anchorW = 0;
   let seen = false;
   for (const sg of segs) {
-    const size = sg.kind === 'sub' || sg.kind === 'sup' ? fs * 0.7 : fs;
+    const size = sg.kind === 'sub' || sg.kind === 'sup' ? subOf(fs) : fs;
     const width = textWidth(sg.text, size);
     if (sg.anchor && !seen) {
       anchorX = x;
@@ -331,7 +350,7 @@ function bondColor(ctx: Ctx, atom: Atom, bond?: Bond, other?: Atom): string {
 
 /** Line from p to q; split into two colour halves when the end colours differ. */
 function line(ctx: Ctx, p: Point, q: Point, cp: string, cq: string, width = ctx.o.style.lineWidth, dash = ''): void {
-  const attrs = `stroke-width="${fmt(width)}" stroke-linecap="${dash ? 'butt' : 'round'}"${dash}`;
+  const attrs = `stroke-width="${fmt(width)}" stroke-linecap="${dash ? 'butt' : (ctx.o.style.lineCap ?? 'round')}"${dash}`;
   if (cp === cq) {
     ctx.out.push(`<line x1="${fmt(p.x)}" y1="${fmt(p.y)}" x2="${fmt(q.x)}" y2="${fmt(q.y)}" stroke="${cp}" ${attrs}/>`);
     return;
@@ -575,7 +594,8 @@ function drawHaptic(ctx: Ctx, h: { metal: number; atoms: number[] }): void {
 function chargeText(charge: number): string {
   if (!charge) return '';
   const n = Math.abs(charge);
-  return (n > 1 ? String(n) : '') + (charge > 0 ? '+' : '−');
+  const sign = cur.chargeStyle === 'circled' ? (charge > 0 ? '⊕' : '⊖') : charge > 0 ? '+' : '−';
+  return (n > 1 ? String(n) : '') + sign;
 }
 
 /** tspans for label runs: subscripts lowered, superscripts raised, isomer prefixes italic. */
@@ -587,7 +607,7 @@ function segTspans(runs: Run[], fs: number, anchorFill?: string): string {
       dy += shift;
       const attrs = [
         shift ? `dy="${fmt(shift)}"` : '',
-        r.kind === 'sub' || r.kind === 'sup' ? `font-size="${fmt(fs * 0.7)}"` : '',
+        r.kind === 'sub' || r.kind === 'sup' ? `font-size="${fmt(subOf(fs))}"` : '',
         r.kind === 'italic' ? 'font-style="italic"' : '',
         anchorFill && r.anchor ? `fill="${anchorFill}"` : '',
       ].filter(Boolean);
@@ -647,11 +667,11 @@ function drawLabel(ctx: Ctx, atom: Atom): void {
   const group = groupLabel(mol, atom, s);
   if (group) return drawGroupLabel(ctx, atom, group);
   const col = color(ctx, atom);
-  const h = isMetal(atom.el) ? 0 : implicitHydrogens(mol, atom);
+  const h = labelHydrogens(mol, atom);
   const side = hSide(mol, atom);
   const hLeft = side === 'left';
   const base = p.y + fs * 0.36;
-  const sub = fs * 0.7;
+  const sub = subOf(fs);
   const elW = textWidth(atom.el, fs);
   const font = `font-family="${s.fontFamily}"`;
   const parts: string[] = [];
@@ -749,7 +769,7 @@ function drawElectrons(ctx: Ctx, atom: Atom): void {
     const c = mol.centroid(h.atoms);
     taken.push(Math.atan2(c.y - atom.y, c.x - atom.x));
   }
-  if (labelled && implicitHydrogens(mol, atom) > 0) {
+  if (labelled && labelHydrogens(mol, atom) > 0) {
     taken.push({ right: 0, left: Math.PI, up: -Math.PI / 2, down: Math.PI / 2 }[hSide(mol, atom)]);
   }
   // The charge sits upper right; with no bonds the even layout already leaves that free.
@@ -884,6 +904,7 @@ function boldEnd(ctx: Ctx, at: Atom, to: Atom, p: Point, bondId: number | null, 
 
 /** Renders the molecule body (no <svg> wrapper) in pt coordinates: model (x, y) -> (x, y) * bondLength. */
 export function renderBody(mol: Molecule, o: RenderOptions): string {
+  cur = o.style;
   if (o.aromaticCircles === false && o.hapticStyle !== 'dashed') {
     const ionic = chargeSeparated(mol);
     if (ionic) {
@@ -1041,6 +1062,7 @@ function dist(a: { x: number; y: number }, b: { x: number; y: number }): number 
 
 /** Bounding box of the drawing in pt. */
 export function bounds(mol: Molecule, style: DrawingStyle): { x: number; y: number; w: number; h: number } {
+  cur = style;
   if (mol.atoms.size === 0 && mol.brackets.size === 0 && mol.texts.size === 0) return { x: 0, y: 0, w: 0, h: 0 };
   let minX = Infinity;
   let minY = Infinity;
@@ -1075,12 +1097,14 @@ export function bounds(mol: Molecule, style: DrawingStyle): { x: number; y: numb
 }
 
 /** Stand-alone SVG document, sized in pt, ready for export. */
-export function renderSvgDocument(mol: Molecule, o: RenderOptions, metadata?: string): string {
+export function renderSvgDocument(mol: Molecule, o: RenderOptions, metadata?: string, scale = o.scale ?? 1): string {
   const pad = o.padding ?? 4;
   const b = bounds(mol, o.style);
+  // Export scale: the document size in pt (the drawing inside keeps its proportions).
+  const k = scale > 0 ? scale : 1;
   const vb = `${fmt(b.x - pad)} ${fmt(b.y - pad)} ${fmt(b.w + 2 * pad)} ${fmt(b.h + 2 * pad)}`;
   return [
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${fmt(b.w + 2 * pad)}pt" height="${fmt(b.h + 2 * pad)}pt" viewBox="${vb}">`,
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${fmt((b.w + 2 * pad) * k)}pt" height="${fmt((b.h + 2 * pad) * k)}pt" viewBox="${vb}">`,
     metadata ?? '',
     renderBody(mol, { ...o, editor: false }),
     '</svg>',

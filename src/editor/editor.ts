@@ -1,5 +1,6 @@
 import { analyse, cleanStructure, isRDKitLoaded, loadRDKit } from '../chem/rdkit';
 import { parseCsz, serializeCsz } from '../io/csz';
+import { snapToBondGrid, swingOnBondGrid } from './nudge';
 import { chargeKind, formula, formulaMarkup, implicitHydrogens } from '../model/chemistry';
 import { ABBREVIATIONS, abbreviation, attachmentElement, findAbbreviation } from '../model/abbreviations';
 import { defaultHighlight, elementColor, isElementSymbol } from '../model/elements';
@@ -159,7 +160,7 @@ export class Editor {
   private gesture:
     | { mode: 'stroke'; points: Point[] }
     | { mode: 'erase'; last: Point; changed: boolean }
-    | { mode: 'drag'; atoms: number[]; brackets?: number[]; texts?: number[]; editText?: number; start: Point; last: Point; moved: boolean }
+    | { mode: 'drag'; atoms: number[]; brackets?: number[]; texts?: number[]; editText?: number; start: Point; last: Point; moved: boolean; origin?: Point }
     | { mode: 'bracket'; start: Point; end: Point }
     | { mode: 'partial'; id: number; moved: boolean }
     | { mode: 'pan'; last: { x: number; y: number } }
@@ -964,11 +965,19 @@ export class Editor {
       this.updateRotate(p);
     } else if (g.mode === 'drag') {
       if (this.rotateHold) return; // still deciding between drag and rotate
-      for (const id of g.atoms) {
-        const a = this.mol.atom(id);
-        a.x += p.x - g.last.x;
-        a.y += p.y - g.last.y;
-      }
+      if (g.atoms.length === 1 && !g.texts?.length && !g.brackets?.length) {
+        // A single atom (label): with shift its bond snaps to the angle grid.
+        const a = this.mol.atom(g.atoms[0]);
+        g.origin ??= { x: a.x - (g.last.x - g.start.x), y: a.y - (g.last.y - g.start.y) };
+        const raw = { x: g.origin.x + p.x - g.start.x, y: g.origin.y + p.y - g.start.y };
+        const q = e.shiftKey ? snapToBondGrid(this.mol, a.id, raw, this.style.snapAngle) : raw;
+        [a.x, a.y] = [q.x, q.y];
+      } else
+        for (const id of g.atoms) {
+          const a = this.mol.atom(id);
+          a.x += p.x - g.last.x;
+          a.y += p.y - g.last.y;
+        }
       for (const id of g.brackets ?? []) {
         const br = this.mol.brackets.get(id);
         if (!br) continue;
@@ -1389,7 +1398,8 @@ export class Editor {
     if (g?.mode === 'drag' && g.moved) {
       for (const id of g.atoms) {
         const a = this.mol.atoms.get(id);
-        if (a) {
+        if (a && g.origin) [a.x, a.y] = [g.origin.x, g.origin.y];
+        else if (a) {
           a.x -= g.last.x - g.start.x;
           a.y -= g.last.y - g.start.y;
         }
@@ -1701,6 +1711,41 @@ export class Editor {
 
   // ---------------------------------------------------------------- keyboard
 
+  /**
+   * Arrow keys move the selection by a twentieth of a bond length. A single selected atom with
+   * shift swings around its bond to the next angle-grid direction (the bond snaps); a larger
+   * selection with shift moves ten times as far.
+   */
+  private nudge(dir: Point, shift: boolean): void {
+    const atoms = [...this.selection].filter((id) => this.mol.atoms.has(id));
+    const STEP = 0.05;
+    if (shift && atoms.length === 1 && !this.textSelection.size && this.mol.neighbors(atoms[0]).length) {
+      const a = this.mol.atom(atoms[0]);
+      const q =
+        swingOnBondGrid(this.mol, a.id, dir, this.style.snapAngle) ??
+        snapToBondGrid(this.mol, a.id, { x: a.x + dir.x * STEP * 2, y: a.y + dir.y * STEP * 2 }, this.style.snapAngle);
+      [a.x, a.y] = [q.x, q.y];
+      this.commit();
+      return;
+    }
+    const k = shift ? STEP * 10 : STEP;
+    const [dx, dy] = [dir.x * k, dir.y * k];
+    for (const id of atoms) {
+      const a = this.mol.atom(id);
+      a.x += dx;
+      a.y += dy;
+    }
+    for (const id of this.bracketsOfSelection()) {
+      const br = this.mol.brackets.get(id)!;
+      [br.x1, br.x2, br.y1, br.y2] = [br.x1 + dx, br.x2 + dx, br.y1 + dy, br.y2 + dy];
+    }
+    for (const id of this.textSelection) {
+      const t = this.mol.texts.get(id);
+      if (t) [t.x, t.y] = [t.x + dx, t.y + dy];
+    }
+    this.commit();
+  }
+
   private onKey(e: KeyboardEvent): void {
     const target = e.target as HTMLElement;
     if (target.closest('input, select, textarea')) return;
@@ -1728,6 +1773,14 @@ export class Editor {
       this.keys.reset();
       this.clearSelection();
       return;
+    }
+    if (e.key.startsWith('Arrow') && (this.selection.size || this.textSelection.size)) {
+      const dir = { ArrowLeft: { x: -1, y: 0 }, ArrowRight: { x: 1, y: 0 }, ArrowUp: { x: 0, y: -1 }, ArrowDown: { x: 0, y: 1 } }[e.key];
+      if (dir) {
+        e.preventDefault();
+        this.nudge(dir, e.shiftKey);
+        return;
+      }
     }
     const h = this.hover;
     if ((e.key === 'Delete' || e.key === 'Backspace') && (this.selection.size || this.textSelection.size)) {

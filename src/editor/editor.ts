@@ -1,6 +1,6 @@
 import { analyse, cleanStructure, isRDKitLoaded, loadRDKit } from '../chem/rdkit';
 import { parseCsz, serializeCsz } from '../io/csz';
-import { snapToBondGrid, swingOnBondGrid } from './nudge';
+import { alignBond, snapToBondGrid, swingOnBondGrid } from './nudge';
 import { chargeKind, formula, formulaMarkup, implicitHydrogens } from '../model/chemistry';
 import { ABBREVIATIONS, abbreviation, attachmentElement, findAbbreviation } from '../model/abbreviations';
 import { defaultHighlight, elementColor, isElementSymbol } from '../model/elements';
@@ -59,7 +59,7 @@ import {
   type BondTool,
 } from './sketch';
 
-export type Tool = 'draw' | 'erase' | 'select' | 'lasso' | 'bracket' | 'text';
+export type Tool = 'draw' | 'erase' | 'select' | 'lasso' | 'bracket' | 'text' | 'align';
 export type Template = { kind: 'bond' } | { kind: 'ring'; n: number; aromatic: boolean } | { kind: 'element'; el: string };
 type Hover =
   | { type: 'atom'; id: number }
@@ -902,6 +902,12 @@ export class Editor {
       this.gesture = { mode: 'select', points: [p], add: e.shiftKey };
       return;
     }
+    if (this.tool === 'align') {
+      // Align tool: a click on a bond turns it to the nearest grid angle; shift turns the whole structure.
+      this.gesture = null;
+      if (this.hover?.type === 'bond') this.alignBondTo(this.hover.id, e.shiftKey, 0);
+      return;
+    }
     if (this.tool === 'erase') {
       // The eraser removes everything it touches while the button is held.
       const changed = eraseAt(this.mol, p);
@@ -1557,12 +1563,22 @@ export class Editor {
     this.emitChange();
   }
 
+  private alignBondTo(id: number, whole: boolean, turn: 0 | 1 | -1): void {
+    if (alignBond(this.mol, id, this.style.snapAngle, whole, turn)) this.commit();
+  }
+
   private onWheel(e: WheelEvent): void {
     e.preventDefault();
     if (this.gesture?.mode === 'rotate') {
       // Fine adjustment while rotating: one degree per wheel step.
       this.gesture.fine += e.deltaY < 0 ? 1 : -1;
       this.applyRotate();
+      return;
+    }
+    if (this.tool === 'align' && this.hover?.type === 'bond') {
+      // Align tool over a bond: each wheel step turns it to the next grid angle (shift: the whole structure).
+      const d = e.deltaY || e.deltaX; // shift + wheel scrolls sideways in some browsers
+      if (d) this.alignBondTo(this.hover.id, e.shiftKey, d > 0 ? 1 : -1);
       return;
     }
     const p = this.toModel(e);

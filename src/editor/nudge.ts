@@ -48,3 +48,71 @@ export function swingOnBondGrid(mol: Molecule, atomId: number, dir: Point, stepD
   }
   return best?.p ?? null;
 }
+
+/** Atoms reachable from `start` through bonds and η bonds, without crossing bond `skip`. */
+function reach(mol: Molecule, start: number, skip?: number): Set<number> {
+  const seen = new Set([start]);
+  const todo = [start];
+  while (todo.length) {
+    const id = todo.pop()!;
+    const next: number[] = [];
+    for (const b of mol.bondsOf(id)) if (b.id !== skip) next.push(b.a === id ? b.b : b.a);
+    for (const h of mol.haptics.values()) {
+      if (h.metal === id) next.push(...h.atoms);
+      else if (h.atoms.includes(id)) next.push(h.metal, ...h.atoms);
+    }
+    for (const n of next) if (!seen.has(n)) (seen.add(n), todo.push(n));
+  }
+  return seen;
+}
+
+/**
+ * Aligns a bond with the angle grid. `turn` 0 = to the nearest grid angle, +1/-1 = to the next
+ * grid angle clockwise / anticlockwise (screen). `whole` rotates the whole connected structure
+ * about the bond's centre; otherwise only the bond turns: the smaller part on one side of it
+ * swings about the other end atom (the rest keeps its shape), and a ring bond turns about its
+ * centre. Returns false when nothing changed.
+ */
+export function alignBond(mol: Molecule, bondId: number, stepDeg: number, whole: boolean, turn: 0 | 1 | -1 = 0): boolean {
+  const bond = mol.bonds.get(bondId);
+  if (!bond) return false;
+  const a = mol.atom(bond.a);
+  const b = mol.atom(bond.b);
+  const step = (stepDeg * Math.PI) / 180;
+  const cur = Math.atan2(b.y - a.y, b.x - a.x);
+  const k = cur / step;
+  const target = (turn === 0 ? Math.round(k) : turn > 0 ? Math.floor(k + 1e-6) + 1 : Math.ceil(k - 1e-6) - 1) * step;
+  const delta = target - cur;
+  if (Math.abs(delta) < 1e-9) return false;
+  let atoms: Set<number>;
+  let pivot: Point;
+  const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+  if (whole) {
+    atoms = reach(mol, a.id);
+    pivot = mid;
+  } else {
+    const sideB = reach(mol, b.id, bond.id);
+    if (sideB.has(a.id)) {
+      atoms = new Set([a.id, b.id]); // ring bond
+      pivot = mid;
+    } else {
+      const sideA = reach(mol, a.id, bond.id);
+      // The smaller part swings; the direction a→b turns by delta either way.
+      if (sideB.size <= sideA.size) {
+        atoms = sideB;
+        pivot = { x: a.x, y: a.y };
+      } else {
+        atoms = sideA;
+        pivot = { x: b.x, y: b.y };
+      }
+    }
+  }
+  const [c, s] = [Math.cos(delta), Math.sin(delta)];
+  for (const id of atoms) {
+    const x = mol.atom(id);
+    const dx = x.x - pivot.x;
+    const dy = x.y - pivot.y;
+    [x.x, x.y] = [pivot.x + dx * c - dy * s, pivot.y + dx * s + dy * c];
+  }
+  return true;
+}

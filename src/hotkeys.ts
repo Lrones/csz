@@ -76,6 +76,14 @@ export const HOTKEYS: HotkeyGroup[] = [
     ],
   },
   {
+    title: 'Align tool',
+    items: [
+      { keys: ['Click bond'], action: 'Turn the bond to the nearest angle-grid direction (the smaller side swings with it)' },
+      { keys: ['Shift', 'Click bond'], action: 'Turn the whole structure so that the bond lies on the grid' },
+      { keys: ['Wheel over bond'], action: 'Next grid angle; Shift: the whole structure turns with it' },
+    ],
+  },
+  {
     title: 'View and document',
     items: [
       { keys: ['Wheel'], action: 'Zoom' },

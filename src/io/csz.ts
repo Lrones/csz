@@ -1,4 +1,4 @@
-import { Molecule, type Atom, type Bond, type BondColoring, type Haptic } from '../model/molecule';
+import { BRACKET_KINDS, Molecule, type Atom, type Bond, type BondColoring, type Bracket, type Haptic, type TextBox } from '../model/molecule';
 
 /**
  * The .csz format: plain JSON, the source of truth for every drawing.
@@ -14,6 +14,10 @@ export interface CszDocument {
     atoms: Atom[];
     bonds: Bond[];
     haptics: Haptic[];
+    /** Brackets around ions or repeating units (optional). */
+    brackets?: Bracket[];
+    /** Free text boxes (optional). */
+    texts?: TextBox[];
   };
   /** Free-form view settings (style, colour scheme...). */
   settings?: Record<string, unknown>;
@@ -33,12 +37,18 @@ function atomOut(a: Atom): Atom {
   const out: Atom = { id: a.id, el: a.el, x: round(a.x), y: round(a.y), charge: a.charge ?? 0 };
   if (a.abbr !== undefined) out.abbr = a.abbr;
   if (a.isotope !== undefined) out.isotope = a.isotope;
+  if (a.chargeKind === 'formal' || a.chargeKind === 'ionic') out.chargeKind = a.chargeKind;
   if (a.partial !== undefined) out.partial = a.partial;
+  if (a.partial !== undefined && typeof a.partialAngle === 'number' && Number.isFinite(a.partialAngle)) out.partialAngle = Math.round(a.partialAngle * 10) / 10;
   if (a.radical) out.radical = a.radical;
   if (a.lonePairs !== undefined) out.lonePairs = a.lonePairs;
+  if (a.showLabel && a.el === 'C') out.showLabel = true;
   if (a.hCount !== undefined) out.hCount = a.hCount;
+  if (a.colorH) out.colorH = true;
+  if (typeof a.highlight === 'string' && /^#[0-9a-f]{6}$/i.test(a.highlight)) out.highlight = a.highlight.toLowerCase();
+  if (a.highlightPart === 'head') out.highlightPart = 'head';
   const cb = coloring(a.colorBonds);
-  if (cb && cb !== 'no') out.colorBonds = cb;
+  if (cb) out.colorBonds = cb;
   return out;
 }
 
@@ -47,7 +57,22 @@ function bondOut(b: Bond): Bond {
   if (b.position !== undefined && out.order === 2) out.position = b.position;
   const col = coloring(b.colored);
   if (col !== undefined) out.colored = col;
+  if (col === 'full' && (b.colorFrom === b.a || b.colorFrom === b.b)) out.colorFrom = b.colorFrom;
+  if (typeof b.aroCircle === 'boolean') out.aroCircle = b.aroCircle;
+  if (typeof b.color === 'string' && /^#[0-9a-f]{6}$/i.test(b.color)) out.color = b.color.toLowerCase();
+  if (typeof b.highlight === 'string' && /^#[0-9a-f]{6}$/i.test(b.highlight)) out.highlight = b.highlight.toLowerCase();
   return out;
+}
+
+function bracketOut(b: Bracket): Bracket {
+  const out: Bracket = { id: b.id, kind: BRACKET_KINDS.includes(b.kind) ? b.kind : 'square', x1: round(b.x1), y1: round(b.y1), x2: round(b.x2), y2: round(b.y2) };
+  if (b.sup) out.sup = String(b.sup);
+  if (b.sub) out.sub = String(b.sub);
+  return out;
+}
+
+function textOut(t: TextBox): TextBox {
+  return { id: t.id, x: round(t.x), y: round(t.y), text: String(t.text) };
 }
 
 export function toCsz(mol: Molecule, settings?: Record<string, unknown>): CszDocument {
@@ -58,6 +83,8 @@ export function toCsz(mol: Molecule, settings?: Record<string, unknown>): CszDoc
       atoms: [...mol.atoms.values()].map(atomOut),
       bonds: [...mol.bonds.values()].map(bondOut),
       haptics: [...mol.haptics.values()].map((h) => ({ id: h.id, metal: h.metal, atoms: [...h.atoms] })),
+      ...(mol.brackets.size ? { brackets: [...mol.brackets.values()].map(bracketOut) } : {}),
+      ...(mol.texts.size ? { texts: [...mol.texts.values()].map(textOut) } : {}),
     },
     ...(settings ? { settings } : {}),
   };
@@ -83,6 +110,14 @@ export function parseCsz(text: string): { molecule: Molecule; settings?: Record<
   for (const h of doc.molecule.haptics ?? []) {
     if (!mol.atoms.has(h.metal) || !h.atoms.every((x) => mol.atoms.has(x))) throw new Error('Invalid haptic bond');
     mol.haptics.set(h.id, { id: h.id, metal: h.metal, atoms: [...h.atoms] });
+  }
+  for (const b of doc.molecule.brackets ?? []) {
+    if (typeof b.id !== 'number' || ![b.x1, b.y1, b.x2, b.y2].every((v) => typeof v === 'number')) throw new Error('Invalid bracket');
+    mol.brackets.set(b.id, bracketOut(b));
+  }
+  for (const t of doc.molecule.texts ?? []) {
+    if (typeof t.id !== 'number' || typeof t.x !== 'number' || typeof t.y !== 'number' || typeof t.text !== 'string') throw new Error('Invalid text box');
+    mol.texts.set(t.id, textOut(t));
   }
   mol.syncNextId();
   return { molecule: mol, settings: doc.settings };

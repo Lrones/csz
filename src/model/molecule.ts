@@ -26,12 +26,21 @@ export interface Atom {
   charge: number;
   /** Mass number for isotope labels, undefined = natural abundance. */
   isotope?: number;
+  /**
+   * Kind of the charge: 'formal' is drawn circled (⊕ ⊖), 'ionic' plain (+ −). Unset = automatic
+   * (see chargeKind in chemistry.ts).
+   */
+  chargeKind?: 'formal' | 'ionic';
   /** Partial charge label, e.g. 'δ+' or 'δ−'. Purely annotative. */
   partial?: 'δ+' | 'δ−';
+  /** Direction of the partial charge from the atom in degrees (0 = right, 90 = down); unset = the freest direction. */
+  partialAngle?: number;
   /** Unpaired electrons drawn as dots: 1 = radical, 2 = diradical (triplet carbene...). */
   radical?: 1 | 2;
   /** Lone pairs on this atom: true/false overrides the view setting. */
   lonePairs?: boolean;
+  /** Carbon drawn with its label (e.g. CH3) instead of as a bare skeletal vertex. */
+  showLabel?: boolean;
   /** Explicit hydrogen count overriding the automatic one. */
   hCount?: number;
   /**
@@ -39,8 +48,14 @@ export interface Atom {
    * the group's attachment atom; the rest of the group is implicit until expanded.
    */
   abbr?: string;
+  /** With element colours: draw the attached H of the label in the element colour too (default: black). */
+  colorH?: boolean;
   /** With element colours: colour this atom's half of its bonds (default: bonds stay black). */
   colorBonds?: BondColoring;
+  /** Highlighter colour (#rrggbb) behind the atom's label. */
+  highlight?: string;
+  /** What the highlight covers: the whole label (default) or only the head atom, the one the bonds go to. */
+  highlightPart?: 'head';
 }
 
 export interface Bond {
@@ -58,6 +73,17 @@ export interface Bond {
   position?: -1 | 0 | 1;
   /** With element colours: overrides the atoms' colorBonds setting for this bond. */
   colored?: BondColoring;
+  /** A colour of its own (#rrggbb) for the whole bond; overrides every other colour setting. */
+  color?: string;
+  /** With colored 'full': the atom (one of a, b) whose colour the whole bond takes. */
+  colorFrom?: number;
+  /**
+   * Per-ring override of the aromatic circle, set on every bond of the ring: true = circle,
+   * false = Kekulé double bonds, unset = follow the global "Aromatic circles" option.
+   */
+  aroCircle?: boolean;
+  /** Highlighter colour (#rrggbb) behind the bond, a broad band along it. */
+  highlight?: string;
 }
 
 /** Multicentre η^n bond from a metal to a π system (e.g. Cp in ferrocene). */
@@ -72,10 +98,47 @@ export interface Point {
   y: number;
 }
 
+/**
+ * A pair of brackets around part of a drawing: square for ions and complexes, round for
+ * repeating units (polymers), curly for groupings. The rectangle (model units) spans both brackets; superscript and
+ * subscript text sit at the right bracket (charge, n). Text may use the label markup _x, ^x.
+ */
+export type BracketKind = 'square' | 'round' | 'curly';
+export const BRACKET_KINDS: readonly BracketKind[] = ['square', 'round', 'curly'];
+
+export interface Bracket {
+  id: number;
+  kind: BracketKind;
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  sup?: string;
+  sub?: string;
+}
+
+/**
+ * A free text box (notes, conditions, formula and molar mass...). (x, y) is the top left corner
+ * in model units; lines are separated by "\n". Text may use the label markup _x, ^x, _{..}, ^{..}.
+ */
+export interface TextBox {
+  id: number;
+  x: number;
+  y: number;
+  text: string;
+}
+
+/** Distance from p to the nearer of the two bracket lines (vertical sides). */
+export function bracketDistance(b: Bracket, p: Point): number {
+  return Math.min(distToSegment(p, { x: b.x1, y: b.y1 }, { x: b.x1, y: b.y2 }), distToSegment(p, { x: b.x2, y: b.y1 }, { x: b.x2, y: b.y2 }));
+}
+
 export class Molecule {
   atoms = new Map<number, Atom>();
   bonds = new Map<number, Bond>();
   haptics = new Map<number, Haptic>();
+  brackets = new Map<number, Bracket>();
+  texts = new Map<number, TextBox>();
   private nextId = 1;
 
   newId(): number {
@@ -94,6 +157,50 @@ export class Molecule {
     const bond: Bond = { id: this.newId(), a, b, order, kind: 'covalent', stereo: 'none', ...extra };
     this.bonds.set(bond.id, bond);
     return bond;
+  }
+
+  /**
+   * Copies all atoms, bonds and η bonds of `other` (with every property) into this molecule,
+   * shifted by (dx, dy), under new ids. Returns the new atom ids.
+   */
+  merge(other: Molecule, dx = 0, dy = 0): number[] {
+    const map = new Map<number, number>();
+    for (const a of other.atoms.values()) {
+      const id = this.newId();
+      this.atoms.set(id, { ...a, id, x: a.x + dx, y: a.y + dy });
+      map.set(a.id, id);
+    }
+    for (const b of other.bonds.values()) {
+      const id = this.newId();
+      this.bonds.set(id, { ...b, id, a: map.get(b.a)!, b: map.get(b.b)!, ...(b.colorFrom !== undefined ? { colorFrom: map.get(b.colorFrom) } : {}) });
+    }
+    for (const h of other.haptics.values()) this.addHaptic(map.get(h.metal)!, h.atoms.map((x) => map.get(x)!));
+    for (const b of other.brackets.values()) {
+      const id = this.newId();
+      this.brackets.set(id, { ...b, id, x1: b.x1 + dx, x2: b.x2 + dx, y1: b.y1 + dy, y2: b.y2 + dy });
+    }
+    for (const t of other.texts.values()) {
+      const id = this.newId();
+      this.texts.set(id, { ...t, id, x: t.x + dx, y: t.y + dy });
+    }
+    return [...map.values()];
+  }
+
+  addBracket(kind: Bracket['kind'], x1: number, y1: number, x2: number, y2: number, extra: Partial<Bracket> = {}): Bracket {
+    const b: Bracket = { id: this.newId(), kind, x1: Math.min(x1, x2), y1: Math.min(y1, y2), x2: Math.max(x1, x2), y2: Math.max(y1, y2), ...extra };
+    this.brackets.set(b.id, b);
+    return b;
+  }
+
+  addText(x: number, y: number, text: string): TextBox {
+    const t: TextBox = { id: this.newId(), x, y, text };
+    this.texts.set(t.id, t);
+    return t;
+  }
+
+  /** Atoms inside a bracket's rectangle. */
+  atomsInBracket(b: Bracket): number[] {
+    return [...this.atoms.values()].filter((a) => a.x > b.x1 && a.x < b.x2 && a.y > b.y1 && a.y < b.y2).map((a) => a.id);
   }
 
   addHaptic(metal: number, atoms: number[]): Haptic {
@@ -183,6 +290,8 @@ export class Molecule {
     for (const a of this.atoms.values()) m.atoms.set(a.id, { ...a });
     for (const b of this.bonds.values()) m.bonds.set(b.id, { ...b });
     for (const h of this.haptics.values()) m.haptics.set(h.id, { ...h, atoms: [...h.atoms] });
+    for (const b of this.brackets.values()) m.brackets.set(b.id, { ...b });
+    for (const t of this.texts.values()) m.texts.set(t.id, { ...t });
     m.nextId = this.nextId;
     return m;
   }
@@ -200,6 +309,11 @@ export class Molecule {
       const atoms = h.atoms.filter((x) => keep.has(x));
       if (keep.has(h.metal) && atoms.length >= 2) m.haptics.set(h.id, { ...h, atoms });
     }
+    // Brackets go along when everything inside them is kept.
+    for (const b of this.brackets.values()) {
+      const inside = this.atomsInBracket(b);
+      if (inside.length && inside.every((id) => keep.has(id))) m.brackets.set(b.id, { ...b });
+    }
     m.nextId = this.nextId;
     return m;
   }
@@ -207,7 +321,7 @@ export class Molecule {
   /** Ensures newly created ids never collide after loading external data. */
   syncNextId(): void {
     let max = 0;
-    for (const map of [this.atoms, this.bonds, this.haptics]) for (const k of map.keys()) max = Math.max(max, k);
+    for (const map of [this.atoms, this.bonds, this.haptics, this.brackets, this.texts]) for (const k of map.keys()) max = Math.max(max, k);
     this.nextId = max + 1;
   }
 

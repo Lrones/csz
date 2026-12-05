@@ -1,11 +1,11 @@
 /**
- * Element toolbar slots: H, C, N, O, S, P are fixed; four more slots follow what the user
- * actually draws (exponentially decayed usage, so recent habits win). Starts as F, Cl, Br, I.
+ * Element toolbar slots: H, C, N, O, S, P are fixed; three more slots follow what the user
+ * actually draws (exponentially decayed usage, so recent habits win). Starts as F, Cl, Br.
  * Only element symbols are counted - never structures - and they stay in this browser.
  */
 export const FIXED_ELEMENTS = ['H', 'C', 'N', 'O', 'S', 'P'] as const;
-export const DEFAULT_DYNAMIC = ['F', 'Cl', 'Br', 'I'];
-export const DYNAMIC_SLOTS = 4;
+export const DEFAULT_DYNAMIC = ['F', 'Cl', 'Br'];
+export const DYNAMIC_SLOTS = 3;
 
 const DECAY = 0.92;
 const STORAGE_KEY = 'csz.elementUsage.v1';
@@ -39,7 +39,7 @@ export class RecentElements {
     this.save();
   }
 
-  /** The four adaptive slots, most used first, padded with the defaults. */
+  /** The three adaptive slots, most used first, padded with the defaults. */
   dynamic(): string[] {
     const ranked = Object.entries(this.scores)
       .sort((a, b) => b[1] - a[1])

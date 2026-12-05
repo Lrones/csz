@@ -48,7 +48,7 @@ formula/mass calculation with RDKit's for organic and organometallic molecules).
   through one side, centred and the other side (stored in `.csz`; default is automatic).
 - **Hotkeys tab**: complete overview of all shortcuts (also with `?`), generated from one list in `src/hotkeys.ts`.
 - **Optional classic toolbar**: tools, bond types, ring templates, examples. Elements: H C N O S P fixed,
-  four slots that adapt to the user's usage (start F Cl Br I; decayed counts of element symbols only,
+  three slots that adapt to the user's usage (start F Cl Br; decayed counts of element symbols only,
   stored in the browser's localStorage), and `…` opening a fold-out periodic table (search by typing a symbol).
 - **Metal complexes**: dative arrows (can be switched to plain lines), η bonds drawn to the ring centroid with
   a delocalisation circle, coordination centres tidied to linear / trigonal / square-planar / octahedral layouts.
@@ -60,7 +60,8 @@ formula/mass calculation with RDKit's for organic and organometallic molecules).
 - **Files** (all local): `.csz` (JSON), SVG with the `.csz` data embedded (reopens for editing), Molfile V3000
   with dative and η bonds. Round-trip tests cover all three.
 - **Privacy**: production builds carry a Content Security Policy; the single-file build uses
-  `connect-src 'none'`, so the page cannot send data anywhere. The RDKit binary is inlined.
+  `connect-src` limited to PubChem and CAS Common Chemistry, used only by the online structure search
+  (on an explicit click, sending only the typed text); nothing else can leave the page. The RDKit binary is inlined.
 
 ## Findings and open points
 

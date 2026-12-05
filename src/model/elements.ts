@@ -19,6 +19,17 @@ export function element(symbol: string): ElementInfo | undefined {
   return BY_SYMBOL.get(symbol);
 }
 
+/** Placeholder atoms of templates: M (central atom) and L (ligand). Not real elements. */
+export const PLACEHOLDERS = new Set(['M', 'L']);
+
+/**
+ * Pseudo-atoms: the template placeholders M and L, and any free text label (R, X, Nu, "polymer
+ * chain"...). They carry no hydrogens, no lone pairs and no mass, and block SMILES output.
+ */
+export function isPlaceholder(symbol: string): boolean {
+  return PLACEHOLDERS.has(symbol) || !BY_SYMBOL.has(symbol);
+}
+
 export function isElementSymbol(s: string): boolean {
   return BY_SYMBOL.has(s);
 }
@@ -127,4 +138,30 @@ function contrastOnWhite(r: number, g: number, b: number): number {
   };
   const l = 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
   return 1.05 / (l + 0.05);
+}
+
+/**
+ * Starting colour for a label highlight: the complementary hue of the element colour, made
+ * light enough to sit behind text. Black, grey and white elements (C, H...) get a light yellow.
+ */
+export function defaultHighlight(symbol: string): string {
+  const hex = elementColor(BY_SYMBOL.has(symbol) ? symbol : 'C', 'jmol').replace('#', '');
+  const [r, g, b] = [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const l = (max + min) / 2;
+  const d = max - min;
+  const s = d === 0 ? 0 : d / (1 - Math.abs(2 * l - 1));
+  if (s < 0.15 || d < 0.08) return '#fff176';
+  let h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  h = (h * 60 + 360 + 180) % 360;
+  return hslHex(h, 0.85, 0.8);
+}
+
+function hslHex(h: number, s: number, l: number): string {
+  const c = (1 - Math.abs(2 * l - 1)) * s;
+  const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
+  const m = l - c / 2;
+  const [r, g, b] = h < 60 ? [c, x, 0] : h < 120 ? [x, c, 0] : h < 180 ? [0, c, x] : h < 240 ? [0, x, c] : h < 300 ? [x, 0, c] : [c, 0, x];
+  return '#' + [r, g, b].map((v) => Math.round((v + m) * 255).toString(16).padStart(2, '0')).join('');
 }

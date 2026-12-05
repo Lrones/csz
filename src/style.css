@@ -1,4 +1,8 @@
 :root {
+  /* The app has a light design only: form controls must not turn dark when the browser or an
+     embedding viewer in dark mode asks for a dark colour scheme (a viewer may set
+     style="color-scheme: dark" on <html>, hence !important). */
+  color-scheme: light !important;
   --bg: #f4f5f7;
   --panel: #ffffff;
   --border: #d9dce1;
@@ -151,10 +155,8 @@ h3 {
   background: #fff;
   touch-action: none;
   cursor: crosshair;
-}
-
-#canvas.move {
-  cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 .status {
@@ -192,9 +194,39 @@ h3 {
   font-size: 12px;
 }
 
-#smiles-form {
+#smiles-form,
+#cas-form,
+#cas-token-form {
   display: flex;
   gap: 6px;
+}
+
+#cas-form input,
+#cas-token-form input {
+  flex: 1;
+  min-width: 0;
+}
+
+.search-hits {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: 6px 0;
+}
+
+.search-hits button {
+  text-align: left;
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#cas-token-box summary {
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--muted);
+  margin-bottom: 6px;
 }
 
 #smiles-form input {
@@ -318,7 +350,9 @@ table.hotkeys td:first-child {
 
 .periodic-info .name {
   color: var(--text);
-  margin-right: 8px;
+  font-size: 15px;
+  font-weight: 600;
+  margin-left: 8px;
 }
 
 
@@ -377,7 +411,7 @@ table.hotkeys td:first-child {
   grid-row: 1 / span 3;
   grid-column: 3 / span 10;
   align-self: start;
-  text-align: right;
+  text-align: left;
   color: var(--muted);
   font-size: 12px;
   line-height: 1.45;
@@ -395,8 +429,8 @@ table.hotkeys td:first-child {
 
 .periodic-info b {
   color: var(--text);
-  font-size: 16px;
-  margin-right: 6px;
+  font-size: 18px;
+  margin-right: 8px;
 }
 
 .periodic-grid {
@@ -629,4 +663,508 @@ section.collapsed > :not(h3) {
 
 .periodic-info .title b {
   margin: 0 0 0 6px;
+}
+
+.grid .wide {
+  grid-column: 1 / -1;
+}
+
+/* Pop-up wheel for rotating the selection (centred on the pivot). */
+.rotate-wheel {
+  position: absolute;
+  z-index: 15;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+
+.rotate-wheel[hidden] {
+  display: none;
+}
+
+.rotate-wheel .outer {
+  fill: rgb(37 99 235 / 4%);
+  stroke: rgb(37 99 235 / 35%);
+  stroke-width: 1.5;
+  stroke-dasharray: 4 4;
+}
+
+.rotate-wheel .inner {
+  fill: rgb(37 99 235 / 10%);
+  stroke: var(--accent);
+  stroke-width: 1.5;
+}
+
+.rotate-wheel line {
+  stroke: var(--accent);
+  stroke-width: 1;
+}
+
+.rotate-wheel line.major {
+  stroke-width: 2;
+}
+
+.rotate-wheel .hand {
+  stroke: var(--accent);
+  stroke-width: 2;
+}
+
+.rotate-wheel .pivot {
+  fill: var(--accent);
+}
+
+.rotate-wheel text {
+  font-size: 13px;
+  font-weight: 600;
+  fill: var(--text);
+  paint-order: stroke;
+  stroke: #fff;
+  stroke-width: 3px;
+}
+
+/* Template library */
+.tpl-list select {
+  width: 100%;
+  min-height: 30px;
+}
+
+.geo-grid {
+  grid-template-columns: repeat(3, 1fr);
+}
+
+.geo-grid button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 2px;
+  font-size: 10px;
+  line-height: 1.15;
+  min-height: 52px;
+}
+
+.geo-icon {
+  stroke: currentColor;
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  fill: none;
+}
+
+.tpl-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+/* Stacked superscript over subscript, e.g. on the bracket tool button. */
+.subsup { display: inline-flex; flex-direction: column; vertical-align: middle; line-height: 0.9; font-size: 0.7em; margin-left: 1px; }
+.subsup sup, .subsup sub { vertical-align: baseline; font-size: 1em; line-height: 0.9; }
+
+/* ---------------------------------------------------------------- narrow screens (phones)
+   Groundwork only: side bars and settings become drawers over the canvas, the periodic table
+   shrinks to the width. A full smartphone layout is a later milestone. */
+.narrow-only {
+  display: none;
+}
+
+@media (max-width: 760px) {
+  .narrow-only {
+    display: flex;
+  }
+
+  .topbar {
+    gap: 6px 10px;
+    padding: 6px 8px;
+  }
+
+  .topbar button,
+  .topbar select {
+    padding: 3px 7px;
+  }
+
+  #settings-group {
+    display: none;
+  }
+
+  body.show-settings #settings-group {
+    display: flex;
+  }
+
+  main {
+    position: relative;
+  }
+
+  .toolbar,
+  .panel {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    z-index: 15;
+    display: none;
+    box-shadow: 0 6px 24px rgb(0 0 0 / 18%);
+  }
+
+  .toolbar {
+    left: 0;
+    width: min(210px, 75vw);
+  }
+
+  .panel {
+    right: 0;
+    width: min(320px, 90vw);
+  }
+
+  body.show-tools .toolbar,
+  body.show-tools .toolbar.hidden,
+  body.show-panel .panel {
+    display: block;
+  }
+
+  .periodic {
+    left: 4px;
+    right: 4px;
+    top: 4px;
+    padding: 6px;
+    max-height: calc(100% - 8px);
+    overflow-y: auto;
+  }
+
+  .periodic-grid {
+    gap: 1px;
+  }
+
+  .periodic .tile {
+    padding: 0;
+    border-radius: 3px;
+    aspect-ratio: 1 / 1.2;
+  }
+
+  .periodic .tile .z,
+  .periodic .tile .w {
+    display: none;
+  }
+
+  .periodic .tile .sym {
+    font-size: clamp(8px, 2.9vw, 15px);
+  }
+
+  .periodic .tile.marker {
+    font-size: 6px;
+  }
+
+  .periodic-info {
+    font-size: 9px;
+    line-height: 1.3;
+  }
+
+  .periodic-info b,
+  .periodic-info .title b {
+    font-size: 12px;
+  }
+
+  .periodic-info .title .name,
+  .periodic-info .name {
+    font-size: 11px;
+  }
+
+  .periodic-info .hint {
+    display: none;
+  }
+
+  .periodic-legend {
+    gap: 2px 8px;
+    font-size: 9px;
+  }
+}
+
+/* Highlighter swatches in the atom menu. */
+.swatch {
+  min-width: 26px;
+}
+.swatch.active {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.context-menu input[type='color'],
+#context-menu input[type='color'] {
+  width: 34px;
+  height: 26px;
+  padding: 1px 2px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: #fff;
+  cursor: pointer;
+}
+
+/* Bond types in the bond menu: the tool bar's pictograms in the same 3-column grid. */
+.bond-menu-grid {
+  grid-template-columns: repeat(3, auto);
+  justify-content: start;
+  margin-bottom: 6px;
+}
+
+/* All pictogram buttons of the bond menu have the same size. */
+.context-menu .bond-menu-grid button,
+.context-menu .icon-only {
+  width: 38px;
+  height: 22px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Colour wheel button: a label around a hidden colour input. */
+.context-menu label.color-wheel {
+  position: relative;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: #fff;
+  cursor: pointer;
+}
+.context-menu label.color-wheel.active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+.context-menu label.color-wheel input[type='color'] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+  border: 0;
+  padding: 0;
+}
+.context-menu .swatch {
+  min-width: 22px;
+  height: 22px;
+  padding: 0 4px;
+}
+.context-menu button.color-wheel.active,
+.context-menu button.color-wheel[aria-expanded='true'] {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+
+/* Tool pictograms drawn in the text colour (black), like the other tool symbols. */
+.tool-icon {
+  display: inline-block;
+  vertical-align: -2px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.4;
+  stroke-linecap: round;
+}
+.text-tool-icon {
+  font-family: Georgia, 'Times New Roman', serif;
+  font-weight: bold;
+}
+
+/* Text box editor in the context menu. */
+.context-menu textarea,
+#context-menu textarea {
+  display: block;
+  width: 100%;
+  min-width: 220px;
+  box-sizing: border-box;
+  font: inherit;
+  margin: 4px 0;
+  resize: vertical;
+}
+
+/* Bond menu: bond buttons on the left, colours on the right, slightly separated. */
+.context-menu:has(> .bond-menu) {
+  min-width: 0;
+}
+.bond-menu {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+.bond-menu .bond-menu-grid {
+  margin-bottom: 0;
+}
+.bond-menu .bond-menu-main > .row {
+  margin-bottom: 0;
+}
+.bond-menu-colours {
+  padding-left: 10px;
+  border-left: 1px solid var(--border);
+}
+.bond-menu-colours > span {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+  margin-bottom: 4px;
+}
+.bond-menu-colours .grid {
+  grid-template-columns: repeat(2, auto);
+  justify-content: start;
+}
+
+/* Style settings dialog. */
+.style-dialog {
+  position: fixed;
+  inset: 56px 16px auto auto;
+  margin: 0;
+  z-index: 50;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 0;
+  max-width: min(560px, calc(100vw - 32px));
+  max-height: calc(100vh - 48px);
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: 0 12px 40px rgb(0 0 0 / 20%);
+}
+.style-dialog::backdrop {
+  background: rgb(0 0 0 / 25%);
+}
+.style-form {
+  padding: 14px 16px;
+  display: grid;
+  gap: 10px;
+}
+.style-form header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.style-form h2 {
+  font-size: 15px;
+  margin: 0;
+}
+.style-form fieldset {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 6px 10px 8px;
+  margin: 0;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px 16px;
+}
+.style-form legend {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  padding: 0 4px;
+}
+.style-form fieldset > label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+}
+.style-form fieldset > label[hidden] {
+  display: none;
+}
+.style-form input[type='number'] {
+  width: 64px;
+}
+.style-form input[type='text'] {
+  min-width: 0;
+  flex: 1;
+}
+.style-form select {
+  max-width: 150px;
+}
+.style-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.style-actions input {
+  flex: 1;
+  min-width: 140px;
+}
+.style-actions .primary {
+  margin-left: auto;
+}
+.style-note {
+  margin: 0;
+  font-size: 11px;
+  color: var(--muted);
+}
+@media (max-width: 560px) {
+  .style-form fieldset {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* The user's own templates */
+.my-templates .tpl-tile {
+  position: relative;
+}
+.my-templates .tpl-tile > button:first-child {
+  width: 100%;
+}
+.my-templates .tpl-tile svg {
+  width: 100%;
+  height: 34px;
+}
+.my-templates .tpl-del {
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  min-height: 0;
+  padding: 0 4px;
+  font-size: 11px;
+  line-height: 14px;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+}
+.my-templates .tpl-del:hover {
+  color: #c62828;
+}
+.tpl-save,
+.tpl-file {
+  display: flex;
+  gap: 4px;
+  margin-top: 4px;
+}
+.tpl-save {
+  flex-wrap: wrap;
+}
+.tpl-save input {
+  flex: 1 1 40%;
+  min-width: 0;
+}
+.my-templates .tpl-cat {
+  grid-column: 1 / -1;
+  margin-top: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.my-templates .tpl-edit {
+  position: absolute;
+  top: 1px;
+  left: 1px;
+  min-height: 0;
+  padding: 0 4px;
+  font-size: 11px;
+  line-height: 14px;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+}
+.my-templates .tpl-edit:hover {
+  color: var(--accent);
+}
+.tpl-file button {
+  flex: 1;
+}
+.my-templates .tpl-empty {
+  grid-column: 1 / -1;
+  font-size: 11px;
 }

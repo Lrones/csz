@@ -12,8 +12,8 @@ class MemoryStorage {
 }
 
 describe('adaptive element slots', () => {
-  it('start as F, Cl, Br, I', () => {
-    expect(new RecentElements().dynamic()).toEqual(['F', 'Cl', 'Br', 'I']);
+  it('start as F, Cl, Br', () => {
+    expect(new RecentElements().dynamic()).toEqual(['F', 'Cl', 'Br']);
   });
   it('move frequently used elements in and ignore the fixed ones', () => {
     const r = new RecentElements();
@@ -21,7 +21,7 @@ describe('adaptive element slots', () => {
     r.use('Si');
     for (let i = 0; i < 10; i++) r.use('C');
     expect(r.dynamic().slice(0, 2)).toEqual(['Pt', 'Si']);
-    expect(r.dynamic()).toHaveLength(4);
+    expect(r.dynamic()).toHaveLength(3);
     expect(r.dynamic()).not.toContain('C');
   });
   it('recent habits win over old ones', () => {

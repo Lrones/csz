@@ -18,6 +18,7 @@ import { renderSvgDocument } from './render/render';
 import { registerFonts } from './render/fonts';
 import { missingGlyphs, outlineText } from './render/outline';
 import { initStyleDialog } from './style-dialog';
+import { initMassSpectrumPanel } from './ms-panel';
 import { deleteTemplate, exportTemplates, importTemplates, loadTemplates, renameTemplate, saveTemplate, templateCategories, templateMolecule, userTemplates, type UserTemplate } from './io/user-templates';
 
 const $ = <T extends HTMLElement>(sel: string) => document.querySelector(sel) as T;
@@ -39,6 +40,7 @@ const editor = new Editor($('#canvas') as unknown as SVGSVGElement, $('#context-
     $('#p-smiles').textContent = info.smiles;
     $('#p-note').textContent = info.note;
     queueMicrotask(updateUndoButtons); // also fires while the editor is being constructed
+    queueMicrotask(() => msPanel.refresh());
   },
   onStatus: (text) => (statusEl.textContent = text),
   onClipboard: () => queueMicrotask(updateUndoButtons),
@@ -48,6 +50,8 @@ const editor = new Editor($('#canvas') as unknown as SVGSVGElement, $('#context-
     if (recent.dynamic().join() !== before) renderElementButtons();
   },
 });
+// Simulated HRMS of the selection (refreshed from onChange, which runs its microtasks after this line).
+const msPanel = initMassSpectrumPanel(editor, $('.canvas-wrap'));
 // Redraw once the built-in fonts are ready (the first drawing may use a fallback font).
 void document.fonts?.ready.then(() => editor.render());
 editor.fit();
@@ -755,6 +759,7 @@ const commands: Record<string, () => void> = {
   'export-svg': () => download('structure.svg', drawingSvg(), 'image/svg+xml'),
   email: () => void emailDrawing(),
   formula: () => editor.insertFormula(),
+  hrms: () => msPanel.toggle(),
   // Group abbreviations are written out in full (needs RDKit for their layout).
   'export-mol': async () =>
     download('structure.mol', toMolfileV3000(await expandAbbreviations(editor.mol), 'CSZ export'), 'chemical/x-mdl-molfile'),

@@ -1326,17 +1326,60 @@ export class Editor {
     window.setTimeout(focus, 0); // the press on the canvas may still move the focus
   }
 
+  /** Atoms of the whole structures touched by the selection, or all atoms when nothing is selected. */
+  private describedAtoms(): number[] {
+    const sel = [...this.selection].filter((id) => this.mol.atoms.has(id));
+    if (!sel.length) return [...this.mol.atoms.keys()];
+    const set = new Set<number>();
+    for (const id of sel) if (!set.has(id)) for (const x of this.connected(id)) set.add(x);
+    return [...set];
+  }
+
+  /**
+   * The species a mass spectrum is simulated for: the selected atoms only (a fragment keeps the
+   * hydrogens its atoms have in the whole drawing), or the whole drawing when nothing or
+   * everything is selected. `scope` is 'fragment' when the selection cuts bonds. Null when
+   * nothing is drawn.
+   */
+  massSpectrumTarget(): { mol: Molecule; scope: 'fragment' | 'selection' | 'drawing'; structures: number } | null {
+    if (!this.mol.atoms.size) return null;
+    const part = this.selectedPart();
+    const mol = part?.fragment ?? this.mol;
+    let scope: 'fragment' | 'selection' | 'drawing' = 'drawing';
+    if (part) {
+      const keep = new Set(mol.atoms.keys());
+      const cut =
+        [...this.mol.bonds.values()].some((b) => keep.has(b.a) !== keep.has(b.b)) ||
+        [...this.mol.haptics.values()].some((h) => [h.metal, ...h.atoms].some((x) => keep.has(x) !== keep.has(h.metal)));
+      scope = cut ? 'fragment' : 'selection';
+    }
+    // Separate pieces within the simulated species.
+    const seen = new Set<number>();
+    let structures = 0;
+    for (const id of mol.atoms.keys()) {
+      if (seen.has(id)) continue;
+      structures++;
+      const stack = [id];
+      seen.add(id);
+      while (stack.length) {
+        const cur = stack.pop()!;
+        const next = [
+          ...mol.neighbors(cur).map((x) => x.id),
+          ...mol.hapticsOf(cur).flatMap((h) => [h.metal, ...h.atoms]),
+          ...[...mol.haptics.values()].filter((h) => h.metal === cur).flatMap((h) => h.atoms),
+        ];
+        for (const n of next) if (!seen.has(n)) (seen.add(n), stack.push(n));
+      }
+    }
+    return { mol, scope, structures };
+  }
+
   /**
    * Inserts the molecular formula and the molar mass as a text box centred below the selected
    * structure (the whole connected parts of the selection), or below the whole drawing.
    */
   insertFormula(): void {
-    let ids: number[];
-    if (this.selection.size) {
-      const set = new Set<number>();
-      for (const id of this.selection) if (!set.has(id)) for (const x of this.connected(id)) set.add(x);
-      ids = [...set];
-    } else ids = [...this.mol.atoms.keys()];
+    const ids = this.describedAtoms();
     if (!ids.length) {
       this.cb.onStatus?.('Nothing to describe · draw or select a structure first');
       return;

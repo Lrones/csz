@@ -3,16 +3,23 @@ import { expandAbbreviations, smilesToMolecule } from './chem/rdkit';
 import { Editor, type Tool } from './editor/editor';
 import type { BondTool } from './editor/sketch';
 import { ferrocene, SMILES_EXAMPLES, zeise } from './examples';
+import { buildGeometry, GEOMETRIES, geometryIcon } from './templates';
 import { hotkeysHtml } from './hotkeys';
+import { makeDraggable } from './editor/draggable';
 import { PeriodicPicker } from './editor/periodic-picker';
 import { FIXED_ELEMENTS, RecentElements } from './editor/recent-elements';
 import { parseCsz, serializeCsz } from './io/csz';
+import { hitLabel, resolveHit, searchStructures, type SearchHit } from './io/structure-search';
 import { toMolfileV3000 } from './io/molfile';
 import { customElementColors, defaultElementColor, elementColor, setCustomElementColors } from './model/elements';
-import { Molecule } from './model/molecule';
+import { Molecule, type BondColoring } from './model/molecule';
 import { cszMetadata, extractCszFromSvg } from './io/svg-embed';
 import { renderSvgDocument } from './render/render';
-import { STYLES } from './render/style';
+import { registerFonts } from './render/fonts';
+import { missingGlyphs, outlineText } from './render/outline';
+import { initStyleDialog } from './style-dialog';
+import { initMassSpectrumPanel } from './ms-panel';
+import { deleteTemplate, exportTemplates, importTemplates, loadTemplates, renameTemplate, saveTemplate, templateCategories, templateMolecule, userTemplates, type UserTemplate } from './io/user-templates';
 
 const $ = <T extends HTMLElement>(sel: string) => document.querySelector(sel) as T;
 
@@ -24,6 +31,7 @@ try {
   storage = undefined;
 }
 const recent = new RecentElements(storage);
+registerFonts();
 const editor = new Editor($('#canvas') as unknown as SVGSVGElement, $('#context-menu'), {
   onChange: (info) => {
     $('#p-formula').innerHTML = info.formula;
@@ -32,27 +40,44 @@ const editor = new Editor($('#canvas') as unknown as SVGSVGElement, $('#context-
     $('#p-smiles').textContent = info.smiles;
     $('#p-note').textContent = info.note;
     queueMicrotask(updateUndoButtons); // also fires while the editor is being constructed
+    queueMicrotask(() => msPanel.refresh());
   },
   onStatus: (text) => (statusEl.textContent = text),
+  onClipboard: () => queueMicrotask(updateUndoButtons),
   onElementUsed: (el, replacesLast) => {
     const before = recent.dynamic().join();
     recent.use(el, replacesLast);
     if (recent.dynamic().join() !== before) renderElementButtons();
   },
 });
+// Simulated HRMS of the selection (refreshed from onChange, which runs its microtasks after this line).
+const msPanel = initMassSpectrumPanel(editor, $('.canvas-wrap'));
+// Redraw once the built-in fonts are ready (the first drawing may use a fallback font).
+void document.fonts?.ready.then(() => editor.render());
 editor.fit();
 
 // ---------------------------------------------------------------- settings
 
 const styleSelect = $<HTMLSelectElement>('#style-select');
-for (const s of STYLES) styleSelect.add(new Option(s.name, s.id));
-styleSelect.addEventListener('change', () => editor.updateSettings({ style: styleSelect.value }));
+const styleUi = initStyleDialog(editor, styleSelect, () => undefined);
 const colorSelect = $<HTMLSelectElement>('#color-select');
-colorSelect.addEventListener('change', () => editor.updateSettings({ colors: colorSelect.value as 'mono' | 'jmol' }));
+colorSelect.addEventListener('change', () => {
+  editor.updateSettings({ colors: colorSelect.value as 'mono' | 'jmol' });
+  syncSettingsUi();
+});
+const bondColoringSel = $<HTMLSelectElement>('#bond-coloring');
+bondColoringSel.addEventListener('change', () => editor.updateSettings({ bondColoring: bondColoringSel.value as BondColoring }));
+const gradient = $<HTMLInputElement>('#bond-gradient');
+gradient.addEventListener('change', () => editor.updateSettings({ bondGradient: gradient.checked }));
 const dative = $<HTMLInputElement>('#dative-arrows');
 dative.addEventListener('change', () => editor.updateSettings({ dativeArrows: dative.checked }));
 const aroCircles = $<HTMLInputElement>('#aromatic-circles');
-aroCircles.addEventListener('change', () => editor.updateSettings({ aromaticCircles: aroCircles.checked }));
+const hapticSel = $<HTMLSelectElement>('#haptic-style');
+aroCircles.addEventListener('change', () => {
+  editor.updateSettings({ aromaticCircles: aroCircles.checked });
+  hapticSel.disabled = aroCircles.checked;
+});
+hapticSel.addEventListener('change', () => editor.updateSettings({ hapticStyle: hapticSel.value as 'dashed' | 'ionic' }));
 const lonePairSel = $<HTMLSelectElement>('#lone-pairs');
 lonePairSel.addEventListener('change', () => editor.updateSettings({ lonePairs: lonePairSel.value as 'off' | 'dots' | 'bar' }));
 const cip = $<HTMLInputElement>('#show-cip');
@@ -64,13 +89,45 @@ showToolbar.addEventListener('change', () => {
 });
 
 function syncSettingsUi(): void {
-  styleSelect.value = editor.settings.style;
+  styleUi.fillSelect();
   colorSelect.value = editor.settings.colors;
   dative.checked = editor.settings.dativeArrows;
+  gradient.checked = !!editor.settings.bondGradient;
+  bondColoringSel.value = editor.settings.bondColoring ?? 'no';
+  bondColoringSel.disabled = gradient.disabled = editor.settings.colors !== 'jmol';
   cip.checked = editor.settings.showCip;
   aroCircles.checked = editor.settings.aromaticCircles !== false;
+  hapticSel.value = editor.settings.hapticStyle ?? 'ionic';
+  hapticSel.disabled = aroCircles.checked;
   lonePairSel.value = editor.settings.lonePairs ?? 'off';
 }
+syncSettingsUi();
+
+// ---------------------------------------------------------------- narrow screens
+
+// On narrow screens (phones) the tool bar, the side panel and the settings are drawers that
+// cover the canvas only while open; the canvas gets the whole width. (Groundwork only: a full
+// smartphone layout is a later milestone.)
+const narrow = window.matchMedia('(max-width: 760px)');
+function toggleDrawer(name: string, force?: boolean): void {
+  const cls = `show-${name}`;
+  const on = force ?? !document.body.classList.contains(cls);
+  for (const other of ['tools', 'panel', 'settings']) if (other !== name) document.body.classList.remove(`show-${other}`);
+  document.body.classList.toggle(cls, on);
+  document.querySelectorAll<HTMLButtonElement>('[data-drawer]').forEach((b) => b.classList.toggle('active', document.body.classList.contains(`show-${b.dataset.drawer}`)));
+}
+document.querySelectorAll<HTMLButtonElement>('[data-drawer]').forEach((b) => b.addEventListener('click', () => toggleDrawer(b.dataset.drawer!)));
+// Picking a tool, bond, ring or element closes the tools drawer, so the canvas is free again.
+$('#toolbar').addEventListener('click', (e) => {
+  if (!narrow.matches) return;
+  const btn = (e.target as HTMLElement).closest('button');
+  if (btn && !btn.closest('h3, .section-head')) toggleDrawer('tools', false);
+});
+// Starting to draw closes any open drawer.
+$('#canvas').addEventListener('pointerdown', () => {
+  if (narrow.matches) for (const n of ['tools', 'panel', 'settings']) document.body.classList.remove(`show-${n}`);
+  document.querySelectorAll('[data-drawer].active').forEach((b) => b.classList.remove('active'));
+});
 
 // ---------------------------------------------------------------- toolbar
 
@@ -87,7 +144,6 @@ document.querySelectorAll<HTMLButtonElement>('[data-tool]').forEach((btn) =>
   btn.addEventListener('click', () => {
     editor.tool = btn.dataset.tool as Tool;
     activate('[data-tool]', btn);
-    $('#canvas').classList.toggle('move', editor.tool === 'move');
   }),
 );
 
@@ -252,8 +308,8 @@ document.querySelectorAll<HTMLElement>('#toolbar section').forEach((sec) => {
   });
 });
 
-// Element toolbar: H C N O S P fixed, four slots that adapt to what the user draws
-// (start: F Cl Br I), and "…" for the full periodic table.
+// Element toolbar: H C N O S P fixed, three slots that adapt to what the user draws
+// (start: F Cl Br), and a full-width "…" button for the periodic table.
 const elementBox = $('#element-buttons');
 
 function elementButton(el: string, adaptive: boolean): HTMLButtonElement {
@@ -296,6 +352,7 @@ function pickElement(el: string): void {
 const otherBtn = document.createElement('button');
 otherBtn.textContent = '…';
 otherBtn.title = 'All elements (periodic table)';
+otherBtn.classList.add('wide');
 // Custom element colours live in the browser only (localStorage), like the element usage.
 const COLOR_KEY = 'csz.elementColors.v1';
 try {
@@ -303,6 +360,8 @@ try {
 } catch {
   /* storage unavailable or corrupt: keep the defaults */
 }
+// The periodic table can be moved by its grip and stays where it was put.
+makeDraggable($('#periodic'), { gripOnly: true });
 const periodic = new PeriodicPicker($('#periodic'), (el) => pickElement(el), {
   get: (el) => elementColor(el, 'jmol'),
   set: (el, hex) => {
@@ -328,7 +387,6 @@ function selectDraw(): void {
   const btn = document.querySelector('[data-tool=draw]')!;
   editor.tool = 'draw';
   activate('[data-tool]', btn);
-  $('#canvas').classList.remove('move');
 }
 
 window.addEventListener('keydown', (e) => {
@@ -358,19 +416,243 @@ async function insertSmiles(smiles: string, replace: boolean): Promise<boolean> 
   }
 }
 
-document.querySelectorAll<HTMLButtonElement>('[data-example]').forEach((btn) =>
-  btn.addEventListener('click', () => {
-    const name = btn.dataset.example!;
-    if (name === 'ferrocene') editor.setMolecule(ferrocene());
-    else if (name === 'zeise') editor.setMolecule(zeise());
-    else void insertSmiles(SMILES_EXAMPLES[name], true);
-  }),
-);
+// Template library: coordination geometries (placeholders M and L) and molecules.
+for (const g of GEOMETRIES) {
+  const btn = document.createElement('button');
+  btn.title = `${g.name} (CN ${g.cn})`;
+  btn.innerHTML = `${geometryIcon(g)}<span>${g.name}</span>`;
+  btn.addEventListener('click', () => editor.insertTemplate(buildGeometry(g.id)));
+  $('#geo-buttons').appendChild(btn);
+}
+// The user's own templates: kept in this browser only; export/import as a file on request.
+loadTemplates();
+/** Template being renamed in the save form (null: the form saves a new template). */
+let editingTemplate: string | null = null;
+function setTemplateForm(t: UserTemplate | null): void {
+  editingTemplate = t?.name ?? null;
+  $<HTMLInputElement>('#tpl-name').value = t?.name ?? '';
+  $<HTMLInputElement>('#tpl-cat').value = t?.category ?? '';
+  $('#tpl-submit').textContent = t ? 'Rename' : 'Save';
+  $('#tpl-cancel').hidden = !t;
+  if (t) $<HTMLInputElement>('#tpl-name').focus();
+}
+function templateTile(t: UserTemplate): HTMLElement {
+  const tile = document.createElement('div');
+  tile.className = 'tpl-tile';
+  const btn = document.createElement('button');
+  btn.title = `Insert ${t.name}`;
+  let preview = '';
+  try {
+    preview = renderSvgDocument(templateMolecule(t), { style: editor.style, colors: editor.settings.colors, dativeArrows: editor.settings.dativeArrows, aromaticCircles: editor.settings.aromaticCircles });
+  } catch {
+    // unreadable: name only
+  }
+  btn.innerHTML = preview.replace(/<\?xml[^>]*>/, '');
+  const label = document.createElement('span');
+  label.textContent = t.name;
+  btn.append(label);
+  btn.addEventListener('click', () => editor.insertTemplate(templateMolecule(t)));
+  const small = (cls: string, text: string, title: string, fn: () => void) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = cls;
+    b.textContent = text;
+    b.title = title;
+    b.setAttribute('aria-label', title);
+    b.addEventListener('click', fn);
+    return b;
+  };
+  const edit = small('tpl-edit', '✎', `Rename ${t.name} or change its group`, () => setTemplateForm(t));
+  const del = small('tpl-del', '×', `Delete template ${t.name}`, () => {
+    deleteTemplate(t.name);
+    if (editingTemplate === t.name) setTemplateForm(null);
+    renderUserTemplates();
+    statusEl.textContent = `Template ${t.name} deleted.`;
+  });
+  tile.append(btn, edit, del);
+  return tile;
+}
+/** The library: templates without a group first, then one heading per group. */
+function renderUserTemplates(): void {
+  const box = $('#user-templates');
+  box.innerHTML = '';
+  const list = userTemplates();
+  const cats = templateCategories();
+  $('#tpl-cats').innerHTML = cats.map((c) => `<option value="${c.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')}"></option>`).join('');
+  if (!list.length) {
+    box.innerHTML = '<span class="tpl-empty">Select a structure (or nothing for all), name it and save.</span>';
+    return;
+  }
+  for (const t of list.filter((x) => !x.category)) box.append(templateTile(t));
+  for (const c of cats) {
+    const h = document.createElement('div');
+    h.className = 'tpl-cat';
+    h.textContent = c;
+    box.append(h);
+    for (const t of list.filter((x) => x.category === c)) box.append(templateTile(t));
+  }
+}
+renderUserTemplates();
+$('#tpl-cancel').addEventListener('click', () => setTemplateForm(null));
+$('#tpl-save').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const nameEl = $<HTMLInputElement>('#tpl-name');
+  const name = nameEl.value.trim();
+  const cat = $<HTMLInputElement>('#tpl-cat').value;
+  if (!name) {
+    nameEl.focus();
+    statusEl.textContent = 'Give the template a name.';
+    return;
+  }
+  if (editingTemplate) {
+    const old = editingTemplate;
+    renameTemplate(old, name, cat);
+    setTemplateForm(null);
+    renderUserTemplates();
+    statusEl.textContent = `Template ${old} updated.`;
+    return;
+  }
+  const part = editor.templatePart();
+  if (!part.atoms.size) {
+    statusEl.textContent = 'Nothing to save: draw a structure first.';
+    return;
+  }
+  const replaced = userTemplates().some((t) => t.name === name);
+  const stored = saveTemplate(name, part, cat);
+  setTemplateForm(null);
+  renderUserTemplates();
+  statusEl.textContent = stored
+    ? `Template ${name} ${replaced ? 'replaced' : 'saved'} (in this browser only).`
+    : `Template ${name} kept for this session only: the browser does not allow storing it.`;
+});
+$('#tpl-export').addEventListener('click', () => {
+  if (!userTemplates().length) {
+    statusEl.textContent = 'No templates to export yet.';
+    return;
+  }
+  download('csz-template-library.json', exportTemplates(), 'application/json');
+});
+const tplFile = $<HTMLInputElement>('#tpl-file');
+$('#tpl-import').addEventListener('click', () => tplFile.click());
+tplFile.addEventListener('change', async () => {
+  const f = tplFile.files?.[0];
+  tplFile.value = '';
+  if (!f) return;
+  try {
+    const n = importTemplates(await f.text());
+    renderUserTemplates();
+    statusEl.textContent = `${n} template${n === 1 ? '' : 's'} imported.`;
+  } catch (err) {
+    statusEl.textContent = `Import failed: ${(err as Error).message}`;
+  }
+});
+
+$<HTMLSelectElement>('#tpl-molecule').addEventListener('change', async (e) => {
+  const sel = e.target as HTMLSelectElement;
+  const name = sel.value;
+  sel.value = '';
+  if (!name) return;
+  let mol: Molecule | null;
+  if (name === 'ferrocene') mol = ferrocene();
+  else if (name === 'zeise') mol = zeise();
+  else {
+    statusEl.textContent = 'Loading chemistry core…';
+    mol = await smilesToMolecule(SMILES_EXAMPLES[name]);
+    statusEl.textContent = '';
+  }
+  if (mol) editor.insertTemplate(mol);
+});
 
 $('#smiles-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   const input = $<HTMLInputElement>('#smiles-input');
   if (input.value.trim() && (await insertSmiles(input.value, false))) input.value = '';
+});
+
+// ---------------------------------------------------------------- CAS lookup (online, on click only)
+
+const CAS_TOKEN_KEY = 'csz.casToken';
+function casToken(): string {
+  try {
+    return storage?.getItem(CAS_TOKEN_KEY) ?? '';
+  } catch {
+    return '';
+  }
+}
+function showCasSource(): void {
+  const has = !!casToken();
+  $('#cas-primary').textContent = has ? 'CAS Common Chemistry (fallback PubChem)' : 'PubChem';
+  $<HTMLInputElement>('#cas-token').placeholder = has ? 'Token saved (enter a new one to replace it)' : 'CAS Common Chemistry API token';
+}
+showCasSource();
+
+$('#cas-token-form').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const input = $<HTMLInputElement>('#cas-token');
+  const token = input.value.trim();
+  if (!token) return;
+  try {
+    storage?.setItem(CAS_TOKEN_KEY, token);
+    statusEl.textContent = 'CAS token saved in this browser. CAS is now the primary source.';
+  } catch {
+    statusEl.textContent = 'Could not save the token (browser storage is blocked).';
+  }
+  input.value = '';
+  showCasSource();
+});
+$('#cas-token-clear').addEventListener('click', () => {
+  try {
+    storage?.removeItem(CAS_TOKEN_KEY);
+  } catch {
+    /* storage blocked: nothing saved */
+  }
+  $<HTMLInputElement>('#cas-token').value = '';
+  statusEl.textContent = 'CAS token removed. PubChem is the source again.';
+  showCasSource();
+});
+
+const hitsEl = $('#search-hits');
+function clearHits(): void {
+  hitsEl.innerHTML = '';
+  hitsEl.hidden = true;
+}
+
+async function insertHit(hit: SearchHit, note?: string): Promise<void> {
+  try {
+    const h = await resolveHit(hit, { token: casToken() });
+    if (await insertSmiles(h.smiles!, false)) {
+      clearHits();
+      $<HTMLInputElement>('#cas-input').value = '';
+      statusEl.textContent = `${hitLabel(h)} from ${h.source}${note ? ` · ${note}` : ''}`;
+    }
+  } catch (err) {
+    statusEl.textContent = `Search failed: ${(err as Error).message}`;
+  }
+}
+
+$('#cas-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  clearHits();
+  const query = $<HTMLInputElement>('#cas-input').value;
+  if (!query.trim()) return;
+  const token = casToken();
+  statusEl.textContent = `Searching ${token ? 'CAS Common Chemistry' : 'PubChem'}…`;
+  try {
+    const r = await searchStructures(query, { token });
+    if (r.hits.length === 1) return void (await insertHit(r.hits[0], r.note));
+    statusEl.textContent = `${r.hits.length} hits from ${r.source}${r.note ? ` · ${r.note}` : ''} · pick one`;
+    for (const hit of r.hits) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.textContent = hitLabel(hit);
+      btn.title = hit.smiles ?? hitLabel(hit);
+      btn.addEventListener('click', () => insertHit(hit, r.note));
+      hitsEl.appendChild(btn);
+    }
+    hitsEl.hidden = false;
+  } catch (err) {
+    statusEl.textContent = `Search failed: ${(err as Error).message}`;
+  }
 });
 
 // ---------------------------------------------------------------- files (all local)
@@ -410,23 +692,74 @@ function updateUndoButtons(): void {
   const r = document.querySelector<HTMLButtonElement>('[data-cmd=redo]');
   if (u) u.disabled = !editor.canUndo;
   if (r) r.disabled = !editor.canRedo;
+  const p = document.querySelector<HTMLButtonElement>('[data-cmd=paste]');
+  if (p) p.disabled = !editor.canPaste;
+  const hasAtoms = editor.mol.atoms.size > 0;
+  document.querySelectorAll<HTMLButtonElement>('[data-cmd=copy], [data-cmd=cut]').forEach((b) => (b.disabled = !hasAtoms));
+}
+
+/** The drawing as a stand-alone SVG with the CSZ data embedded (opens again in CSZ). */
+function drawingSvg(): string {
+  const json = serializeCsz(editor.mol, { ...editor.settings });
+  // Letters as outlines in the built-in fonts: the file looks the same in every program.
+  const svg = outlineText(renderSvgDocument(
+    editor.mol,
+    { style: editor.style, colors: editor.settings.colors, dativeArrows: editor.settings.dativeArrows, aromaticCircles: editor.settings.aromaticCircles, hapticStyle: editor.settings.hapticStyle, bondGradient: editor.settings.bondGradient, bondColoring: editor.settings.bondColoring, lonePairs: editor.settings.lonePairs },
+    cszMetadata(json),
+    (editor.settings.exportScale ?? 100) / 100,
+  ));
+  const missing = missingGlyphs(svg);
+  if (missing) statusEl.textContent = `Not in the built-in fonts, left out of the SVG: ${missing}`;
+  return svg;
+}
+
+/**
+ * Sends the drawing by email through the user's own apps, only on this explicit click: the
+ * system share sheet with the SVG attached where the browser offers it, otherwise the SVG is
+ * downloaded and an empty email opens in the default mail program (mailto:), to attach it.
+ * Nothing goes to any server of CSZ; the drawing leaves the device only when the user sends
+ * the email.
+ */
+async function emailDrawing(): Promise<void> {
+  if (!editor.mol.atoms.size && !editor.mol.texts.size) {
+    statusEl.textContent = 'Nothing to send: the drawing is empty.';
+    return;
+  }
+  const svg = drawingSvg();
+  const subject = 'Chemical structure';
+  const note = 'Drawn with CSZ. The attached structure.svg opens again in CSZ for editing (the drawing data is embedded).';
+  const file = new File([svg], 'structure.svg', { type: 'image/svg+xml' });
+  try {
+    if (navigator.canShare?.({ files: [file] })) {
+      await navigator.share({ files: [file], title: subject, text: note });
+      statusEl.textContent = 'Drawing handed to the app you chose.';
+      return;
+    }
+  } catch (err) {
+    if ((err as Error).name === 'AbortError') return; // share sheet closed
+    // Otherwise fall back to download + mail program.
+  }
+  download('structure.svg', svg, 'image/svg+xml');
+  const mail = document.createElement('a');
+  mail.href = `mailto:?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(note)}`;
+  mail.click();
+  statusEl.textContent = 'structure.svg was downloaded: attach it to the email that opened in your mail program.';
 }
 
 const commands: Record<string, () => void> = {
   undo: () => editor.undo(),
   redo: () => editor.redo(),
+  copy: () => editor.copy(),
+  cut: () => editor.cut(),
+  paste: () => editor.paste(),
+  clean: () => void editor.clean(),
   new: () => editor.setMolecule(new Molecule()),
   open: () => fileInput.click(),
   save: () => download('structure.csz', editor.serialize(), 'application/json'),
-  'export-svg': () => {
-    const json = serializeCsz(editor.mol, { ...editor.settings });
-    const svg = renderSvgDocument(
-      editor.mol,
-      { style: editor.style, colors: editor.settings.colors, dativeArrows: editor.settings.dativeArrows, aromaticCircles: editor.settings.aromaticCircles, lonePairs: editor.settings.lonePairs },
-      cszMetadata(json),
-    );
-    download('structure.svg', svg, 'image/svg+xml');
-  },
+  'export-svg': () => download('structure.svg', drawingSvg(), 'image/svg+xml'),
+  email: () => void emailDrawing(),
+  formula: () => editor.insertFormula(),
+  hrms: () => msPanel.toggle(),
   // Group abbreviations are written out in full (needs RDKit for their layout).
   'export-mol': async () =>
     download('structure.mol', toMolfileV3000(await expandAbbreviations(editor.mol), 'CSZ export'), 'chemical/x-mdl-molfile'),

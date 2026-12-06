@@ -84,10 +84,22 @@ export function nearestBond(mol: Molecule, p: Point, radius = 0.2): Bond | undef
   return best;
 }
 
-/** Snaps an angle (radians) to multiples of 30°. */
+/**
+ * Drawing geometry from the style: bond angle of chains (default 120°) and the angle grid for
+ * drawn bonds (default 15°). Set with setDrawingGeometry.
+ */
+const geo = { chain: (2 * Math.PI) / 3, grid: Math.PI / 12 };
+const turn = () => Math.PI - geo.chain; // direction change between chain bonds (60° at 120°)
+const zigHalf = () => turn() / 2; // zigzag bonds lean this far off the chain axis (30° at 120°)
+
+export function setDrawingGeometry(chainAngleDeg: number, snapAngleDeg: number): void {
+  geo.chain = (Math.min(180, Math.max(90, chainAngleDeg)) * Math.PI) / 180;
+  geo.grid = (Math.min(90, Math.max(1, snapAngleDeg)) * Math.PI) / 180;
+}
+
+/** Snaps an angle (radians) to the angle grid. */
 export function snapAngle(angle: number): number {
-  const step = Math.PI / 6;
-  return Math.round(angle / step) * step;
+  return Math.round(angle / geo.grid) * geo.grid;
 }
 
 export function applyBondTool(bond: Bond, tool: BondTool): void {
@@ -330,15 +342,15 @@ export function applyStroke(mol: Molecule, raw: Point[], tool: BondTool = 'singl
       return { kind: 'chain', atoms: touched };
     }
     // Three bonds or more: zigzag carbon chain as long as the stroke.
-    const n = Math.round(length / ZIGZAG_ADVANCE);
-    const axis = Math.round(raw / (Math.PI / 12)) * (Math.PI / 12);
-    const zig = Math.PI / 6;
+    const n = Math.round(length / zigzagAdvance());
+    const axis = snapAngle(raw);
+    const zig = zigHalf();
     let side = Math.sin(axis - zig) <= Math.sin(axis + zig) ? -1 : 1; // first bond leans upwards
     const nb = mol.neighbors(first.id);
     if (nb.length === 1) {
       // Continue an existing chain trans: first bond as close to 120° from the existing bond.
       const back = Math.atan2(nb[0].y - first.y, nb[0].x - first.x);
-      const dev = (sgn: number) => Math.abs(Math.abs(norm(axis + sgn * zig - back)) - (2 * Math.PI) / 3);
+      const dev = (sgn: number) => Math.abs(Math.abs(norm(axis + sgn * zig - back)) - geo.chain);
       side = dev(-1) <= dev(1) ? -1 : 1;
     }
     let cur = first;
@@ -377,14 +389,14 @@ export function applyStroke(mol: Molecule, raw: Point[], tool: BondTool = 'singl
   return { kind: c.length === 2 ? 'bond' : 'chain', atoms: touched };
 }
 
-const ZIGZAG_ADVANCE = Math.cos(Math.PI / 6);
+const zigzagAdvance = () => Math.cos(zigHalf());
 
 /** Corner-to-corner pieces of a stroke with their advance per bond (zigzag run or drawn bond). */
 function segmentWeights(stroke: Point[]): { len: number; adv: number; total: number }[] {
   const c = corners(stroke);
   const lens = c.slice(1).map((p, i) => dist(c[i], p));
   const sum = lens.reduce((a, b) => a + b, 0) || 1;
-  return lens.map((len) => ({ len, adv: len >= 1.6 ? ZIGZAG_ADVANCE : 1, total: sum }));
+  return lens.map((len) => ({ len, adv: len >= 1.6 ? zigzagAdvance() : 1, total: sum }));
 }
 
 /** Point at arc length `s` along a polyline. */
@@ -437,14 +449,14 @@ export function trackStroke(mol: Molecule, stroke: Point[], startAtom?: Atom): S
     const ahead = pointAt(raw, arcFor(k + 1));
     let cands: number[];
     if (prevDir === null) {
-      const grid = (a: number) => Math.round(a / (Math.PI / 12)) * (Math.PI / 12);
+      const grid = snapAngle;
       const d1 = Math.atan2(target.y - prev.y, target.x - prev.x);
       const d2 = Math.atan2(ahead.y - prev.y, ahead.x - prev.x);
       if (mol.neighbors(prev.id).length) cands = standardDirections(mol, prev);
       // A drawn zigzag: its first bond is drawn already. A straight start: zigzag ±30° around it.
       else if (Math.abs(norm(d1 - d2)) > Math.PI / 12) cands = [grid(d1)];
-      else cands = [grid(d2) - Math.PI / 6, grid(d2) + Math.PI / 6];
-    } else cands = [prevDir + Math.PI / 3, prevDir - Math.PI / 3];
+      else cands = [grid(d2) - zigHalf(), grid(d2) + zigHalf()];
+    } else cands = [prevDir + turn(), prevDir - turn()];
     let best = cands[0];
     let bestScore = Infinity;
     for (const a of cands) {
@@ -475,7 +487,7 @@ const norm = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
  * bisector) when the stroke is within 20° of it, otherwise the drawn direction on a 15° grid.
  */
 export function looseDirection(mol: Molecule, atom: Atom, raw: number): number {
-  const grid = Math.round(raw / (Math.PI / 12)) * (Math.PI / 12);
+  const grid = snapAngle(raw);
   if (mol.neighbors(atom.id).length === 0) return grid;
   const std = standardDirections(mol, atom);
   let best = grid;
@@ -494,7 +506,7 @@ export function looseDirection(mol: Molecule, atom: Atom, raw: number): number {
 function standardDirections(mol: Molecule, atom: Atom): number[] {
   const nb = mol.neighbors(atom.id);
   const angles = nb.map((n) => Math.atan2(n.y - atom.y, n.x - atom.x)).sort((p, q) => p - q);
-  if (nb.length === 1) return [angles[0] + (2 * Math.PI) / 3, angles[0] - (2 * Math.PI) / 3, angles[0] + Math.PI];
+  if (nb.length === 1) return [angles[0] + geo.chain, angles[0] - geo.chain, angles[0] + Math.PI];
   const out: number[] = [];
   for (let i = 0; i < angles.length; i++) {
     const a = angles[i];
@@ -508,7 +520,7 @@ function standardDirections(mol: Molecule, atom: Atom): number[] {
 export function standardTurn(prevDir: number, raw: number): number {
   const turn = norm(raw - prevDir);
   if (Math.abs(turn) < (15 * Math.PI) / 180) return prevDir;
-  return prevDir + Math.sign(turn) * (Math.PI / 3);
+  return prevDir + Math.sign(turn) * (Math.PI - geo.chain);
 }
 
 
@@ -522,7 +534,7 @@ export function freeDirection(mol: Molecule, atom: Atom): number {
     // Continue a zigzag: choose the side that is trans to the neighbour's other bond.
     const n = nb[0];
     const nn = mol.neighbors(n.id).filter((x) => x.id !== atom.id);
-    const cands = [a + (2 * Math.PI) / 3, a - (2 * Math.PI) / 3];
+    const cands = [a + geo.chain, a - geo.chain];
     if (nn.length) {
       const far = (ang: number) => {
         const p = { x: atom.x + Math.cos(ang), y: atom.y + Math.sin(ang) };

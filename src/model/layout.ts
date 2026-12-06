@@ -112,3 +112,173 @@ function clashes(mol: Molecule, trees: Set<number>[]): boolean {
   }
   return false;
 }
+
+/** Connected parts of `ids` (bonds and η bonds between them count as connections). */
+export function components(mol: Molecule, ids: Iterable<number>): number[][] {
+  const keep = new Set(ids);
+  const adj = new Map<number, number[]>();
+  const link = (a: number, b: number) => {
+    if (!keep.has(a) || !keep.has(b)) return;
+    adj.set(a, [...(adj.get(a) ?? []), b]);
+    adj.set(b, [...(adj.get(b) ?? []), a]);
+  };
+  for (const b of mol.bonds.values()) link(b.a, b.b);
+  for (const h of mol.haptics.values()) for (const x of h.atoms) link(h.metal, x);
+  const seen = new Set<number>();
+  const out: number[][] = [];
+  for (const start of keep) {
+    if (seen.has(start)) continue;
+    const comp: number[] = [];
+    const stack = [start];
+    seen.add(start);
+    while (stack.length) {
+      const cur = stack.pop()!;
+      comp.push(cur);
+      for (const n of adj.get(cur) ?? []) if (!seen.has(n)) {
+        seen.add(n);
+        stack.push(n);
+      }
+    }
+    out.push(comp);
+  }
+  return out;
+}
+
+type Pt = { x: number; y: number };
+
+/**
+ * Rigid placement (rotation + translation, no reflection) of `fresh` that best matches
+ * `old` (least squares, same order). Keeps a cleaned fragment where and roughly how it was.
+ */
+export function alignRigid(old: Pt[], fresh: Pt[]): Pt[] {
+  const f = rigidTransform(old, fresh);
+  return fresh.map(f);
+}
+
+/** The rigid motion (rotation + translation) behind alignRigid, to apply to other points. */
+export function rigidTransform(old: Pt[], fresh: Pt[]): (p: Pt) => Pt {
+  const n = old.length;
+  const mean = (ps: Pt[]) => ({ x: ps.reduce((s, p) => s + p.x, 0) / n, y: ps.reduce((s, p) => s + p.y, 0) / n });
+  const co = mean(old);
+  const cf = mean(fresh);
+  let sxx = 0;
+  let sxy = 0;
+  for (let i = 0; i < n; i++) {
+    const a = { x: fresh[i].x - cf.x, y: fresh[i].y - cf.y };
+    const b = { x: old[i].x - co.x, y: old[i].y - co.y };
+    sxx += a.x * b.x + a.y * b.y;
+    sxy += a.x * b.y - a.y * b.x;
+  }
+  const t = n > 1 ? Math.atan2(sxy, sxx) : 0;
+  const [c, s] = [Math.cos(t), Math.sin(t)];
+  return (p: Pt) => {
+    const x = p.x - cf.x;
+    const y = p.y - cf.y;
+    return { x: co.x + x * c - y * s, y: co.y + x * s + y * c };
+  };
+}
+
+/**
+ * Pushes the parts apart until no atom of one part is closer than `gap` (bond lengths) to
+ * an atom of another. The largest part stays put; smaller ones move away from it.
+ */
+export function separateParts(mol: Molecule, parts: number[][], gap = 1.2): void {
+  const sorted = [...parts].sort((a, b) => b.length - a.length);
+  const placed: number[] = [];
+  for (const part of sorted) {
+    for (let iter = 0; iter < 50; iter++) {
+      let worst: { d: number; a: Pt; b: Pt } | null = null;
+      for (const id of part) {
+        const a = mol.atom(id);
+        for (const other of placed) {
+          const b = mol.atom(other);
+          const d = Math.hypot(a.x - b.x, a.y - b.y);
+          if (d < gap && (!worst || d < worst.d)) worst = { d, a, b };
+        }
+      }
+      if (!worst) break;
+      // Move the whole part along the line from the clash partner, a bit beyond the gap.
+      let dx = worst.a.x - worst.b.x;
+      let dy = worst.a.y - worst.b.y;
+      const l = Math.hypot(dx, dy);
+      if (l < 1e-6) [dx, dy] = [1, 0];
+      else [dx, dy] = [dx / l, dy / l];
+      const step = gap - worst.d + 0.1;
+      for (const id of part) {
+        const a = mol.atom(id);
+        a.x += dx * step;
+        a.y += dy * step;
+      }
+    }
+    placed.push(...part);
+  }
+}
+
+/** Bond directions are snapped to this grid (hexagon-friendly: horizontal and vertical included). */
+const SNAP_STEP = Math.PI / 6;
+
+/**
+ * The small rotation (at most `maxDeg`) that brings the bonds among `ids` closest to multiples
+ * of 30°, so that nearly vertical or horizontal bonds become exactly so. Dashed and dotted
+ * bonds (hydrogen bonds etc.) do not count. Returns the angle in radians (0 if none helps).
+ */
+export function straightenAngle(mol: Molecule, ids: Iterable<number>, maxDeg = 15): number {
+  const set = new Set(ids);
+  // Bonds of rings other than six-membered ones cannot all lie on the grid, so they count
+  // little; η bonds (metal to ring centre) count double, so a sandwich complex stays upright.
+  const inSix = new Set<string>();
+  const inOther = new Set<string>();
+  const key = (x: number, y: number) => (x < y ? `${x}-${y}` : `${y}-${x}`);
+  for (const r of mol.rings()) {
+    for (let i = 0; i < r.length; i++) (r.length === 6 ? inSix : inOther).add(key(r[i], r[(i + 1) % r.length]));
+  }
+  const dirs: { t: number; w: number }[] = [];
+  for (const b of mol.bonds.values()) {
+    if (!set.has(b.a) || !set.has(b.b) || b.kind === 'dashed' || b.kind === 'dotted') continue;
+    const p = mol.atom(b.a);
+    const q = mol.atom(b.b);
+    const k = key(b.a, b.b);
+    dirs.push({ t: Math.atan2(q.y - p.y, q.x - p.x), w: inOther.has(k) && !inSix.has(k) ? 0.2 : 1 });
+  }
+  for (const h of mol.haptics.values()) {
+    if (!set.has(h.metal)) continue;
+    const m = mol.atom(h.metal);
+    const c = mol.centroid(h.atoms);
+    dirs.push({ t: Math.atan2(c.y - m.y, c.x - m.x), w: 2 });
+  }
+  if (!dirs.length) return 0;
+  const k = (2 * Math.PI) / SNAP_STEP; // cos(k·θ) peaks on the grid
+  const cost = (d: number) => dirs.reduce((s, { t, w }) => s + w * (1 - Math.cos(k * (t + d))), 0);
+  const max = (Math.min(maxDeg, 15) * Math.PI) / 180;
+  let best = 0;
+  let bestCost = cost(0);
+  const step = Math.PI / 720; // 0.25°
+  for (let d = -max; d <= max + 1e-12; d += step) {
+    const c = cost(d);
+    if (c < bestCost - 1e-9) [best, bestCost] = [d, c];
+  }
+  // Refine around the best sample.
+  for (let h = step / 2; h > 1e-6; h /= 2) {
+    for (const d of [best - h, best + h]) {
+      if (Math.abs(d) > max) continue;
+      const c = cost(d);
+      if (c < bestCost) [best, bestCost] = [d, c];
+    }
+  }
+  return Math.abs(best) < 1e-6 ? 0 : best;
+}
+
+/** Rotates the atoms `ids` rigidly by `angle` (radians) around their centroid. */
+export function rotateAtoms(mol: Molecule, ids: Iterable<number>, angle: number): void {
+  const atoms = [...ids].map((id) => mol.atom(id));
+  if (!atoms.length || !angle) return;
+  const cx = atoms.reduce((s, a) => s + a.x, 0) / atoms.length;
+  const cy = atoms.reduce((s, a) => s + a.y, 0) / atoms.length;
+  const [c, s] = [Math.cos(angle), Math.sin(angle)];
+  for (const a of atoms) {
+    const x = a.x - cx;
+    const y = a.y - cy;
+    a.x = cx + x * c - y * s;
+    a.y = cy + x * s + y * c;
+  }
+}

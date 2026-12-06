@@ -1,8 +1,11 @@
-import { implicitHydrogens, isOverValent, lonePairCount } from '../model/chemistry';
-import { abbreviation } from '../model/abbreviations';
+import { chargeKind, implicitHydrogens, isOverValent, lonePairCount } from '../model/chemistry';
+import { abbreviation, isParsed } from '../model/abbreviations';
+import { markupSegs, type Seg } from '../model/label-parser';
 import { elementColor, isMetal } from '../model/elements';
-import type { Atom, Bond, Molecule, Point } from '../model/molecule';
-import type { DrawingStyle } from './style';
+import type { Atom, Bond, BondColoring, Bracket, Molecule, Point, TextBox } from '../model/molecule';
+import { measureText } from './fonts';
+import { HAS_DRAWN_SIGN, outlineText } from './outline';
+import { STYLES, type DrawingStyle } from './style';
 
 export interface RenderOptions {
   style: DrawingStyle;
@@ -19,10 +22,22 @@ export interface RenderOptions {
    * heteroaromatic rings drawn with alternating bonds, and π systems bound by an η bond.
    */
   aromaticCircles?: boolean;
+  /** Half-coloured bonds blend with a short gradient in the middle instead of a hard cut. */
+  bondGradient?: boolean;
+  /** Bond colouring of atoms that set none themselves (default 'no'). */
+  bondColoring?: BondColoring;
+  /**
+   * η-bound rings when aromatic circles are off: charge-separated (default; cyclopentadienide
+   * rings with localised double bonds and "−", the metal carrying the matching positive
+   * charge, no metal–ring lines), or dashed lines from the metal to every ring atom.
+   */
+  hapticStyle?: 'dashed' | 'ionic';
   /** Lone pairs: not shown, as two dots (:) or as a bar (Lewis notation). Atoms can override. */
   lonePairs?: 'off' | 'dots' | 'bar';
   /** Padding around the drawing in pt for exports. */
   padding?: number;
+  /** Export scale of a stand-alone SVG document (1 = 100 %, sizes in pt as in the style). */
+  scale?: number;
 }
 
 /** Label geometry in pt, relative to the atom position. */
@@ -36,18 +51,28 @@ const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replac
 
 /** Approximate advance widths (fraction of font size) for Arial/Helvetica. */
 function textWidth(s: string, size: number): number {
-  let w = 0;
-  for (const ch of s) {
-    if (/[A-Z]/.test(ch)) w += ch === 'I' ? 0.28 : ch === 'M' || ch === 'W' ? 0.83 : 0.68;
-    else if (/[a-z]/.test(ch)) w += /[il]/.test(ch) ? 0.23 : ch === 'm' ? 0.83 : ch === 'r' ? 0.34 : 0.53;
-    else if (/[0-9]/.test(ch)) w += 0.56;
-    else w += 0.58;
-  }
-  return w * size;
+  return measureText(cur.fontFamily, s, size);
+}
+
+/**
+ * Style of the drawing being rendered: options that change which labels exist (carbon labels,
+ * H on heteroatoms) and the sub-/superscript size. Set by renderBody; also read by the editor's
+ * hit tests between renders, so it always holds the style last drawn.
+ */
+let cur: DrawingStyle = STYLES[0];
+const subOf = (fs: number) => fs * (cur.subScale ?? 0.7);
+
+/** Hydrogens written in an atom's label: none on heteroatoms when the style hides them. */
+function labelHydrogens(mol: Molecule, atom: Atom): number {
+  if (isMetal(atom.el)) return 0;
+  if (atom.el !== 'C' && cur.hetH === false && atom.hCount === undefined) return 0;
+  return implicitHydrogens(mol, atom);
 }
 
 export function hasLabel(mol: Molecule, atom: Atom): boolean {
-  if (atom.el !== 'C' || atom.abbr) return true;
+  if (atom.el !== 'C' || atom.abbr || atom.showLabel) return true;
+  if (cur.carbons === 'all' && !mol.hapticsOf(atom.id).length) return true;
+  if (cur.carbons === 'terminal' && mol.bondsOf(atom.id).length === 1 && !mol.hapticsOf(atom.id).length) return true;
   if (atom.charge || atom.isotope || atom.hCount !== undefined) return true;
   return mol.bondsOf(atom.id).length === 0 && mol.hapticsOf(atom.id).length === 0;
 }
@@ -58,12 +83,15 @@ export function labelBox(mol: Molecule, atom: Atom, style: DrawingStyle): LabelB
   const group = groupLabel(mol, atom, style);
   // Bonds end at the character of the attachment atom.
   if (group) return { hw: group.anchorW / 2 + style.margin, hh: fs * 0.36 + style.margin };
-  return { hw: textWidth(atom.el, fs) / 2 + style.margin, hh: fs * 0.36 + style.margin };
+  const w = /[_^]/.test(atom.el) ? layoutSegs(markupSegs(atom.el), fs).width : textWidth(atom.el, fs);
+  return { hw: w / 2 + style.margin, hh: fs * 0.36 + style.margin };
 }
 
 interface Run {
   text: string;
-  kind: 'normal' | 'sub' | 'italic';
+  kind: 'normal' | 'sub' | 'sup' | 'italic';
+  /** The symbol of the atom the bonds attach to. */
+  anchor?: boolean;
   width: number;
 }
 
@@ -85,7 +113,7 @@ export interface GroupLabel {
  */
 function labelRuns(text: string, fs: number): Run[] {
   const runs: Run[] = [];
-  const sub = fs * 0.7;
+  const sub = subOf(fs);
   for (let i = 0; i < text.length; i++) {
     const ch = text[i];
     const kind: Run['kind'] = /[0-9]/.test(ch) ? 'sub' : /[ist]/.test(ch) && /^(Pr|Bu)/.test(text.slice(i + 1)) ? 'italic' : 'normal';
@@ -110,14 +138,43 @@ export function groupLabel(mol: Molecule, atom: Atom, style: DrawingStyle): Grou
   if (!group) return null;
   const fs = style.fontSize;
   const reversed = bondsFromRight(mol, atom);
-  const text = reversed ? (group.reversed ?? group.label) : group.label;
-  const runs = labelRuns(text, fs);
-  const width = runs.reduce((acc, r) => acc + r.width, 0);
-  // The attachment atom is the first character, or the last one when written reversed.
-  const anchorChar = reversed ? text[text.length - 1] : text[0];
-  const anchorW = textWidth(anchorChar, /[0-9]/.test(anchorChar) ? fs * 0.7 : fs);
-  const startX = reversed ? -width + anchorW / 2 : -anchorW / 2;
-  return { text, runs, startX, width, anchorW };
+  let segs: Seg[];
+  if (isParsed(group)) segs = reversed ? group.backward : group.forward;
+  else {
+    // Known group: the attachment atom is the first character, or the last one when reversed.
+    const text = reversed ? (group.reversed ?? group.label) : group.label;
+    segs = labelRuns(text, fs).map((r) => ({ text: r.text, kind: r.kind }));
+    const k = reversed ? segs.length - 1 : 0;
+    const t = segs[k].text;
+    const anchorCh = reversed ? t[t.length - 1] : t[0];
+    const rest = reversed ? t.slice(0, -1) : t.slice(1);
+    const parts: Seg[] = [{ text: anchorCh, kind: segs[k].kind, anchor: true }];
+    if (rest) parts[reversed ? 'unshift' : 'push']({ text: rest, kind: segs[k].kind });
+    segs.splice(k, 1, ...parts);
+  }
+  return layoutSegs(segs, fs);
+}
+
+/** Widths of display segments and where the attachment (anchor) symbol sits. */
+export function layoutSegs(segs: Seg[], fs: number): GroupLabel {
+  const runs: Run[] = [];
+  let x = 0;
+  let anchorX = 0;
+  let anchorW = 0;
+  let seen = false;
+  for (const sg of segs) {
+    const size = sg.kind === 'sub' || sg.kind === 'sup' ? subOf(fs) : fs;
+    const width = textWidth(sg.text, size);
+    if (sg.anchor && !seen) {
+      anchorX = x;
+      anchorW = width;
+      seen = true;
+    }
+    runs.push({ text: sg.text, kind: sg.kind, width, anchor: sg.anchor });
+    x += width;
+  }
+  if (!seen && runs.length) anchorW = runs[0].width;
+  return { text: segs.map((r) => r.text).join(''), runs, startX: -(anchorX + anchorW / 2), width: x, anchorW };
 }
 
 /** Shortens segment p->q so it starts outside the label box around p. */
@@ -135,6 +192,13 @@ function fmt(v: number): string {
   return (Math.round(v * 100) / 100).toString();
 }
 
+interface Extent {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+}
+
 interface Ctx {
   mol: Molecule;
   o: RenderOptions;
@@ -144,6 +208,24 @@ interface Ctx {
   rings: number[][];
   /** Bonds of rings shown with an aromatic circle (drawn as single lines). */
   aroBonds: Set<number>;
+  /** Counter for unique gradient ids. */
+  grad?: number;
+  /** Extent of each drawn label (for highlights), and of its head atom alone. */
+  ext?: Map<number, Extent & { head: Extent }>;
+}
+
+/**
+ * A short colour blend from p (colour cp) to q (colour cq) around the middle, as a paint
+ * reference. User-space coordinates, so it also works on perfectly horizontal lines.
+ */
+function gradientPaint(ctx: Ctx, p: Point, q: Point, cp: string, cq: string): string {
+  ctx.grad = (ctx.grad ?? 0) + 1;
+  const id = `csz-g${ctx.grad}`;
+  ctx.out.push(
+    `<linearGradient id="${id}" gradientUnits="userSpaceOnUse" x1="${fmt(p.x)}" y1="${fmt(p.y)}" x2="${fmt(q.x)}" y2="${fmt(q.y)}">` +
+      `<stop offset="0.4" stop-color="${cp}"/><stop offset="0.6" stop-color="${cq}"/></linearGradient>`,
+  );
+  return `url(#${id})`;
 }
 
 /**
@@ -168,15 +250,78 @@ export function aromaticRings(mol: Molecule, rings = mol.rings()): number[][] {
   });
 }
 
+/** Per-ring circle override: true/false when every bond of the ring agrees, else undefined. */
+export function ringCircleOverride(mol: Molecule, ring: number[]): boolean | undefined {
+  const vals = ring.map((id, i) => mol.bondBetween(id, ring[(i + 1) % ring.length])?.aroCircle);
+  return vals.every((v) => v === true) ? true : vals.every((v) => v === false) ? false : undefined;
+}
+
+/**
+ * The delocalisation ring inside a polygon (vertices in ring order). A regular ring gets a
+ * circle of `fraction` of its inradius; a distorted one an ellipse defined by the vertices
+ * (axes from their second moments, same scale), shrunk until it keeps clear of every edge.
+ * Returns null for a non-convex ring, where no sensible ellipse exists.
+ */
+export function ringEllipse(pts: Point[], fraction = 0.62): { cx: number; cy: number; rx: number; ry: number; angle: number } | null {
+  const n = pts.length;
+  const cx = pts.reduce((s, p) => s + p.x, 0) / n;
+  const cy = pts.reduce((s, p) => s + p.y, 0) / n;
+  // Convex: all turns the same way.
+  let sign = 0;
+  for (let i = 0; i < n; i++) {
+    const [a, b, c] = [pts[i], pts[(i + 1) % n], pts[(i + 2) % n]];
+    const z = (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x);
+    if (Math.abs(z) < 1e-9) continue;
+    if (sign && Math.sign(z) !== sign) return null;
+    sign = Math.sign(z);
+  }
+  let sxx = 0;
+  let syy = 0;
+  let sxy = 0;
+  for (const p of pts) {
+    sxx += (p.x - cx) ** 2;
+    syy += (p.y - cy) ** 2;
+    sxy += (p.x - cx) * (p.y - cy);
+  }
+  [sxx, syy, sxy] = [sxx / n, syy / n, sxy / n];
+  const tr = (sxx + syy) / 2;
+  const d = Math.sqrt(((sxx - syy) / 2) ** 2 + sxy ** 2);
+  const l1 = tr + d;
+  const l2 = Math.max(tr - d, 1e-12);
+  const theta = 0.5 * Math.atan2(2 * sxy, sxx - syy);
+  // A regular n-gon with circumradius R has l1 = l2 = R²/2: map that onto the usual circle.
+  const scale = fraction * Math.cos(Math.PI / n) * Math.SQRT2;
+  let rx = Math.sqrt(l1) * scale;
+  let ry = Math.sqrt(l2) * scale;
+  // Keep a margin to every edge (as in the regular case): shrink while the ellipse gets closer.
+  const [c, s] = [Math.cos(theta), Math.sin(theta)];
+  const reach = (nx: number, ny: number) => Math.hypot(rx * (nx * c + ny * s), ry * (-nx * s + ny * c)); // support function
+  let factor = 1;
+  for (let i = 0; i < n; i++) {
+    const [a, b] = [pts[i], pts[(i + 1) % n]];
+    let nx = b.y - a.y;
+    let ny = a.x - b.x;
+    const l = Math.hypot(nx, ny) || 1;
+    [nx, ny] = [nx / l, ny / l];
+    const dist = Math.abs((a.x - cx) * nx + (a.y - cy) * ny);
+    const allowed = dist * fraction;
+    factor = Math.min(factor, allowed / reach(nx, ny));
+  }
+  rx *= factor;
+  ry *= factor;
+  return { cx, cy, rx, ry, angle: (theta * 180) / Math.PI };
+}
+
+function ellipseSvg(e: { cx: number; cy: number; rx: number; ry: number; angle: number }, lw: number): string {
+  if (Math.abs(e.rx - e.ry) < 0.02 * e.rx) {
+    return `<circle cx="${fmt(e.cx)}" cy="${fmt(e.cy)}" r="${fmt((e.rx + e.ry) / 2)}" fill="none" stroke="#000" stroke-width="${fmt(lw)}"/>`;
+  }
+  return `<ellipse cx="${fmt(e.cx)}" cy="${fmt(e.cy)}" rx="${fmt(e.rx)}" ry="${fmt(e.ry)}" transform="rotate(${fmt(e.angle)} ${fmt(e.cx)} ${fmt(e.cy)})" fill="none" stroke="#000" stroke-width="${fmt(lw)}"/>`;
+}
+
 function drawRingCircle(ctx: Ctx, ring: number[]): void {
-  const k = ctx.o.style.bondLength;
-  const c = ctx.mol.centroid(ring);
-  const pc = { x: c.x * k, y: c.y * k };
-  const r = Math.min(...ring.map((id) => Math.hypot(ctx.pos(ctx.mol.atom(id)).x - pc.x, ctx.pos(ctx.mol.atom(id)).y - pc.y)));
-  const inner = r * Math.cos(Math.PI / ring.length) * 0.62;
-  ctx.out.push(
-    `<circle cx="${fmt(pc.x)}" cy="${fmt(pc.y)}" r="${fmt(inner)}" fill="none" stroke="#000" stroke-width="${fmt(ctx.o.style.lineWidth)}"/>`,
-  );
+  const e = ringEllipse(ring.map((id) => ctx.pos(ctx.mol.atom(id))));
+  if (e) ctx.out.push(ellipseSvg(e, ctx.o.style.lineWidth));
 }
 
 function color(ctx: Ctx, atom: Atom): string {
@@ -188,7 +333,16 @@ function color(ctx: Ctx, atom: Atom): string {
  * can colour its bond halves (colorBonds), and a bond can override that (colored).
  */
 function bondColor(ctx: Ctx, atom: Atom, bond?: Bond, other?: Atom): string {
-  const mode = (x: Atom) => bond?.colored ?? x.colorBonds ?? 'no';
+  if (bond?.color && /^#[0-9a-fA-F]{6}$/.test(bond.color)) return bond.color;
+  if (bond?.colored === 'full' && other) {
+    // The bond itself asks for one colour: the chosen end, else a heteroatom over carbon,
+    // else the first atom of the bond.
+    const a = ctx.mol.atom(bond.a);
+    const b = ctx.mol.atom(bond.b);
+    const from = bond.colorFrom === b.id ? b : bond.colorFrom === a.id ? a : a.el === 'C' && b.el !== 'C' ? b : a;
+    return color(ctx, from);
+  }
+  const mode = (x: Atom) => bond?.colored ?? x.colorBonds ?? ctx.o.bondColoring ?? 'no';
   const own = mode(atom);
   const theirs = other ? mode(other) : 'no';
   // A 'full' atom paints the whole bond; when both ends are 'full', a heteroatom wins over carbon.
@@ -198,14 +352,29 @@ function bondColor(ctx: Ctx, atom: Atom, bond?: Bond, other?: Atom): string {
 
 /** Line from p to q; split into two colour halves when the end colours differ. */
 function line(ctx: Ctx, p: Point, q: Point, cp: string, cq: string, width = ctx.o.style.lineWidth, dash = ''): void {
-  const attrs = `stroke-width="${fmt(width)}" stroke-linecap="${dash ? 'butt' : 'round'}"${dash}`;
+  const attrs = `stroke-width="${fmt(width)}" stroke-linecap="${dash ? 'butt' : (ctx.o.style.lineCap ?? 'round')}"${dash}`;
   if (cp === cq) {
     ctx.out.push(`<line x1="${fmt(p.x)}" y1="${fmt(p.y)}" x2="${fmt(q.x)}" y2="${fmt(q.y)}" stroke="${cp}" ${attrs}/>`);
+    return;
+  }
+  if (ctx.o.bondGradient) {
+    const paint = gradientPaint(ctx, p, q, cp, cq);
+    ctx.out.push(`<line x1="${fmt(p.x)}" y1="${fmt(p.y)}" x2="${fmt(q.x)}" y2="${fmt(q.y)}" stroke="${paint}" ${attrs}/>`);
     return;
   }
   const m = { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 };
   ctx.out.push(`<line x1="${fmt(p.x)}" y1="${fmt(p.y)}" x2="${fmt(m.x)}" y2="${fmt(m.y)}" stroke="${cp}" ${attrs}/>`);
   ctx.out.push(`<line x1="${fmt(m.x)}" y1="${fmt(m.y)}" x2="${fmt(q.x)}" y2="${fmt(q.y)}" stroke="${cq}" ${attrs}/>`);
+}
+
+/** Dashed line that starts and ends with a full dash (at least two dashes). */
+function dashedLine(ctx: Ctx, pa: Point, pb: Point, ca: string, cb: string): void {
+  const s = ctx.o.style;
+  const l = Math.hypot(pb.x - pa.x, pb.y - pa.y);
+  const dashLen = Math.min(s.lineWidth * 4, l / 2.7);
+  const n = Math.max(2, Math.round((l + dashLen * 0.7) / (dashLen * 1.7)));
+  const gap = (l - n * dashLen) / (n - 1);
+  line(ctx, pa, pb, ca, cb, s.lineWidth, ` stroke-dasharray="${fmt(dashLen)} ${fmt(Math.max(gap, 0.1))}"`);
 }
 
 function ringFor(ctx: Ctx, bond: Bond): number[] | undefined {
@@ -255,6 +424,11 @@ function doubleBondSide(ctx: Ctx, bond: Bond): number {
 }
 
 function drawBond(ctx: Ctx, bond: Bond): void {
+  // A dative bond drawn in perspective is shown as a wedge/hash starting at the acceptor
+  // (the metal, the stereocentre) instead of an arrow.
+  if (bond.kind === 'dative' && (bond.stereo === 'wedge' || bond.stereo === 'hash') && bond.order === 1) {
+    return drawBond(ctx, { ...bond, a: bond.b, b: bond.a, kind: 'covalent' });
+  }
   const { mol, o } = ctx;
   const s = o.style;
   const a = mol.atom(bond.a);
@@ -277,13 +451,7 @@ function drawBond(ctx: Ctx, bond: Bond): void {
   if (bond.kind === 'dashed' || bond.kind === 'dotted') {
     // Dashes start and end with a full dash; dots are round dots of line width.
     const l = Math.hypot(pb.x - pa.x, pb.y - pa.y);
-    if (bond.kind === 'dashed') {
-      // At least two dashes, even on a short bond between two labels.
-      const dashLen = Math.min(s.lineWidth * 4, l / 2.7);
-      const n = Math.max(2, Math.round((l + dashLen * 0.7) / (dashLen * 1.7)));
-      const gap = (l - n * dashLen) / (n - 1);
-      return line(ctx, pa, pb, ca, cb, s.lineWidth, ` stroke-dasharray="${fmt(dashLen)} ${fmt(Math.max(gap, 0.1))}"`);
-    }
+    if (bond.kind === 'dashed') return dashedLine(ctx, pa, pb, ca, cb);
     const n = Math.max(2, Math.round(l / (s.lineWidth * 3)));
     const step = l / n;
     return void ctx.out.push(
@@ -294,12 +462,13 @@ function drawBond(ctx: Ctx, bond: Bond): void {
   if (bond.kind === 'dative') {
     if (!o.dativeArrows) return line(ctx, pa, pb, ca, cb);
     const head = Math.max(3.2 * s.lineWidth, s.bondLength * 0.2);
-    const hw = head * 0.38;
+    // Same shape as the toolbar pictogram: a plain filled triangle, half-width : length = 2.2 : 5.5.
+    const hw = head * (2.2 / 5.5);
     const base = { x: pb.x - ux * head, y: pb.y - uy * head };
-    line(ctx, pa, { x: base.x + ux * 0.3, y: base.y + uy * 0.3 }, ca, ca);
+    line(ctx, pa, { x: base.x + ux * head * 0.27, y: base.y + uy * head * 0.27 }, ca, ca);
     ctx.out.push(
       `<path d="M${fmt(pb.x)} ${fmt(pb.y)} L${fmt(base.x + nx * hw)} ${fmt(base.y + ny * hw)} ` +
-        `L${fmt(base.x + ux * head * 0.25)} ${fmt(base.y + uy * head * 0.25)} L${fmt(base.x - nx * hw)} ${fmt(base.y - ny * hw)} Z" fill="${ca}"/>`,
+        `L${fmt(base.x - nx * hw)} ${fmt(base.y - ny * hw)} Z" fill="${ca}"/>`,
     );
     return;
   }
@@ -313,6 +482,7 @@ function drawBond(ctx: Ctx, bond: Bond): void {
     const poly = (pts: Point[], fill: string) =>
       ctx.out.push(`<path d="M${pts.map((q) => `${fmt(q.x)} ${fmt(q.y)}`).join(' L')} Z" fill="${fill}"/>`);
     if (ca === cb) poly([a1, b1, ...extra(bm), b2, a2, ...extra(am)], ca);
+    else if (o.bondGradient) poly([a1, b1, ...extra(bm), b2, a2, ...extra(am)], gradientPaint(ctx, pa, pb, ca, cb));
     else {
       const mid = (p: Point, q: Point) => ({ x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 });
       poly([a1, mid(a1, b1), mid(a2, b2), a2, ...extra(am)], ca);
@@ -325,22 +495,33 @@ function drawBond(ctx: Ctx, bond: Bond): void {
     // The narrow end is exactly as wide as a normal line, never thinner; the wide end is the bold width.
     const w0 = s.lineWidth / 2;
     const w1 = Math.max(s.boldWidth, s.lineWidth) / 2;
-    ctx.out.push(
-      `<path d="M${fmt(pa.x + nx * w0)} ${fmt(pa.y + ny * w0)} L${fmt(pb.x + nx * w1)} ${fmt(pb.y + ny * w1)} ` +
-        `L${fmt(pb.x - nx * w1)} ${fmt(pb.y - ny * w1)} L${fmt(pa.x - nx * w0)} ${fmt(pa.y - ny * w0)} Z" fill="${ca}"/>`,
-    );
+    const at = (t: number, sgn: number): Point => {
+      const w = w0 + (w1 - w0) * t;
+      return { x: pa.x + (pb.x - pa.x) * t + nx * w * sgn, y: pa.y + (pb.y - pa.y) * t + ny * w * sgn };
+    };
+    const poly = (pts: Point[], fill: string) =>
+      ctx.out.push(`<path d="M${pts.map((q) => `${fmt(q.x)} ${fmt(q.y)}`).join(' L')} Z" fill="${fill}"/>`);
+    // Two colours: a short gradient like the other bonds, or two halves.
+    if (ca === cb) poly([at(0, 1), at(1, 1), at(1, -1), at(0, -1)], ca);
+    else if (o.bondGradient) poly([at(0, 1), at(1, 1), at(1, -1), at(0, -1)], gradientPaint(ctx, pa, pb, ca, cb));
+    else {
+      poly([at(0, 1), at(0.5, 1), at(0.5, -1), at(0, -1)], ca);
+      poly([at(0.5, 1), at(1, 1), at(1, -1), at(0.5, -1)], cb);
+    }
     return;
   }
   if (bond.stereo === 'hash' && bond.order === 1) {
     const l = Math.hypot(pb.x - pa.x, pb.y - pa.y);
     const n = Math.max(2, Math.round(l / s.hashSpacing));
-    for (let i = 1; i <= n; i++) {
+    const paint = ca !== cb && o.bondGradient ? gradientPaint(ctx, pa, pb, ca, cb) : null;
+    // A hash at both ends, where the plain wedge would start and end.
+    for (let i = 0; i <= n; i++) {
       const t = i / n;
       // Hash lines grow from the normal line width (never thinner) to the bold width.
       const w = s.lineWidth / 2 + (Math.max(s.boldWidth, s.lineWidth) / 2 - s.lineWidth / 2) * t;
       const cx = pa.x + (pb.x - pa.x) * t;
       const cy = pa.y + (pb.y - pa.y) * t;
-      const c = t < 0.5 ? ca : cb;
+      const c = paint ?? (t < 0.5 ? ca : cb);
       ctx.out.push(
         `<line x1="${fmt(cx + nx * w)}" y1="${fmt(cy + ny * w)}" x2="${fmt(cx - nx * w)}" y2="${fmt(cy - ny * w)}" stroke="${c}" stroke-width="${fmt(s.lineWidth)}"/>`,
       );
@@ -390,22 +571,82 @@ function drawHaptic(ctx: Ctx, h: { metal: number; atoms: number[] }): void {
   const pc = ctx.pos({ ...metal, x: c.x, y: c.y });
   const pm0 = ctx.pos(metal);
   const pm = clipAt(pm0, pc, ctx.boxes.get(metal.id) ?? null);
-  line(ctx, pm, pc, bondColor(ctx, metal), bondColor(ctx, metal));
   // A closed ring drawn with single bonds only is shown as a delocalised π system.
   const ring = ctx.rings.find((r) => r.length === h.atoms.length && r.every((x) => h.atoms.includes(x)));
-  if (o.aromaticCircles !== false && ring && ring.every((id, i) => mol.bondBetween(id, ring[(i + 1) % ring.length])?.order === 1)) {
-    const r = Math.min(...ring.map((id) => Math.hypot(ctx.pos(mol.atom(id)).x - pc.x, ctx.pos(mol.atom(id)).y - pc.y)));
-    const inner = r * Math.cos(Math.PI / ring.length) * 0.62;
-    ctx.out.push(
-      `<circle cx="${fmt(pc.x)}" cy="${fmt(pc.y)}" r="${fmt(inner)}" fill="none" stroke="#000" stroke-width="${fmt(o.style.lineWidth)}"/>`,
-    );
+  const delocalised = !!ring && ring.every((id, i) => mol.bondBetween(id, ring[(i + 1) % ring.length])?.order === 1);
+  const ellipse = delocalised ? ringEllipse(ring.map((id) => ctx.pos(mol.atom(id)))) : null;
+  if (delocalised && (o.aromaticCircles === false || !ellipse)) {
+    // Without the circle, a line to the ring centre would read as a bond to nothing:
+    // dashed lines to every ring atom instead.
+    const col = bondColor(ctx, metal);
+    for (const id of ring) {
+      const pa = ctx.pos(mol.atom(id));
+      const from = clipAt(pm0, pa, ctx.boxes.get(metal.id) ?? null);
+      const box = ctx.boxes.get(id) ?? null;
+      dashedLine(ctx, from, box ? clipAt(pa, from, box) : pa, col, col);
+    }
+    return;
+  }
+  // A ring in perspective: the η line passes behind the bold front edge, with a gap.
+  const col = bondColor(ctx, metal);
+  const front = ring ? frontCrossing(ctx, ring, pm, pc) : null;
+  if (front !== null) {
+    const len = Math.hypot(pc.x - pm.x, pc.y - pm.y);
+    const gap = (Math.max(o.style.boldWidth, o.style.lineWidth) / 2 + 2 * o.style.lineWidth) / len;
+    const at = (t: number) => ({ x: pm.x + (pc.x - pm.x) * t, y: pm.y + (pc.y - pm.y) * t });
+    if (front - gap > 0) line(ctx, pm, at(front - gap), col, col);
+    if (front + gap < 1) line(ctx, at(front + gap), pc, col, col);
+  } else line(ctx, pm, pc, col, col);
+  if (o.aromaticCircles !== false && delocalised) {
+    ctx.out.push(ellipseSvg(ellipse!, o.style.lineWidth));
   }
 }
 
-function chargeText(charge: number): string {
+/** Where (0..1 along p -> q) the segment crosses a bold bond of `ring`, or null. */
+function frontCrossing(ctx: Ctx, ring: number[], p: Point, q: Point): number | null {
+  const { mol } = ctx;
+  let best: number | null = null;
+  ring.forEach((id, i) => {
+    const b = mol.bondBetween(id, ring[(i + 1) % ring.length]);
+    if (b?.stereo !== 'bold') return;
+    const a = ctx.pos(mol.atom(b.a));
+    const c = ctx.pos(mol.atom(b.b));
+    const d = { x: q.x - p.x, y: q.y - p.y };
+    const e = { x: c.x - a.x, y: c.y - a.y };
+    const den = d.x * e.y - d.y * e.x;
+    if (Math.abs(den) < 1e-9) return;
+    const t = ((a.x - p.x) * e.y - (a.y - p.y) * e.x) / den;
+    const u = ((a.x - p.x) * d.y - (a.y - p.y) * d.x) / den;
+    if (t > 0 && t < 1 && u >= 0 && u <= 1 && (best === null || t < best)) best = t;
+  });
+  return best;
+}
+
+/** Charge label: formal charges circled (⊕ ⊖), ionic charges plain (+ −). */
+function chargeText(mol: Molecule, atom: Atom): string {
+  const charge = atom.charge;
   if (!charge) return '';
   const n = Math.abs(charge);
-  return (n > 1 ? String(n) : '') + (charge > 0 ? '+' : '−');
+  const sign = chargeKind(mol, atom) === 'formal' ? (charge > 0 ? '⊕' : '⊖') : charge > 0 ? '+' : '−';
+  return (n > 1 ? String(n) : '') + sign;
+}
+
+/** tspans for label runs: subscripts lowered, superscripts raised, isomer prefixes italic. */
+function segTspans(runs: Run[], fs: number, anchorFill?: string): string {
+  let dy = 0;
+  return runs
+    .map((r) => {
+      const shift = (r.kind === 'sub' ? fs * 0.22 : r.kind === 'sup' ? -fs * 0.38 : 0) - dy;
+      dy += shift;
+      const attrs = [
+        shift ? `dy="${fmt(shift)}"` : '',
+        r.kind === 'sub' || r.kind === 'sup' ? `font-size="${fmt(subOf(fs))}"` : '',
+        r.kind === 'italic' ? 'font-style="italic"' : '',
+        anchorFill && r.anchor ? `fill="${anchorFill}"` : '',
+      ].filter(Boolean);
+      return `<tspan${attrs.length ? ' ' + attrs.join(' ') : ''}>${esc(r.text)}</tspan>`;
+    })
+    .join('');
 }
 
 function drawGroupLabel(ctx: Ctx, atom: Atom, g: GroupLabel): void {
@@ -413,25 +654,44 @@ function drawGroupLabel(ctx: Ctx, atom: Atom, g: GroupLabel): void {
   const fs = s.fontSize;
   const p = ctx.pos(atom);
   const col = color(ctx, atom);
-  let dy = 0;
-  const spans = g.runs.map((r) => {
-    const shift = (r.kind === 'sub' ? fs * 0.22 : 0) - dy;
-    dy += shift;
-    const attrs = [
-      shift ? `dy="${fmt(shift)}"` : '',
-      r.kind === 'sub' ? `font-size="${fmt(fs * 0.7)}"` : '',
-      r.kind === 'italic' ? 'font-style="italic"' : '',
-    ].filter(Boolean);
-    return `<tspan${attrs.length ? ' ' + attrs.join(' ') : ''}>${esc(r.text)}</tspan>`;
-  });
+  // Only the attachment atom carries the element colour (like the H of NH2); the rest is black.
+  const spans = [segTspans(g.runs, fs, /^#0+$/.test(col) ? undefined : col)];
+  const y1 = p.y - fs * 0.5;
+  const y2 = p.y + fs * 0.5;
+  ctx.ext?.set(atom.id, { x1: p.x + g.startX, x2: p.x + g.startX + g.width, y1, y2, head: { x1: p.x - g.anchorW / 2, x2: p.x + g.anchorW / 2, y1, y2 } });
   ctx.out.push(
-    `<text x="${fmt(p.x + g.startX)}" y="${fmt(p.y + fs * 0.36)}" font-size="${fmt(fs)}" font-family="${s.fontFamily}" fill="${col}" data-abbr="${esc(atom.abbr!)}">${spans.join('')}</text>`,
+    `<text x="${fmt(p.x + g.startX)}" y="${fmt(p.y + fs * 0.36)}" font-size="${fmt(fs)}" font-family="${s.fontFamily}" fill="#000" data-abbr="${esc(atom.abbr!)}">${spans.join('')}</text>`,
   );
   if (ctx.o.editor && isOverValent(ctx.mol, atom)) {
     ctx.out.push(
       `<circle cx="${fmt(p.x)}" cy="${fmt(p.y)}" r="${fmt(fs * 0.75)}" fill="none" stroke="#d00" stroke-width="${fmt(s.lineWidth)}" stroke-dasharray="1 1"/>`,
     );
   }
+}
+
+/**
+ * Where the H of a label goes: away from the bonds horizontally (right by default, left when
+ * the bonds point right); when bonds leave on both sides, above or below, whichever is freer.
+ */
+export function hSide(mol: Molecule, atom: Atom): 'left' | 'right' | 'up' | 'down' {
+  const neighbors = mol.neighbors(atom.id);
+  if (neighbors.length === 0 && mol.hapticsOf(atom.id).length === 0) {
+    return ['O', 'S', 'Se', 'Te', 'F', 'Cl', 'Br', 'I'].includes(atom.el) ? 'left' : 'right';
+  }
+  const angles = neighbors.map((n) => Math.atan2(n.y - atom.y, n.x - atom.x));
+  for (const h of mol.hapticsOf(atom.id)) {
+    const c = mol.centroid(h.atoms);
+    angles.push(Math.atan2(c.y - atom.y, c.x - atom.x));
+  }
+  const clearance = (dir: number) => Math.min(...angles.map((a) => Math.abs(Math.atan2(Math.sin(a - dir), Math.cos(a - dir)))));
+  const blocked = (dir: number) => clearance(dir) < (50 * Math.PI) / 180;
+  const right = blocked(0);
+  const left = blocked(Math.PI);
+  if (right && !left) return 'left';
+  if (left && !right) return 'right';
+  if (right && left && neighbors.length >= 2) return clearance(-Math.PI / 2) >= clearance(Math.PI / 2) ? 'up' : 'down';
+  const mx = neighbors.reduce((acc, n) => acc + (n.x - atom.x), 0);
+  return mx > 0.01 ? 'left' : 'right';
 }
 
 function drawLabel(ctx: Ctx, atom: Atom): void {
@@ -442,32 +702,37 @@ function drawLabel(ctx: Ctx, atom: Atom): void {
   const group = groupLabel(mol, atom, s);
   if (group) return drawGroupLabel(ctx, atom, group);
   const col = color(ctx, atom);
-  const h = isMetal(atom.el) ? 0 : implicitHydrogens(mol, atom);
-  const neighbors = mol.neighbors(atom.id);
-  let hLeft: boolean;
-  if (neighbors.length === 0 && mol.hapticsOf(atom.id).length === 0) {
-    hLeft = ['O', 'S', 'Se', 'Te', 'F', 'Cl', 'Br', 'I'].includes(atom.el);
-  } else {
-    const mx = neighbors.reduce((acc, n) => acc + (ctx.pos(n).x - p.x), 0);
-    hLeft = mx > 0.01 && neighbors.length > 0;
-  }
+  const h = labelHydrogens(mol, atom);
+  const side = hSide(mol, atom);
+  const hLeft = side === 'left';
   const base = p.y + fs * 0.36;
-  const sub = fs * 0.7;
+  const sub = subOf(fs);
   const elW = textWidth(atom.el, fs);
   const font = `font-family="${s.fontFamily}"`;
   const parts: string[] = [];
   // Element symbol, centred on the atom.
-  parts.push(`<text x="${fmt(p.x)}" y="${fmt(base)}" text-anchor="middle" font-size="${fmt(fs)}" ${font} fill="${col}">${esc(atom.el)}</text>`);
+  if (/[_^]/.test(atom.el)) {
+    // Free text with markup (L_{ax}, R^1): sub- and superscripts, centred on the atom.
+    const g = layoutSegs(markupSegs(atom.el), fs);
+    parts.push(`<text x="${fmt(p.x - g.width / 2)}" y="${fmt(base)}" font-size="${fmt(fs)}" ${font} fill="${col}">${segTspans(g.runs, fs)}</text>`);
+  } else parts.push(`<text x="${fmt(p.x)}" y="${fmt(base)}" text-anchor="middle" font-size="${fmt(fs)}" ${font} fill="${col}">${esc(atom.el)}</text>`);
   let right = p.x + elW / 2;
   let left = p.x - elW / 2;
   if (h > 0) {
+    // By default only the element symbol carries the element colour; the attached H stays
+    // black unless the atom asks for it (colorH).
+    const hCol = atom.colorH ? col : '#000';
     const hText = `<tspan>H</tspan>${h > 1 ? `<tspan font-size="${fmt(sub)}" dy="${fmt(fs * 0.22)}">${h}</tspan>` : ''}`;
     const hW = textWidth('H', fs) + (h > 1 ? textWidth(String(h), sub) : 0);
-    if (hLeft) {
-      parts.push(`<text x="${fmt(left - hW)}" y="${fmt(base)}" font-size="${fmt(fs)}" ${font} fill="${col}">${hText}</text>`);
+    if (side === 'up' || side === 'down') {
+      // Bonds on both sides: H above or below the symbol, centred.
+      const y = base + (side === 'up' ? -1 : 1) * fs * 0.95;
+      parts.push(`<text x="${fmt(p.x - textWidth('H', fs) / 2)}" y="${fmt(y)}" font-size="${fmt(fs)}" ${font} fill="${hCol}">${hText}</text>`);
+    } else if (hLeft) {
+      parts.push(`<text x="${fmt(left - hW)}" y="${fmt(base)}" font-size="${fmt(fs)}" ${font} fill="${hCol}">${hText}</text>`);
       left -= hW;
     } else {
-      parts.push(`<text x="${fmt(right)}" y="${fmt(base)}" font-size="${fmt(fs)}" ${font} fill="${col}">${hText}</text>`);
+      parts.push(`<text x="${fmt(right)}" y="${fmt(base)}" font-size="${fmt(fs)}" ${font} fill="${hCol}">${hText}</text>`);
       right += hW;
     }
   }
@@ -475,11 +740,21 @@ function drawLabel(ctx: Ctx, atom: Atom): void {
     `<text x="${fmt(x)}" y="${fmt(base - fs * 0.45)}" text-anchor="${anchor}" font-size="${fmt(sub)}" ${font} fill="${col}">${esc(txt)}</text>`;
   if (atom.charge) {
     // Charge sits at the upper right of the symbol (after H when H is on the right).
-    parts.push(sup(chargeText(atom.charge), hLeft ? p.x + elW / 2 + fs * 0.03 : right + fs * 0.03, 'start'));
+    parts.push(sup(chargeText(ctx.mol, atom), hLeft ? p.x + elW / 2 + fs * 0.03 : right + fs * 0.03, 'start'));
   }
   if (atom.isotope) parts.push(sup(String(atom.isotope), p.x - elW / 2 - fs * 0.03, 'end'));
+  // Extent of the symbol and the H beside it (charges and isotopes stay outside a highlight).
+  const vUp = side === 'up' && h > 0 ? fs * 0.95 : 0;
+  const vDown = side === 'down' && h > 0 ? fs * 0.95 : 0;
+  const headW = /[_^]/.test(atom.el) ? layoutSegs(markupSegs(atom.el), fs).width : elW;
+  ctx.ext?.set(atom.id, {
+    x1: left,
+    x2: right,
+    y1: p.y - fs * 0.5 - vUp,
+    y2: p.y + fs * 0.5 + vDown,
+    head: { x1: p.x - headW / 2, x2: p.x + headW / 2, y1: p.y - fs * 0.5, y2: p.y + fs * 0.5 },
+  });
   ctx.out.push(...parts);
-  void left;
   if (o.editor && isOverValent(mol, atom)) {
     ctx.out.push(
       `<circle cx="${fmt(p.x)}" cy="${fmt(p.y)}" r="${fmt(fs * 0.75)}" fill="none" stroke="#d00" stroke-width="${fmt(s.lineWidth)}" stroke-dasharray="1 1"/>`,
@@ -536,9 +811,8 @@ function drawElectrons(ctx: Ctx, atom: Atom): void {
     const c = mol.centroid(h.atoms);
     taken.push(Math.atan2(c.y - atom.y, c.x - atom.x));
   }
-  if (labelled && implicitHydrogens(mol, atom) > 0) {
-    const mx = mol.neighbors(atom.id).reduce((acc, n) => acc + (n.x - atom.x), 0);
-    taken.push(mx > 0.01 ? Math.PI : 0);
+  if (labelled && labelHydrogens(mol, atom) > 0) {
+    taken.push({ right: 0, left: Math.PI, up: -Math.PI / 2, down: Math.PI / 2 }[hSide(mol, atom)]);
   }
   // The charge sits upper right; with no bonds the even layout already leaves that free.
   if (atom.charge && taken.length) taken.push(-Math.PI / 4);
@@ -567,6 +841,64 @@ function drawElectrons(ctx: Ctx, atom: Atom): void {
   });
 }
 
+/** Shortest angle between two directions, in degrees (0..180). */
+const angleDiff = (a: number, b: number) => Math.abs((((a - b) % 360) + 540) % 360 - 180);
+
+/**
+ * The freest direction around an atom (degrees, 0 = right, 90 = down) for an annotation such as
+ * a partial charge: as far as possible from bonds, η bonds, the label's H, charge and isotope and
+ * the R/S label. Among equally free directions the upper right wins.
+ */
+export function freestAngle(mol: Molecule, atom: Atom, cip = false): number {
+  const busy: number[] = [];
+  const deg = (dx: number, dy: number) => (Math.atan2(dy, dx) * 180) / Math.PI;
+  for (const n of mol.neighbors(atom.id)) busy.push(deg(n.x - atom.x, n.y - atom.y));
+  for (const h of mol.hapticsOf(atom.id)) {
+    const c = mol.centroid(h.atoms);
+    busy.push(deg(c.x - atom.x, c.y - atom.y));
+  }
+  const labelled = hasLabel(mol, atom) && !groupLabelText(atom);
+  if (labelled && labelHydrogens(mol, atom) > 0) busy.push({ right: 0, left: 180, up: -90, down: 90 }[hSide(mol, atom)]);
+  if (atom.charge) busy.push(-30);
+  if (atom.isotope) busy.push(-150);
+  if (cip) {
+    // The R/S label points away from the bonds.
+    let vx = 0;
+    let vy = 0;
+    for (const n of mol.neighbors(atom.id)) {
+      const l = Math.hypot(n.x - atom.x, n.y - atom.y) || 1;
+      vx -= (n.x - atom.x) / l;
+      vy -= (n.y - atom.y) / l;
+    }
+    busy.push(Math.hypot(vx, vy) < 0.3 ? -45 : deg(vx, vy));
+  }
+  if (!busy.length) return -45;
+  let best = -45;
+  let bestScore = -Infinity;
+  for (let a = -180; a < 180; a += 5) {
+    const free = Math.min(...busy.map((b) => angleDiff(a, b)));
+    const score = free - 0.01 * angleDiff(a, -45);
+    if (score > bestScore + 1e-9) {
+      bestScore = score;
+      best = a;
+    }
+  }
+  return best;
+}
+
+/** Whether the atom is drawn as a group abbreviation (OMe, CO2Me...). */
+function groupLabelText(atom: Atom): boolean {
+  return !!atom.abbr;
+}
+
+/** Where the partial charge (δ+, δ−) of an atom sits, in model units: on a circle of fixed radius around the atom. */
+export function partialPosition(mol: Molecule, atom: Atom, style: DrawingStyle, cip = false): Point & { angle: number } {
+  const angle = atom.partialAngle ?? freestAngle(mol, atom, cip);
+  const r = (hasLabel(mol, atom) ? style.fontSize * 1.0 : style.fontSize * 0.9) / style.bondLength;
+  const rad = (angle * Math.PI) / 180;
+  return { x: atom.x + Math.cos(rad) * r, y: atom.y + Math.sin(rad) * r, angle };
+}
+
 function drawAnnotations(ctx: Ctx): void {
   const { mol, o } = ctx;
   const s = o.style;
@@ -593,8 +925,11 @@ function drawAnnotations(ctx: Ctx): void {
       );
     }
     if (atom.partial) {
+      // On a circle of fixed radius around the atom: where the user dragged it, else the freest spot.
+      const k = s.bondLength;
+      const q = partialPosition(mol, atom, s, !!cip);
       ctx.out.push(
-        `<text x="${fmt(p.x + s.fontSize * 0.55)}" y="${fmt(p.y - s.fontSize * 0.6)}" font-size="${fmt(small)}" ${font} fill="${color(ctx, atom)}">${esc(atom.partial)}</text>`,
+        `<text x="${fmt(q.x * k)}" y="${fmt(q.y * k + small * 0.35)}" text-anchor="middle" font-size="${fmt(small)}" ${font} fill="${color(ctx, atom)}">${esc(atom.partial)}</text>`,
       );
     }
   }
@@ -657,8 +992,14 @@ function boldEnd(ctx: Ctx, at: Atom, to: Atom, p: Point, bondId: number | null, 
       const m = { x: -d.y, y: d.x };
       const facing = Math.sign(m.x * u.x + m.y * u.y) || 1;
       const tau = own ? facing : -facing;
+      // Mitre limit on the outer corner: at an acute joint (a perspective ring seen from a
+      // vertex) the mitre would stick out as a spike, so it is bevelled instead.
       t = Math.max(-4 * w, Math.min(4 * w, (-tau * h - side * w * cross(n, d)) / cross(u, d)));
-      if (!own && t > 0) extraPoint = { x: p.x + tau * m.x * h, y: p.y + tau * m.y * h };
+      if (!own && d.x * u.x + d.y * u.y > 0.1) {
+        const sg = Math.sign((m.x * n.x + m.y * n.y) * side) || 1;
+        extraPoint = { x: p.x + sg * m.x * h, y: p.y + sg * m.y * h };
+        t = 0;
+      } else if (!own && t > 0) extraPoint = { x: p.x + tau * m.x * h, y: p.y + tau * m.y * h };
     }
     return { x: p.x + side * n.x * w + t * u.x, y: p.y + side * n.y * w + t * u.y };
   };
@@ -672,33 +1013,205 @@ function boldEnd(ctx: Ctx, at: Atom, to: Atom, p: Point, bondId: number | null, 
 
 /** Renders the molecule body (no <svg> wrapper) in pt coordinates: model (x, y) -> (x, y) * bondLength. */
 export function renderBody(mol: Molecule, o: RenderOptions): string {
+  cur = o.style;
+  if (o.aromaticCircles === false && o.hapticStyle !== 'dashed') {
+    const ionic = chargeSeparated(mol);
+    if (ionic) {
+      const k = o.style.bondLength;
+      const fs = o.style.fontSize;
+      const minus = ionic.centres.map(
+        (c) => `<text x="${fmt(c.x * k)}" y="${fmt(c.y * k + fs * 0.36)}" font-size="${fmt(fs)}" font-family="${o.style.fontFamily}" text-anchor="middle" fill="#000">−</text>`,
+      );
+      return [renderBody(ionic.mol, { ...o, hapticStyle: 'dashed' }), ...minus].join('\n');
+    }
+  }
   const k = o.style.bondLength;
   const boxes = new Map<number, LabelBox | null>();
   for (const a of mol.atoms.values()) boxes.set(a.id, labelBox(mol, a, o.style));
   const rings = mol.rings();
   const ctx: Ctx = { mol, o, pos: (a) => ({ x: a.x * k, y: a.y * k }), boxes, out: [], rings, aroBonds: new Set() };
-  const aro = o.aromaticCircles === false ? [] : aromaticRings(mol, rings);
+  // A ring too distorted for an ellipse keeps its drawn (Kekulé) double bonds instead.
+  // A ring can override the global option from its context menu.
+  const aro = aromaticRings(mol, rings).filter(
+    (ring) =>
+      (ringCircleOverride(mol, ring) ?? o.aromaticCircles !== false) && ringEllipse(ring.map((id) => ctx.pos(mol.atom(id)))) !== null,
+  );
   for (const ring of aro) ring.forEach((id, i) => ctx.aroBonds.add(mol.bondBetween(id, ring[(i + 1) % ring.length])!.id));
+  // Labels are laid out first so that highlights (drawn first, under everything) know their size.
+  ctx.ext = new Map();
+  for (const a of mol.atoms.values()) if (boxes.get(a.id)) drawLabel(ctx, a);
+  const labels = ctx.out.splice(0);
+  // Bond highlights first, under the atom highlights: broad bands with round ends, so the
+  // highlights of neighbouring bonds join into one stroke.
+  for (const b of mol.bonds.values()) {
+    if (b.highlight) ctx.out.push(bondHighlightSvg(ctx.pos(mol.atom(b.a)), ctx.pos(mol.atom(b.b)), b.highlight, o.style.bondHighlight));
+  }
+  for (const a of mol.atoms.values()) {
+    const e = a.highlight && ctx.ext.get(a.id);
+    if (e) ctx.out.push(highlightSvg(a.highlightPart === 'head' ? e.head : e, a.highlight!, o.style.fontSize, o.style.atomHighlight));
+  }
   for (const h of mol.haptics.values()) drawHaptic(ctx, h);
   for (const b of mol.bonds.values()) drawBond(ctx, ctx.aroBonds.has(b.id) ? { ...b, order: 1, position: undefined } : b);
   for (const ring of aro) drawRingCircle(ctx, ring);
-  for (const a of mol.atoms.values()) if (boxes.get(a.id)) drawLabel(ctx, a);
+  ctx.out.push(...labels);
   for (const a of mol.atoms.values()) drawElectrons(ctx, a);
   drawAnnotations(ctx);
-  return ctx.out.join('\n');
+  for (const br of mol.brackets.values()) drawBracket(ctx, br);
+  for (const t of mol.texts.values()) ctx.out.push(textBoxSvg(t, o.style));
+  // Signs the fonts lack (⊕ ⊖, arrows) are drawn as outlines, the same as in an exported SVG.
+  return outlineText(ctx.out.join('\n'), HAS_DRAWN_SIGN);
+}
+
+/** Highlighter band of the given width along a bond (from atom to atom, round ends). */
+export function bondHighlightSvg(p: Point, q: Point, color: string, width: number): string {
+  const stroke = /^#[0-9a-fA-F]{6}$/.test(color) ? color : '#fff176';
+  return `<line x1="${fmt(p.x)}" y1="${fmt(p.y)}" x2="${fmt(q.x)}" y2="${fmt(q.y)}" stroke="${stroke}" stroke-width="${fmt(width)}" stroke-linecap="round"/>`;
+}
+
+/**
+ * Highlighter behind a label, under the bonds: a circle around a short label (one symbol),
+ * a box with clearly rounded corners around a wider one.
+ */
+export function highlightSvg(e: { x1: number; y1: number; x2: number; y2: number }, color: string, fs: number, padding = fs * 0.18): string {
+  const fill = /^#[0-9a-fA-F]{6}$/.test(color) ? color : '#fff176';
+  const pad = padding;
+  const w = e.x2 - e.x1 + 2 * pad;
+  const h = e.y2 - e.y1 + 2 * pad;
+  if (w <= h * 1.25) {
+    const cx = (e.x1 + e.x2) / 2;
+    const cy = (e.y1 + e.y2) / 2;
+    return `<circle cx="${fmt(cx)}" cy="${fmt(cy)}" r="${fmt(Math.max(w, h) / 2)}" fill="${fill}"/>`;
+  }
+  const r = Math.min(h / 2, fs * 0.45);
+  return `<rect x="${fmt(e.x1 - pad)}" y="${fmt(e.y1 - pad)}" width="${fmt(w)}" height="${fmt(h)}" rx="${fmt(r)}" fill="${fill}"/>`;
+}
+
+/**
+ * A pair of brackets: square (ions, complexes), round (repeating units) or curly, hooks pointing
+ * inwards; superscript text (charge) at the top right, subscript text (n) at the bottom right.
+ */
+export function bracketSvg(b: Bracket, style: DrawingStyle, color = '#000'): string {
+  const k = style.bondLength;
+  const [x1, y1, x2, y2] = [b.x1 * k, b.y1 * k, b.x2 * k, b.y2 * k];
+  const h = Math.min((y2 - y1) * 0.12, k * 0.22, (x2 - x1) / 4);
+  const lw = style.lineWidth;
+  const attrs = `fill="none" stroke="${color}" stroke-width="${fmt(lw)}" stroke-linecap="round" stroke-linejoin="round"`;
+  const ym = (y1 + y2) / 2;
+  const q = Math.min(h, (y2 - y1) / 4);
+  const side = (x: number, dir: number) =>
+    b.kind === 'curly'
+      ? `M${fmt(x + dir * h)} ${fmt(y1)} Q${fmt(x)} ${fmt(y1)} ${fmt(x)} ${fmt(y1 + q)} L${fmt(x)} ${fmt(ym - q)} Q${fmt(x)} ${fmt(ym)} ${fmt(x - dir * h)} ${fmt(ym)} Q${fmt(x)} ${fmt(ym)} ${fmt(x)} ${fmt(ym + q)} L${fmt(x)} ${fmt(y2 - q)} Q${fmt(x)} ${fmt(y2)} ${fmt(x + dir * h)} ${fmt(y2)}`
+      : b.kind === 'round'
+      ? `M${fmt(x + dir * h)} ${fmt(y1)} C${fmt(x - dir * h * 0.25)} ${fmt(y1 + (y2 - y1) * 0.22)} ${fmt(x - dir * h * 0.25)} ${fmt(y2 - (y2 - y1) * 0.22)} ${fmt(x + dir * h)} ${fmt(y2)}`
+      : `M${fmt(x + dir * h)} ${fmt(y1)} L${fmt(x)} ${fmt(y1)} L${fmt(x)} ${fmt(y2)} L${fmt(x + dir * h)} ${fmt(y2)}`;
+  const out = [`<path d="${side(x1, 1)} ${side(x2, -1)}" ${attrs}/>`];
+  const small = style.fontSize * 0.8;
+  const font = `font-family="${style.fontFamily}"`;
+  const text = (t: string, y: number) => {
+    const g = layoutSegs(markupSegs(t), small);
+    return `<text x="${fmt(x2 + lw * 2)}" y="${fmt(y)}" font-size="${fmt(small)}" ${font} fill="${color}">${segTspans(g.runs, small)}</text>`;
+  };
+  if (b.sup) out.push(text(b.sup, y1 + small * 0.55));
+  if (b.sub) out.push(text(b.sub, y2 + small * 0.45));
+  return out.join('');
+}
+
+/** Line height of text boxes, as a multiple of the font size. */
+const TEXT_LINE = 1.25;
+
+/** Extent of a text box in pt (top left corner, width, height). */
+export function textBoxExtent(t: TextBox, style: DrawingStyle): { x1: number; y1: number; x2: number; y2: number } {
+  const fs = style.fontSize;
+  const lines = t.text.split('\n');
+  const w = Math.max(fs * 0.3, ...lines.map((l) => layoutSegs(markupSegs(l), fs).width));
+  const x1 = t.x * style.bondLength;
+  const y1 = t.y * style.bondLength;
+  return { x1, y1, x2: x1 + w, y2: y1 + lines.length * fs * TEXT_LINE };
+}
+
+/** A free text box: one <text> per line, label markup for sub- and superscripts. */
+export function textBoxSvg(t: TextBox, style: DrawingStyle, color = '#000'): string {
+  const fs = style.fontSize;
+  const x = t.x * style.bondLength;
+  const y = t.y * style.bondLength;
+  return t.text
+    .split('\n')
+    .map((line, i) => {
+      if (!line) return '';
+      const g = layoutSegs(markupSegs(line), fs);
+      return `<text x="${fmt(x)}" y="${fmt(y + fs * (i * TEXT_LINE + 0.95))}" font-size="${fmt(fs)}" font-family="${style.fontFamily}" fill="${color}" xml:space="preserve">${segTspans(g.runs, fs)}</text>`;
+    })
+    .join('');
+}
+
+function drawBracket(ctx: Ctx, b: Bracket): void {
+  ctx.out.push(bracketSvg(b, ctx.o.style));
+}
+
+/**
+ * Charge-separated view of η5-cyclopentadienyl complexes: each Cp ring (five C, single bonds
+ * only) becomes a cyclopentadienide with two localised double bonds, its metal gets +1 per
+ * ring. Returns null when there is no such ring. The ring centres carry the "−".
+ */
+export function chargeSeparated(mol: Molecule): { mol: Molecule; centres: Point[] } | null {
+  const rings = mol.rings();
+  const cp: { metal: number; id: number; ring: number[] }[] = [];
+  for (const h of mol.haptics.values()) {
+    if (h.atoms.length !== 5 || !h.atoms.every((id) => mol.atom(id).el === 'C' && !mol.atom(id).charge)) continue;
+    const ring = rings.find((r) => r.length === 5 && r.every((x) => h.atoms.includes(x)));
+    if (ring && ring.every((id, i) => mol.bondBetween(id, ring[(i + 1) % 5])?.order === 1)) cp.push({ metal: h.metal, id: h.id, ring });
+  }
+  if (!cp.length) return null;
+  const out = mol.clone();
+  const centres: Point[] = [];
+  for (const { metal, id, ring } of cp) {
+    centres.push(mol.centroid(ring));
+    // The ring atom farthest from the metal keeps single bonds; the two double bonds sit
+    // on the metal side, symmetric.
+    const m = mol.atom(metal);
+    const far = ring.reduce((a, b) => (dist(mol.atom(b), m) > dist(mol.atom(a), m) ? b : a));
+    const i = ring.indexOf(far);
+    const r = [...ring.slice(i + 1), ...ring.slice(0, i + 1)];
+    out.haptics.delete(id);
+    out.bondBetween(r[0], r[1])!.order = 2;
+    out.bondBetween(r[2], r[3])!.order = 2;
+    out.atom(metal).charge = (out.atom(metal).charge ?? 0) + 1;
+  }
+  return { mol: out, centres };
+}
+
+function dist(a: { x: number; y: number }, b: { x: number; y: number }): number {
+  return Math.hypot(a.x - b.x, a.y - b.y);
 }
 
 /** Bounding box of the drawing in pt. */
 export function bounds(mol: Molecule, style: DrawingStyle): { x: number; y: number; w: number; h: number } {
-  if (mol.atoms.size === 0) return { x: 0, y: 0, w: 0, h: 0 };
+  cur = style;
+  if (mol.atoms.size === 0 && mol.brackets.size === 0 && mol.texts.size === 0) return { x: 0, y: 0, w: 0, h: 0 };
   let minX = Infinity;
   let minY = Infinity;
   let maxX = -Infinity;
   let maxY = -Infinity;
+  for (const b of mol.brackets.values()) {
+    const k = style.bondLength;
+    const textW = Math.max(b.sup?.length ?? 0, b.sub?.length ?? 0) * style.fontSize * 0.6;
+    minX = Math.min(minX, b.x1 * k - style.lineWidth * 2);
+    maxX = Math.max(maxX, b.x2 * k + textW + style.lineWidth * 3);
+    minY = Math.min(minY, b.y1 * k - style.fontSize * 0.5);
+    maxY = Math.max(maxY, b.y2 * k + style.fontSize * 0.6);
+  }
+  for (const t of mol.texts.values()) {
+    const e = textBoxExtent(t, style);
+    minX = Math.min(minX, e.x1);
+    maxX = Math.max(maxX, e.x2);
+    minY = Math.min(minY, e.y1);
+    maxY = Math.max(maxY, e.y2);
+  }
   for (const a of mol.atoms.values()) {
     const x = a.x * style.bondLength;
     const y = a.y * style.bondLength;
-    const pad = hasLabel(mol, a) ? style.fontSize * 1.6 : style.lineWidth * 2;
+    const banded = mol.bondsOf(a.id).some((b) => b.highlight);
+    const pad = hasLabel(mol, a) ? style.fontSize * 1.6 : banded ? (style.bondHighlight ?? style.bondLength * 0.286) / 2 : style.lineWidth * 2;
     const g = groupLabel(mol, a, style);
     minX = Math.min(minX, x - pad + (g ? Math.min(0, g.startX) : 0));
     maxX = Math.max(maxX, x + pad + (g ? Math.max(0, g.startX + g.width) : 0));
@@ -709,12 +1222,14 @@ export function bounds(mol: Molecule, style: DrawingStyle): { x: number; y: numb
 }
 
 /** Stand-alone SVG document, sized in pt, ready for export. */
-export function renderSvgDocument(mol: Molecule, o: RenderOptions, metadata?: string): string {
+export function renderSvgDocument(mol: Molecule, o: RenderOptions, metadata?: string, scale = o.scale ?? 1): string {
   const pad = o.padding ?? 4;
   const b = bounds(mol, o.style);
+  // Export scale: the document size in pt (the drawing inside keeps its proportions).
+  const k = scale > 0 ? scale : 1;
   const vb = `${fmt(b.x - pad)} ${fmt(b.y - pad)} ${fmt(b.w + 2 * pad)} ${fmt(b.h + 2 * pad)}`;
   return [
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${fmt(b.w + 2 * pad)}pt" height="${fmt(b.h + 2 * pad)}pt" viewBox="${vb}">`,
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${fmt((b.w + 2 * pad) * k)}pt" height="${fmt((b.h + 2 * pad) * k)}pt" viewBox="${vb}">`,
     metadata ?? '',
     renderBody(mol, { ...o, editor: false }),
     '</svg>',

@@ -1,5 +1,5 @@
 import { allowedValences, element, isotopeMass } from './elements';
-import { abbreviation } from './abbreviations';
+import { abbreviation, isParsed } from './abbreviations';
 import type { Atom, Molecule } from './molecule';
 
 /**
@@ -36,7 +36,13 @@ export function implicitHydrogens(mol: Molecule, atom: Atom): number {
 /** True when an atom exceeds every allowed valence (drawn with a warning). */
 export function isOverValent(mol: Molecule, atom: Atom): boolean {
   // Abbreviated groups (all single-attachment) take exactly one bond.
-  if (atom.abbr) return valenceUsed(mol, atom.id) > 1;
+  if (atom.abbr) {
+    const g = abbreviation(atom.abbr);
+    const used = valenceUsed(mol, atom.id);
+    // A composite label must be saturated exactly by its bonds (COCH3 with one bond is not).
+    if (g && isParsed(g)) return g.bondOptions !== null && used > 0 && !g.bondOptions.includes(used);
+    return used > 1;
+  }
   const valences = allowedValences(atom.el, atom.charge);
   if (!valences) return false;
   return valenceUsed(mol, atom.id) > valences[valences.length - 1];
@@ -72,6 +78,11 @@ export function formula(mol: Molecule): FormulaResult {
     const group = atom.abbr ? abbreviation(atom.abbr) : undefined;
     if (group) {
       for (const [el, n] of Object.entries(group.formula)) addElement(el, n);
+      if (isParsed(group)) {
+        // A composite label lists all its atoms; its charge is the charge of the whole group.
+        charge += group.charge;
+        continue;
+      }
       // A group drawn on its own is the free molecule (OMe alone = methanol).
       if (valenceUsed(mol, atom.id) === 0) addElement('H', 1);
       continue;
@@ -117,6 +128,18 @@ export function formula(mol: Molecule): FormulaResult {
   return { formula: text, parts, charge, mw, exactMass: exact - charge * ELECTRON_MASS };
 }
 
+/** Hill formula in label markup: C_{9}H_{8}O_{4}, isotopes as ^{13}C, charge as ^{2+}. */
+export function formulaMarkup(parts: [string, number][], charge: number): string {
+  const body = parts
+    .map(([k, n]) => {
+      const m = /^\^(\d+)(.+)$/.exec(k);
+      return (m ? `^{${m[1]}}${m[2]}` : k) + (n > 1 ? `_{${n}}` : '');
+    })
+    .join('');
+  const q = charge ? `^{${Math.abs(charge) > 1 ? Math.abs(charge) : ''}${charge > 0 ? '+' : '−'}}` : '';
+  return body + q;
+}
+
 /** Valence electrons of main-group elements that can carry lone pairs. */
 const VALENCE_ELECTRONS: Record<string, number> = {
   B: 3, Al: 3, Ga: 3, In: 3, Tl: 3,
@@ -141,4 +164,24 @@ export function lonePairCount(mol: Molecule, atom: Atom): number {
     else if (b.kind === 'dative' && b.a === atom.id) e -= 2;
   }
   return Math.max(0, Math.floor(e / 2));
+}
+
+/**
+ * Whether an atom's charge is shown as a formal charge (circled ⊕ ⊖) or an ionic charge (+ −).
+ * Set per atom; automatically, a charge is formal when the atom's bonded structure is neutral
+ * overall (nitro groups, N-oxides, ylides, zwitterions) and ionic otherwise (free ions, salts,
+ * carboxylates, ammonium ions).
+ */
+export function chargeKind(mol: Molecule, atom: Atom): 'formal' | 'ionic' {
+  if (atom.chargeKind) return atom.chargeKind;
+  if (!mol.bondsOf(atom.id).length) return 'ionic';
+  const seen = new Set([atom.id]);
+  const todo = [atom.id];
+  let net = 0;
+  while (todo.length) {
+    const id = todo.pop()!;
+    net += mol.atom(id).charge;
+    for (const n of mol.neighbors(id)) if (!seen.has(n.id)) (seen.add(n.id), todo.push(n.id));
+  }
+  return net === 0 ? 'formal' : 'ionic';
 }

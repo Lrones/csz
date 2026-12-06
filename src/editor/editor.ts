@@ -1,22 +1,52 @@
-import { analyse, isRDKitLoaded, loadRDKit } from '../chem/rdkit';
+import { hapticRing, isPerspective, setPerspective } from '../model/perspective';
+import { analyse, cleanStructure, isRDKitLoaded, loadRDKit } from '../chem/rdkit';
 import { parseCsz, serializeCsz } from '../io/csz';
-import { formula, implicitHydrogens } from '../model/chemistry';
+import { alignBond, snapToBondGrid, swingOnBondGrid } from './nudge';
+import { chargeKind, formula, formulaMarkup, implicitHydrogens } from '../model/chemistry';
 import { ABBREVIATIONS, abbreviation, attachmentElement, findAbbreviation } from '../model/abbreviations';
-import { isElementSymbol } from '../model/elements';
-import { Molecule, dist, distToSegment, type Atom, type BondColoring, type BondOrder, type Point } from '../model/molecule';
+import { defaultHighlight, elementColor, isElementSymbol } from '../model/elements';
+import { Molecule, bracketDistance, dist, distToSegment, type Atom, type BondColoring, type BondOrder, type Bracket, type BracketKind, type Point, type TextBox } from '../model/molecule';
 
-/** Buttons no / half / full (bonds also "as atoms") for the colored-bond setting. */
-function coloringButtons(current: BondColoring | 'auto', withAuto: boolean): string {
-  const items: [BondColoring | 'auto', string][] = [
-    ...(withAuto ? [['auto', 'as atoms'] as [BondColoring | 'auto', string]] : []),
-    ['no', 'no'],
-    ['half', 'half'],
-    ['full', 'full'],
-  ];
-  return items.map(([k, l]) => `<button data-col="${k}" class="${k === current ? 'active' : ''}">${l}</button>`).join('');
+/** Escapes text for an HTML attribute or element. */
+function esc(s: string): string {
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
-import { doubleBondPlacement, renderBody } from '../render/render';
-import { styleById, type DrawingStyle } from '../render/style';
+
+/**
+ * Pictogram of a bond in two end colours (left, right): one line, or two halves; `dots` marks
+ * the ends with the atom colours over a grey line ("as atoms").
+ */
+/** Black or nearly black: colouring a bond in it changes nothing. */
+/** Default highlighter colour of a bond (a light yellow marker). */
+const BOND_HIGHLIGHT = '#fff59d';
+
+function isBlack(hex: string): boolean {
+  const v = hex.replace('#', '');
+  return [0, 2, 4].every((i) => parseInt(v.slice(i, i + 2), 16) < 0x30);
+}
+
+function colorBondIcon(left: string, right: string, dots = false): string {
+  const w = 2.4;
+  const body = dots
+    ? `<line x1="4" y1="6" x2="20" y2="6" stroke="#b6bcc6" stroke-width="${w}"/><circle cx="4" cy="6" r="2.6" fill="${left}" stroke="none"/><circle cx="20" cy="6" r="2.6" fill="${right}" stroke="none"/>`
+    : left === right
+      ? `<line x1="3" y1="6" x2="21" y2="6" stroke="${left}" stroke-width="${w}"/>`
+      : `<line x1="3" y1="6" x2="12" y2="6" stroke="${left}" stroke-width="${w}" stroke-linecap="butt"/><line x1="12" y1="6" x2="21" y2="6" stroke="${right}" stroke-width="${w}" stroke-linecap="butt"/>`;
+  return `<svg class="bond-icon" viewBox="0 0 24 12" width="24" height="12" aria-hidden="true">${body}</svg>`;
+}
+
+/** Atom menu: bonds of this atom black / half in its colour / fully in its colour. */
+function coloringButtons(current: BondColoring, col: string, el: string): string {
+  const items: [BondColoring, string, string][] = [
+    ['no', colorBondIcon('#000', '#000'), 'Bonds of this atom stay black'],
+    ['half', colorBondIcon(col, '#000'), `The ${el} half of each bond in the ${el} colour`],
+    ['full', colorBondIcon(col, col), `Whole bonds of this atom in the ${el} colour`],
+  ];
+  return items.map(([k, icon, t]) => `<button data-col="${k}" class="icon-only${k === current ? ' active' : ''}" title="${esc(t)}" aria-label="${esc(t)}">${icon}</button>`).join('');
+}
+import { aromaticRings, bounds, bracketSvg, doubleBondPlacement, hasLabel, partialPosition, renderBody, ringCircleOverride, textBoxExtent } from '../render/render';
+import { normalizeStyle, styleById, type DrawingStyle } from '../render/style';
+import { makeDraggable } from './draggable';
 import { eraseAlong, eraseAt, removeBondTidy } from './erase';
 import { ElementKeys } from './keys';
 import {
@@ -27,12 +57,21 @@ import {
   freeDirection,
   nearestAtom,
   nearestBond,
+  setDrawingGeometry,
   type BondTool,
 } from './sketch';
 
-export type Tool = 'draw' | 'move' | 'erase' | 'select' | 'lasso';
+export type Tool = 'draw' | 'erase' | 'select' | 'lasso' | 'bracket' | 'text' | 'align';
 export type Template = { kind: 'bond' } | { kind: 'ring'; n: number; aromatic: boolean } | { kind: 'element'; el: string };
-type Hover = { type: 'atom'; id: number } | { type: 'bond'; id: number } | { type: 'haptic'; id: number } | null;
+type Hover =
+  | { type: 'atom'; id: number }
+  | { type: 'bond'; id: number }
+  | { type: 'haptic'; id: number }
+  | { type: 'bracket'; id: number }
+  | { type: 'text'; id: number }
+  /** The partial charge (δ+, δ−) of atom `id`. */
+  | { type: 'partial'; id: number }
+  | null;
 
 export interface ViewSettings {
   style: string;
@@ -43,11 +82,23 @@ export interface ViewSettings {
   aromaticCircles: boolean;
   /** Lone pairs: hidden, as dots or as bars. */
   lonePairs: 'off' | 'dots' | 'bar';
+  /** Half-coloured bonds with a short gradient instead of a hard cut. */
+  bondGradient?: boolean;
+  /** With element colours: bond colouring of atoms that set none themselves. */
+  bondColoring?: BondColoring;
+  /** η-bound rings when circles are off: dashed lines to all ring atoms, or charge-separated. */
+  hapticStyle?: 'dashed' | 'ionic';
+  /** The drawing's own style (edited or one of the user's styles), used when `style` is its id. */
+  customStyle?: DrawingStyle;
+  /** Size of exported SVG documents in % (100 = the style's sizes in pt). */
+  exportScale?: number;
 }
 
 export interface EditorCallbacks {
   onChange?: (info: { formula: string; mw: string; exact: string; smiles: string; note: string }) => void;
   onStatus?: (text: string) => void;
+  /** The app clipboard changed (copy or cut). */
+  onClipboard?: () => void;
   /** An element was placed by the user; `replacesLast` = two-key upgrade of the previous one. */
   onElementUsed?: (el: string, replacesLast: boolean) => void;
 }
@@ -55,12 +106,46 @@ export interface EditorCallbacks {
 const PX_PER_BOND = 44;
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
+/** The app's own clipboard (CSZ JSON), shared by all editors on the page. */
+let clipboard: { csz: string; pastes: number } | null = null;
+
+/** Flip direction: two half-circle arrows forming a circle (upper arc → right, lower arc ← left). */
+const FLIP_ICON =
+  '<svg class="bond-icon" viewBox="0 0 24 16" width="24" height="16" aria-hidden="true"><path d="M7.65 6.5 A6.4 6.4 0 0 1 17.24 4.46 M16.35 9.5 A6.4 6.4 0 0 1 6.76 11.54" fill="none"/><path d="M19.15 6.9 L18.59 2.22 L15.53 6.43Z M4.85 9.1 L5.41 13.78 L8.47 9.57Z" fill="currentColor" stroke="none"/></svg>';
+/** Bond colour of its own: a colour wheel. */
+const COLOR_WHEEL_ICON =
+  '<svg class="bond-icon" viewBox="0 0 24 16" width="24" height="16" aria-hidden="true" style="stroke:none"><path d="M12 8 L12.00 1.50 A6.5 6.5 0 0 1 17.63 4.75Z" fill="#e53935"/><path d="M12 8 L17.63 4.75 A6.5 6.5 0 0 1 17.63 11.25Z" fill="#fb8c00"/><path d="M12 8 L17.63 11.25 A6.5 6.5 0 0 1 12.00 14.50Z" fill="#fdd835"/><path d="M12 8 L12.00 14.50 A6.5 6.5 0 0 1 6.37 11.25Z" fill="#43a047"/><path d="M12 8 L6.37 11.25 A6.5 6.5 0 0 1 6.37 4.75Z" fill="#1e88e5"/><path d="M12 8 L6.37 4.75 A6.5 6.5 0 0 1 12.00 1.50Z" fill="#8e24aa"/><circle cx="12" cy="8" r="2.2" fill="#fff"/></svg>';
+/** Delete bond: a single bond, crossed out. */
+const DELETE_BOND_ICON =
+  '<svg class="bond-icon" viewBox="0 0 24 16" width="24" height="16" aria-hidden="true">' +
+  '<line x1="3" y1="8" x2="21" y2="8"/><line x1="8" y1="3" x2="16" y2="13" stroke="#d00"/><line x1="16" y1="3" x2="8" y2="13" stroke="#d00"/></svg>';
+
+/** Two presses within this time (ms) count as a double click / double tap. */
+const DOUBLE_TAP_MS = 400;
+/** Rotating the selection: hold time, dead zone, snapping ring and wheel size (px), step (°). */
+const ROTATE_HOLD_MS = 450;
+const ROTATE_DEAD_PX = 12;
+const ROTATE_SNAP_PX = 70;
+const ROTATE_OUTER_PX = 120;
+const ROTATE_STEP = 15;
+
 export class Editor {
   mol = new Molecule();
   tool: Tool = 'draw';
   bondTool: BondTool = 'single';
+  /** Kind of new brackets: square (ions, complexes), round (repeating units) or curly. The last kind picked in a bracket menu is reused. */
+  bracketKind: BracketKind = 'square';
   template: Template = { kind: 'bond' };
-  settings: ViewSettings = { style: 'acs', colors: 'mono', dativeArrows: true, showCip: true, aromaticCircles: true, lonePairs: 'off' };
+  settings: ViewSettings = {
+    style: 'acs',
+    colors: 'jmol',
+    bondColoring: 'half',
+    bondGradient: true,
+    dativeArrows: true,
+    showCip: true,
+    aromaticCircles: true,
+    lonePairs: 'off',
+  };
 
   private history: string[] = [serializeCsz(this.mol)];
   private historyIndex = 0;
@@ -72,16 +157,35 @@ export class Editor {
   /** Whether the last key press applied an element (not a group), for the element usage stats. */
   private lastKeyWasElement = false;
   private view = { ox: -6, oy: -5, s: PX_PER_BOND };
+  /** Bond length the view scale was set for: a new bond length rescales the view, so text keeps its size on screen. */
+  private viewBl = 0;
   private gesture:
     | { mode: 'stroke'; points: Point[] }
     | { mode: 'erase'; last: Point; changed: boolean }
-    | { mode: 'drag'; atoms: number[]; last: Point; moved: boolean }
+    | { mode: 'drag'; atoms: number[]; brackets?: number[]; texts?: number[]; editText?: number; start: Point; last: Point; moved: boolean; origin?: Point }
+    | { mode: 'bracket'; start: Point; end: Point }
+    | { mode: 'partial'; id: number; moved: boolean }
     | { mode: 'pan'; last: { x: number; y: number } }
     | { mode: 'select'; points: Point[]; add: boolean }
+    | { mode: 'rotate'; pivot: Point; orig: Map<number, Point>; angle: number; fine: number }
+    | { mode: 'pinch'; anchor: Point; dist0: number; s0: number }
     | null = null;
+  /** Touch points currently on the canvas (screen coordinates), for two-finger pan and zoom. */
+  private touches = new Map<number, { x: number; y: number }>();
+  /** Press and hold on the selection: after ROTATE_HOLD_MS without moving, rotation starts. */
+  private rotateHold: { timer: number; start: { x: number; y: number } } | null = null;
+  private wheelEl: HTMLDivElement;
   private longPress: { start: { x: number; y: number }; timer: number } | null = null;
   /** Selected atoms (select / lasso tools); a bond counts as selected when both its atoms are. */
   selection = new Set<number>();
+  /** Selected text boxes (they move and are deleted with the selected atoms). */
+  textSelection = new Set<number>();
+  /** Called when the context menu closes (a text box being edited is committed then). */
+  private onMenuClose: (() => void) | null = null;
+  /** Last press with the select/lasso tool, to recognise a double click or double tap. */
+  private lastSelectTap: { time: number; x: number; y: number } | null = null;
+  /** Mouse position over the drawing (model units), for keyboard paste. */
+  private pointer: Point | null = null;
   private preview: { mol: Molecule; bonds: number[] } | null = null;
   private badge: HTMLDivElement;
   private atomCip = new Map<number, string>();
@@ -106,12 +210,22 @@ export class Editor {
     this.badge.className = 'stroke-badge';
     this.badge.hidden = true;
     svg.parentElement!.appendChild(this.badge);
+    this.wheelEl = document.createElement('div');
+    this.wheelEl.className = 'rotate-wheel';
+    this.wheelEl.hidden = true;
+    svg.parentElement!.appendChild(this.wheelEl);
     svg.addEventListener('pointerdown', (e) => this.onPointerDown(e));
     svg.addEventListener('pointermove', (e) => this.onPointerMove(e));
     svg.addEventListener('pointerup', (e) => this.onPointerUp(e));
-    svg.addEventListener('pointerleave', () => this.setHover(null));
+    svg.addEventListener('pointercancel', (e) => this.onPointerUp(e));
+    svg.addEventListener('pointerleave', () => {
+      this.pointer = null;
+      this.setHover(null);
+    });
     svg.addEventListener('wheel', (e) => this.onWheel(e), { passive: false });
     svg.addEventListener('contextmenu', (e) => this.onContextMenu(e));
+    // The context menu can be moved by its grip; each new menu opens at the pointer again.
+    makeDraggable(menu, { resetOnShow: true });
     window.addEventListener('keydown', (e) => this.onKey(e));
     window.addEventListener('resize', () => this.render());
     document.addEventListener('pointerdown', (e) => {
@@ -127,7 +241,14 @@ export class Editor {
     return g;
   }
 
+  private styleCache: { src: DrawingStyle; style: DrawingStyle } | null = null;
+
   get style(): DrawingStyle {
+    const c = this.settings.customStyle;
+    if (c && c.id === this.settings.style) {
+      if (this.styleCache?.src !== c) this.styleCache = { src: c, style: normalizeStyle(c, styleById('acs')) };
+      return this.styleCache.style;
+    }
     return styleById(this.settings.style);
   }
 
@@ -160,6 +281,7 @@ export class Editor {
         charge: a.charge,
         isotope: a.isotope,
         partial: a.partial,
+        partialAngle: a.partialAngle,
         hCount: a.hCount,
       });
       map.set(a.id, n.id);
@@ -168,6 +290,112 @@ export class Editor {
     for (const h of other.haptics.values()) this.mol.addHaptic(map.get(h.metal)!, h.atoms.map((x) => map.get(x)!));
     this.commit();
     this.fit();
+  }
+
+  // ---------------------------------------------------------------- copy & paste
+
+  /** True when Paste has something to insert. */
+  get canPaste(): boolean {
+    return clipboard !== null;
+  }
+
+  /**
+   * Copies the selection (or the whole drawing when nothing is selected) to the app's own
+   * clipboard. It stays in this page; nothing goes to the system clipboard.
+   */
+  copy(): boolean {
+    const ids = this.selection.size ? [...this.selection].filter((id) => this.mol.atoms.has(id)) : [...this.mol.atoms.keys()];
+    if (!ids.length) return false;
+    clipboard = { csz: serializeCsz(this.mol.subset(ids)), pastes: 0 };
+    this.cb.onStatus?.(`Copied ${ids.length} atom${ids.length === 1 ? '' : 's'}`);
+    this.cb.onClipboard?.();
+    return true;
+  }
+
+  /** What "Save as template" keeps: the selection (with brackets around it), or the whole drawing. */
+  templatePart(): Molecule {
+    const ids = [...this.selection].filter((id) => this.mol.atoms.has(id));
+    return ids.length ? this.mol.subset(ids) : this.mol.clone();
+  }
+
+  cut(): boolean {
+    if (!this.copy()) return false;
+    const ids = this.selection.size ? [...this.selection] : [...this.mol.atoms.keys()];
+    for (const id of ids) if (this.mol.atoms.has(id)) this.mol.removeAtom(id);
+    this.selection.clear();
+    this.hover = null;
+    this.commit();
+    return true;
+  }
+
+  /**
+   * Inserts the clipboard: centred on the pointer when it is over the drawing (keyboard
+   * paste), otherwise offset from where it was copied, a step further each time.
+   * The pasted atoms become the selection, ready to be dragged.
+   */
+  paste(at?: Point): boolean {
+    if (!clipboard) return false;
+    const part = parseCsz(clipboard.csz).molecule;
+    if (!part.atoms.size) return false;
+    let dx: number;
+    let dy: number;
+    if (at) {
+      const xs = [...part.atoms.values()].map((a) => a.x);
+      const ys = [...part.atoms.values()].map((a) => a.y);
+      dx = at.x - (Math.min(...xs) + Math.max(...xs)) / 2;
+      dy = at.y - (Math.min(...ys) + Math.max(...ys)) / 2;
+    } else {
+      clipboard.pastes++;
+      dx = dy = 1.5 * clipboard.pastes;
+    }
+    const ids = this.mol.merge(part, dx, dy);
+    this.selection = new Set(ids);
+    this.hover = null;
+    this.commit();
+    this.cb.onStatus?.(`Pasted ${ids.length} atom${ids.length === 1 ? '' : 's'} · drag to move`);
+    return true;
+  }
+
+  /**
+   * Inserts a template next to the drawing (or in view when the drawing is empty), keeping
+   * every property, and selects it so it can be dragged or rotated right away.
+   */
+  insertTemplate(part: Molecule): void {
+    if (!part.atoms.size) return;
+    const xs = [...part.atoms.values()].map((a) => a.x);
+    const ys = [...part.atoms.values()].map((a) => a.y);
+    let dx: number;
+    let dy: number;
+    if (this.mol.atoms.size) {
+      const mx = Math.max(...[...this.mol.atoms.values()].map((a) => a.x));
+      const my = [...this.mol.atoms.values()].reduce((s, a) => s + a.y, 0) / this.mol.atoms.size;
+      dx = mx + 2 - Math.min(...xs);
+      dy = my - (Math.min(...ys) + Math.max(...ys)) / 2;
+    } else {
+      dx = -(Math.min(...xs) + Math.max(...xs)) / 2;
+      dy = -(Math.min(...ys) + Math.max(...ys)) / 2;
+    }
+    const ids = this.mol.merge(part, dx, dy);
+    this.selection = new Set(ids);
+    this.hover = null;
+    this.commit();
+    this.fit();
+  }
+
+  /** Clean structure: the selection, or everything when nothing is selected. */
+  async clean(): Promise<void> {
+    if (!this.mol.atoms.size) return;
+    const ids = this.selection.size ? [...this.selection] : undefined;
+    this.cb.onStatus?.('Cleaning…');
+    try {
+      const r = await cleanStructure(this.mol, ids);
+      this.commit();
+      this.cb.onStatus?.(
+        r.skipped ? `Cleaned ${r.cleaned} part${r.cleaned === 1 ? '' : 's'}; ${r.skipped} left as drawn (η bonds or placeholders)` : 'Structure cleaned',
+      );
+    } catch (err) {
+      this.cb.onStatus?.(`Clean failed: ${(err as Error).message}`);
+    }
   }
 
   serialize(): string {
@@ -222,12 +450,18 @@ export class Editor {
     this.render();
   }
 
+  /** Default zoom: PX_PER_BOND for a 14.4 pt bond, so the same pt size looks the same in every style. */
+  private pxPerBond(): number {
+    return (PX_PER_BOND * this.style.bondLength) / 14.4;
+  }
+
   fit(): void {
     const rect = this.svg.getBoundingClientRect();
     const w = rect.width || 800;
     const h = rect.height || 600;
     if (this.mol.atoms.size === 0) {
-      this.view = { ox: -w / 2 / PX_PER_BOND, oy: -h / 2 / PX_PER_BOND, s: PX_PER_BOND };
+      const s0 = this.pxPerBond();
+      this.view = { ox: -w / 2 / s0, oy: -h / 2 / s0, s: s0 };
       return this.render();
     }
     let minX = Infinity;
@@ -240,7 +474,7 @@ export class Editor {
       maxX = Math.max(maxX, a.x);
       maxY = Math.max(maxY, a.y);
     }
-    const s = Math.min(PX_PER_BOND * 1.4, (w - 80) / (maxX - minX + 1.5), (h - 80) / (maxY - minY + 1.5));
+    const s = Math.min(this.pxPerBond() * 1.4, (w - 80) / (maxX - minX + 1.5), (h - 80) / (maxY - minY + 1.5));
     this.view = { s, ox: (minX + maxX) / 2 - w / 2 / s, oy: (minY + maxY) / 2 - h / 2 / s };
     this.render();
   }
@@ -248,8 +482,20 @@ export class Editor {
   // ---------------------------------------------------------------- rendering
 
   render(): void {
+    setDrawingGeometry(this.style.chainAngle, this.style.snapAngle);
     const rect = this.svg.getBoundingClientRect();
     const bl = this.style.bondLength;
+    if (this.viewBl && this.viewBl !== bl) {
+      // Same screen size per pt: longer bonds look longer, fonts and line widths stay as they are.
+      const w = rect.width || 800;
+      const h = rect.height || 600;
+      const v = this.view;
+      const cx = v.ox + w / 2 / v.s;
+      const cy = v.oy + h / 2 / v.s;
+      const s = (v.s * bl) / this.viewBl;
+      this.view = { s, ox: cx - w / 2 / s, oy: cy - h / 2 / s };
+    }
+    this.viewBl = bl;
     const { ox, oy, s } = this.view;
     this.svg.setAttribute('viewBox', `${ox * bl} ${oy * bl} ${((rect.width || 800) / s) * bl} ${((rect.height || 600) / s) * bl}`);
     this.bodyLayer.innerHTML = renderBody(this.mol, {
@@ -258,6 +504,9 @@ export class Editor {
       dativeArrows: this.settings.dativeArrows,
       aromaticCircles: this.settings.aromaticCircles,
       lonePairs: this.settings.lonePairs,
+      hapticStyle: this.settings.hapticStyle,
+      bondGradient: this.settings.bondGradient,
+      bondColoring: this.settings.bondColoring,
       atomCip: this.settings.showCip ? this.atomCip : undefined,
       bondCip: this.settings.showCip ? this.bondCip : undefined,
       editor: true,
@@ -269,22 +518,43 @@ export class Editor {
     const bl = this.style.bondLength;
     const lw = this.style.lineWidth;
     let under = '';
+    // A label highlight is opaque and would hide marks drawn under the drawing, so hover and
+    // selection marks of highlighted atoms go on top, translucent.
+    let marksOver = '';
     const h = this.hover;
     if (h?.type === 'atom' && this.mol.atoms.has(h.id)) {
       const a = this.mol.atom(h.id);
-      under = `<circle cx="${a.x * bl}" cy="${a.y * bl}" r="${0.3 * bl}" fill="#dbe6fe"/>`;
+      if (a.highlight) marksOver += `<circle cx="${a.x * bl}" cy="${a.y * bl}" r="${0.3 * bl}" fill="#2563eb" fill-opacity="0.28"/>`;
+      else under = `<circle cx="${a.x * bl}" cy="${a.y * bl}" r="${0.3 * bl}" fill="#dbe6fe"/>`;
     } else if (h?.type === 'bond' && this.mol.bonds.has(h.id)) {
       const b = this.mol.bonds.get(h.id)!;
       const p = this.mol.atom(b.a);
       const q = this.mol.atom(b.b);
-      under = `<line x1="${p.x * bl}" y1="${p.y * bl}" x2="${q.x * bl}" y2="${q.y * bl}" stroke="#dbe6fe" stroke-width="${0.3 * bl}" stroke-linecap="round"/>`;
+      const mark = `<line x1="${p.x * bl}" y1="${p.y * bl}" x2="${q.x * bl}" y2="${q.y * bl}" stroke-width="${0.3 * bl}" stroke-linecap="round"`;
+      if (b.highlight) marksOver += `${mark} stroke="#2563eb" stroke-opacity="0.28"/>`;
+      else under = `${mark} stroke="#dbe6fe"/>`;
     } else if (h?.type === 'haptic' && this.mol.haptics.has(h.id)) {
       const hp = this.mol.haptics.get(h.id)!;
       const m = this.mol.atom(hp.metal);
       const c = this.mol.centroid(hp.atoms);
       under = `<line x1="${m.x * bl}" y1="${m.y * bl}" x2="${c.x * bl}" y2="${c.y * bl}" stroke="#dbe6fe" stroke-width="${0.25 * bl}" stroke-linecap="round"/>`;
+    } else if (h?.type === 'bracket' && this.mol.brackets.has(h.id)) {
+      const br = this.mol.brackets.get(h.id)!;
+      const line = (x: number) => `<line x1="${x * bl}" y1="${br.y1 * bl}" x2="${x * bl}" y2="${br.y2 * bl}" stroke="#dbe6fe" stroke-width="${0.25 * bl}" stroke-linecap="round"/>`;
+      under = line(br.x1) + line(br.x2);
+    } else if (h?.type === 'text' && this.mol.texts.has(h.id)) {
+      under = this.textRect(this.mol.texts.get(h.id)!, '#dbe6fe');
+    } else if (h?.type === 'partial' && this.mol.atoms.has(h.id)) {
+      const a = this.mol.atom(h.id);
+      const q = this.partialAt(a);
+      const r = (this.style.fontSize * (hasLabel(this.mol, a) ? 1 : 0.9)) / bl;
+      // The circle the partial charge moves on, and the charge itself.
+      marksOver += `<circle cx="${a.x * bl}" cy="${a.y * bl}" r="${r * bl}" fill="none" stroke="#2563eb" stroke-opacity="0.35" stroke-width="${0.6}" stroke-dasharray="2 2"/>`;
+      marksOver += `<circle cx="${q.x * bl}" cy="${q.y * bl}" r="${this.style.fontSize * 0.5}" fill="#2563eb" fill-opacity="0.18"/>`;
     }
     for (const id of [...this.selection]) if (!this.mol.atoms.has(id)) this.selection.delete(id);
+    for (const id of [...this.textSelection]) if (!this.mol.texts.has(id)) this.textSelection.delete(id);
+    for (const id of this.textSelection) under = this.textRect(this.mol.texts.get(id)!, '#bfdbfe') + under;
     if (this.selection.size) {
       let sel = '';
       for (const b of this.mol.bonds.values()) {
@@ -295,12 +565,13 @@ export class Editor {
       }
       for (const id of this.selection) {
         const a = this.mol.atom(id);
-        sel += `<circle cx="${a.x * bl}" cy="${a.y * bl}" r="${0.2 * bl}" fill="#bfdbfe"/>`;
+        if (a.highlight) marksOver += `<circle cx="${a.x * bl}" cy="${a.y * bl}" r="${0.2 * bl}" fill="#2563eb" fill-opacity="0.22"/>`;
+        else sel += `<circle cx="${a.x * bl}" cy="${a.y * bl}" r="${0.2 * bl}" fill="#bfdbfe"/>`;
       }
       under = sel + under;
     }
     this.underLayer.innerHTML = under;
-    let over = '';
+    let over = marksOver;
     if (this.gesture?.mode === 'select' && this.gesture.points.length > 1) {
       const pts = this.gesture.points;
       const attrs = `fill="#2563eb" fill-opacity="0.06" stroke="#2563eb" stroke-width="${lw}" stroke-dasharray="${lw * 4} ${lw * 3}"`;
@@ -308,6 +579,13 @@ export class Editor {
       else {
         const [a, b] = [pts[0], pts[pts.length - 1]];
         over += `<rect x="${Math.min(a.x, b.x) * bl}" y="${Math.min(a.y, b.y) * bl}" width="${Math.abs(b.x - a.x) * bl}" height="${Math.abs(b.y - a.y) * bl}" ${attrs}/>`;
+      }
+    }
+    if (this.gesture?.mode === 'bracket') {
+      const { start: a, end: b } = this.gesture;
+      if (Math.abs(b.x - a.x) > 0.05 && Math.abs(b.y - a.y) > 0.05) {
+        const preview: Bracket = { id: 0, kind: this.bracketKind, x1: Math.min(a.x, b.x), y1: Math.min(a.y, b.y), x2: Math.max(a.x, b.x), y2: Math.max(a.y, b.y) };
+        over += `<g opacity="0.55">${bracketSvg(preview, this.style, '#2563eb')}</g>`;
       }
     }
     if (this.gesture?.mode === 'stroke' && this.preview) {
@@ -341,7 +619,8 @@ export class Editor {
       this.note = '';
       return this.emitInfoOnly();
     }
-    if (!isRDKitLoaded()) this.cb.onStatus?.('Loading chemistry core (RDKit, local)…');
+    const loading = !isRDKitLoaded();
+    if (loading) this.cb.onStatus?.('Loading chemistry core (RDKit, local)…');
     try {
       await loadRDKit();
       const res = await analyse(this.mol);
@@ -358,7 +637,7 @@ export class Editor {
         this.atomCip = res.atomCip;
         this.bondCip = res.bondCip;
       }
-      this.cb.onStatus?.('');
+      if (loading) this.cb.onStatus?.(''); // clear only our own message, keep e.g. a lookup result
       this.render();
       this.emitInfoOnly();
     } catch (err) {
@@ -401,9 +680,28 @@ export class Editor {
     return { x: this.view.ox + (e.clientX - r.left) / this.view.s, y: this.view.oy + (e.clientY - r.top) / this.view.s };
   }
 
+  /** Position of an atom's partial charge, as drawn. */
+  private partialAt(a: Atom): Point {
+    return partialPosition(this.mol, a, this.style, !!(this.settings.showCip && this.atomCip?.get(a.id)));
+  }
+
   private hitTest(p: Point): Hover {
+    // Partial charges first: small marks next to atoms that would otherwise catch the pointer.
+    let pBest: Atom | null = null;
+    let pD = (this.style.fontSize * 0.55) / this.style.bondLength;
+    for (const x of this.mol.atoms.values()) {
+      if (!x.partial) continue;
+      const d = dist(p, this.partialAt(x));
+      if (d < pD && d < dist(p, x)) {
+        pD = d;
+        pBest = x;
+      }
+    }
+    if (pBest) return { type: 'partial', id: pBest.id };
     const a = nearestAtom(this.mol, p, 0.32);
     if (a) return { type: 'atom', id: a.id };
+    const t = this.textAt(p);
+    if (t) return { type: 'text', id: t.id };
     // Bonds and η bonds compete: the closer line wins (an η line can run close to ring bonds).
     let best: Hover = null;
     let bestD = 0.18;
@@ -419,7 +717,39 @@ export class Editor {
         bestD = d;
       }
     }
+    for (const br of this.mol.brackets.values()) {
+      const d = bracketDistance(br, p);
+      if (d < bestD) {
+        best = { type: 'bracket', id: br.id };
+        bestD = d;
+      }
+    }
     return best;
+  }
+
+  /** Background mark of a text box (hover, selection) in the overlay. */
+  private textRect(t: TextBox, fill: string): string {
+    const bl = this.style.bondLength;
+    const e = this.textExtent(t);
+    const pad = 0.08;
+    return `<rect x="${(e.x1 - pad) * bl}" y="${(e.y1 - pad) * bl}" width="${(e.x2 - e.x1 + 2 * pad) * bl}" height="${(e.y2 - e.y1 + 2 * pad) * bl}" rx="${0.08 * bl}" fill="${fill}"/>`;
+  }
+
+  /** Extent of a text box in model units. */
+  private textExtent(t: TextBox): { x1: number; y1: number; x2: number; y2: number } {
+    const k = this.style.bondLength;
+    const e = textBoxExtent(t, this.style);
+    return { x1: e.x1 / k, y1: e.y1 / k, x2: e.x2 / k, y2: e.y2 / k };
+  }
+
+  /** The text box under p (topmost first). */
+  private textAt(p: Point): TextBox | null {
+    const pad = 0.1;
+    for (const t of [...this.mol.texts.values()].reverse()) {
+      const e = this.textExtent(t);
+      if (p.x >= e.x1 - pad && p.x <= e.x2 + pad && p.y >= e.y1 - pad && p.y <= e.y2 + pad) return t;
+    }
+    return null;
   }
 
   private setHover(h: Hover): void {
@@ -435,6 +765,7 @@ export class Editor {
   private describeHover(): string {
     const h = this.hover;
     if (!h) return '';
+    if (h.type === 'partial') return 'Partial charge · drag to move it around the atom (shift: 15° steps), Del to remove, right-click for the atom menu';
     if (h.type === 'atom') {
       const a = this.mol.atom(h.id);
       if (a.abbr) return `Group ${a.abbr} · type a symbol or abbreviation, right-click for more`;
@@ -442,13 +773,27 @@ export class Editor {
       return `Atom ${a.isotope ?? ''}${a.el}${hc ? `H${hc > 1 ? hc : ''}` : ''}${a.charge ? ` (charge ${a.charge > 0 ? '+' : ''}${a.charge})` : ''} · type a symbol or group (OMe, Ph...), +/− for charge, right-click for more`;
     }
     if (h.type === 'bond') return 'Bond · 1/2/3 order, W wedge, H hash, B bold, D dative, - dashed, . dotted, F flip, Del delete';
+    if (h.type === 'bracket') return 'Brackets · drag to move, right-click for charge or n, Del delete';
+    if (h.type === 'text') return 'Text · drag to move, click with the text tool or right-click to edit, Del delete';
     return 'η bond · Del delete, right-click for more';
   }
 
   private onPointerDown(e: PointerEvent): void {
     if (e.button === 2) return;
-    this.closeMenu();
+    if (!this.menu.hidden) {
+      // A press on the drawing while a context menu is open only closes the menu.
+      this.closeMenu();
+      return;
+    }
     this.svg.setPointerCapture(e.pointerId);
+    if (e.pointerType === 'touch') {
+      this.touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (this.touches.size === 2) {
+        this.startPinch();
+        return;
+      }
+      if (this.touches.size > 2 || this.gesture?.mode === 'pinch') return;
+    }
     const p = this.toModel(e);
     if (e.pointerType !== 'mouse') {
       // Touch / pen: there is no hover, so hit-test here; a long press opens the context menu.
@@ -459,7 +804,7 @@ export class Editor {
         start,
         timer: window.setTimeout(() => {
           this.longPress = null;
-          if (!this.hitTest(p)) return;
+          if (!this.hitTest(p) && !this.aromaticRingAt(p)) return;
           this.gesture = null;
           this.preview = null;
           this.badge.hidden = true;
@@ -468,26 +813,74 @@ export class Editor {
         }, 550),
       };
     }
-    if (e.button === 1 || (this.tool === 'move' && !this.hover) || (e.button === 0 && e.altKey)) {
+    if (e.button === 1 || (e.button === 0 && e.altKey)) {
       this.gesture = { mode: 'pan', last: { x: e.clientX, y: e.clientY } };
       return;
     }
-    if (this.tool === 'move' && this.hover) {
-      const atoms =
-        this.hover.type === 'atom'
-          ? e.shiftKey
-            ? this.fragmentOf(this.hover.id)
-            : [this.hover.id]
-          : this.hover.type === 'bond'
-            ? [this.mol.bonds.get(this.hover.id)!.a, this.mol.bonds.get(this.hover.id)!.b]
-            : this.fragmentOf(this.mol.haptics.get(this.hover.id)!.metal);
-      this.gesture = { mode: 'drag', atoms, last: p, moved: false };
+    if (this.hover?.type === 'partial') {
+      // A partial charge moves on a circle around its atom (any tool).
+      this.gesture = { mode: 'partial', id: this.hover.id, moved: false };
+      return;
+    }
+    if (this.hover?.type === 'text' && this.tool !== 'erase') {
+      // A text box is moved by dragging it (any tool but the eraser); a click with the text
+      // tool edits it. A selected text box moves with the whole selection.
+      const id = this.hover.id;
+      const withSel = this.textSelection.has(id);
+      this.gesture = {
+        mode: 'drag',
+        atoms: withSel ? [...this.selection] : [],
+        brackets: withSel ? this.bracketsOfSelection() : [],
+        texts: withSel ? [...this.textSelection] : [id],
+        editText: this.tool === 'text' ? id : undefined,
+        start: p,
+        last: p,
+        moved: false,
+      };
+      return;
+    }
+    if (this.tool === 'text') {
+      // A new text box: the click marks the start of its first line.
+      const t = this.mol.addText(p.x, p.y - (this.style.fontSize * 0.6) / this.style.bondLength, '');
+      this.gesture = null;
+      this.render();
+      // Opened after this press has finished (a press outside an open menu closes it).
+      const [cx, cy] = [e.clientX, e.clientY];
+      window.setTimeout(() => this.openTextMenu(t.id, cx, cy, true), 0);
+      return;
+    }
+    if (this.tool === 'bracket' && this.hover?.type !== 'bracket') {
+      this.gesture = { mode: 'bracket', start: p, end: p };
+      return;
+    }
+    if (this.hover?.type === 'bracket' && this.tool !== 'erase') {
+      // A bracket pair is moved by dragging either bracket (any tool but the eraser).
+      this.gesture = { mode: 'drag', atoms: [], brackets: [this.hover.id], start: p, last: p, moved: false };
       return;
     }
     if (this.tool === 'select' || this.tool === 'lasso') {
       const h = this.hover;
       const hitAtoms =
         h?.type === 'atom' ? [h.id] : h?.type === 'bond' ? [this.mol.bonds.get(h.id)!.a, this.mol.bonds.get(h.id)!.b] : [];
+      // Double click / double tap on an atom or bond selects its whole connected structure;
+      // on an empty spot it selects everything.
+      const now = performance.now();
+      const last = this.lastSelectTap;
+      const double = !!last && now - last.time < DOUBLE_TAP_MS && Math.hypot(e.clientX - last.x, e.clientY - last.y) < 12;
+      this.lastSelectTap = double ? null : { time: now, x: e.clientX, y: e.clientY };
+      if (double && !hitAtoms.length) {
+        this.gesture = null;
+        this.selectAll();
+        this.cb.onStatus?.(`Everything selected (${this.selection.size} atoms) · drag to move, Del to delete, Esc to clear`);
+        return;
+      }
+      if (double) {
+        if (!e.shiftKey) this.selection.clear();
+        for (const id of this.connected(hitAtoms[0])) this.selection.add(id);
+        this.renderOverlay();
+        this.emitChange();
+        this.cb.onStatus?.(`Structure selected (${this.selection.size} atoms) · drag to move, Del to delete, Esc to clear`);
+      }
       if (hitAtoms.length) {
         // Drag the selection; an unselected atom or bond is selected first (shift adds to it).
         if (!hitAtoms.every((id) => this.selection.has(id))) {
@@ -496,10 +889,27 @@ export class Editor {
           this.renderOverlay();
           this.emitChange();
         }
-        this.gesture = { mode: 'drag', atoms: [...this.selection], last: p, moved: false };
+        // Brackets around a fully selected part, and selected text boxes, move with it.
+        this.gesture = { mode: 'drag', atoms: [...this.selection], brackets: this.bracketsOfSelection(), texts: [...this.textSelection], start: p, last: p, moved: false };
+        // Holding still on the selection turns the press into a rotation about this atom/bond.
+        const pivot =
+          h!.type === 'atom'
+            ? { x: this.mol.atom(h!.id).x, y: this.mol.atom(h!.id).y }
+            : this.mol.centroid(hitAtoms);
+        window.clearTimeout(this.rotateHold?.timer);
+        this.rotateHold = {
+          start: { x: e.clientX, y: e.clientY },
+          timer: window.setTimeout(() => this.startRotate(pivot), ROTATE_HOLD_MS),
+        };
         return;
       }
       this.gesture = { mode: 'select', points: [p], add: e.shiftKey };
+      return;
+    }
+    if (this.tool === 'align') {
+      // Align tool: a click on a bond turns it to the nearest grid angle; shift turns the whole structure.
+      this.gesture = null;
+      if (this.hover?.type === 'bond') this.alignBondTo(this.hover.id, e.shiftKey, 0);
       return;
     }
     if (this.tool === 'erase') {
@@ -513,7 +923,17 @@ export class Editor {
   }
 
   private onPointerMove(e: PointerEvent): void {
+    if (this.touches.has(e.pointerId)) this.touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (this.gesture?.mode === 'pinch') {
+      if (this.touches.size >= 2) this.updatePinch();
+      return;
+    }
     const p = this.toModel(e);
+    if (e.pointerType === 'mouse') this.pointer = p;
+    if (this.rotateHold && Math.hypot(e.clientX - this.rotateHold.start.x, e.clientY - this.rotateHold.start.y) > 6) {
+      window.clearTimeout(this.rotateHold.timer);
+      this.rotateHold = null;
+    }
     if (this.longPress && Math.hypot(e.clientX - this.longPress.start.x, e.clientY - this.longPress.start.y) > 8) {
       window.clearTimeout(this.longPress.timer);
       this.longPress = null;
@@ -540,11 +960,47 @@ export class Editor {
     } else if (g.mode === 'select') {
       g.points.push(p);
       this.renderOverlay();
+    } else if (g.mode === 'bracket') {
+      g.end = p;
+      this.renderOverlay();
+    } else if (g.mode === 'partial') {
+      const a = this.mol.atoms.get(g.id);
+      if (!a) return;
+      let deg = (Math.atan2(p.y - a.y, p.x - a.x) * 180) / Math.PI;
+      if (e.shiftKey) deg = Math.round(deg / 15) * 15; // shift: steps of 15°
+      a.partialAngle = Math.round(deg * 10) / 10;
+      g.moved = true;
+      this.render();
+    } else if (g.mode === 'rotate') {
+      this.updateRotate(p);
     } else if (g.mode === 'drag') {
-      for (const id of g.atoms) {
-        const a = this.mol.atom(id);
-        a.x += p.x - g.last.x;
-        a.y += p.y - g.last.y;
+      if (this.rotateHold) return; // still deciding between drag and rotate
+      if (g.atoms.length === 1 && !g.texts?.length && !g.brackets?.length) {
+        // A single atom (label): with shift its bond snaps to the angle grid.
+        const a = this.mol.atom(g.atoms[0]);
+        g.origin ??= { x: a.x - (g.last.x - g.start.x), y: a.y - (g.last.y - g.start.y) };
+        const raw = { x: g.origin.x + p.x - g.start.x, y: g.origin.y + p.y - g.start.y };
+        const q = e.shiftKey ? snapToBondGrid(this.mol, a.id, raw, this.style.snapAngle) : raw;
+        [a.x, a.y] = [q.x, q.y];
+      } else
+        for (const id of g.atoms) {
+          const a = this.mol.atom(id);
+          a.x += p.x - g.last.x;
+          a.y += p.y - g.last.y;
+        }
+      for (const id of g.brackets ?? []) {
+        const br = this.mol.brackets.get(id);
+        if (!br) continue;
+        br.x1 += p.x - g.last.x;
+        br.x2 += p.x - g.last.x;
+        br.y1 += p.y - g.last.y;
+        br.y2 += p.y - g.last.y;
+      }
+      for (const id of g.texts ?? []) {
+        const t = this.mol.texts.get(id);
+        if (!t) continue;
+        t.x += p.x - g.last.x;
+        t.y += p.y - g.last.y;
       }
       g.last = p;
       g.moved = true;
@@ -590,23 +1046,50 @@ export class Editor {
   }
 
   private onPointerUp(e: PointerEvent): void {
+    const wasTouch = this.touches.delete(e.pointerId);
+    if (this.gesture?.mode === 'pinch') {
+      // Lifting one finger ends the zoom; the other one just pans until it is lifted too.
+      const [rest] = [...this.touches.values()];
+      this.gesture = rest ? { mode: 'pan', last: rest } : null;
+      return;
+    }
+    if (wasTouch && this.touches.size > 0 && !this.gesture) return;
     if (this.longPress) {
       window.clearTimeout(this.longPress.timer);
       this.longPress = null;
+    }
+    if (this.rotateHold) {
+      window.clearTimeout(this.rotateHold.timer);
+      this.rotateHold = null;
     }
     const g = this.gesture;
     this.gesture = null;
     this.preview = null;
     this.badge.hidden = true;
+    this.wheelEl.hidden = true;
     if (!g) return;
     const p = this.toModel(e);
+    if (g.mode === 'rotate') {
+      if (g.angle + g.fine !== 0) this.commit();
+      this.cb.onStatus?.('');
+      return;
+    }
+    if (g.mode === 'partial') {
+      if (g.moved) this.commit();
+      return;
+    }
     if (g.mode === 'drag') {
       if (g.moved) this.commit();
+      else if (g.editText !== undefined) this.openTextMenu(g.editText, e.clientX, e.clientY);
       return;
     }
     if (g.mode === 'pan') return;
     if (g.mode === 'select') {
       this.finishSelection(g.points, g.add);
+      return;
+    }
+    if (g.mode === 'bracket') {
+      this.finishBracket(g.start, g.end);
       return;
     }
     if (g.mode === 'erase') {
@@ -625,9 +1108,473 @@ export class Editor {
     this.setHover(this.hitTest(p));
   }
 
+  // ---------------------------------------------------------------- brackets
+
+  /** Bracket tool released: a dragged rectangle, or a tap on a structure to enclose it. */
+  private finishBracket(a: Point, b: Point): void {
+    let rect: [number, number, number, number] | null = null;
+    if (Math.abs(b.x - a.x) > 0.25 && Math.abs(b.y - a.y) > 0.25) rect = [a.x, a.y, b.x, b.y];
+    else {
+      const h = this.hitTest(a);
+      const start = h?.type === 'atom' ? h.id : h?.type === 'bond' ? this.mol.bonds.get(h.id)!.a : h?.type === 'haptic' ? this.mol.haptics.get(h.id)!.metal : null;
+      if (start !== null) rect = this.enclosing(this.connected(start));
+    }
+    this.renderOverlay();
+    if (!rect) return;
+    this.mol.addBracket(this.bracketKind, ...rect);
+    this.commit();
+    this.cb.onStatus?.('Brackets added · right-click a bracket for charge (superscript) or n (subscript)');
+  }
+
+  /** All atoms connected to `id` by bonds or η bonds. */
+  private connected(id: number): number[] {
+    const seen = new Set([id]);
+    const stack = [id];
+    while (stack.length) {
+      const cur = stack.pop()!;
+      const next = [
+        ...this.mol.neighbors(cur).map((x) => x.id),
+        ...this.mol.hapticsOf(cur).flatMap((h) => [h.metal, ...h.atoms]),
+        ...[...this.mol.haptics.values()].filter((h) => h.metal === cur).flatMap((h) => h.atoms),
+      ];
+      for (const n of next) if (!seen.has(n)) {
+        seen.add(n);
+        stack.push(n);
+      }
+    }
+    return [...seen];
+  }
+
+  /** Rectangle around atoms with room for their labels. */
+  private enclosing(ids: number[]): [number, number, number, number] {
+    let [x1, y1, x2, y2] = [Infinity, Infinity, -Infinity, -Infinity];
+    for (const id of ids) {
+      const at = this.mol.atom(id);
+      const lab = hasLabel(this.mol, at);
+      const px = lab ? 0.6 : 0.35;
+      const py = lab ? 0.5 : 0.35;
+      x1 = Math.min(x1, at.x - px);
+      x2 = Math.max(x2, at.x + px);
+      y1 = Math.min(y1, at.y - py);
+      y2 = Math.max(y2, at.y + py);
+    }
+    return [x1, y1, x2, y2];
+  }
+
+  /**
+   * Highlight row of the atom menu: on/off (first switched on in the complementary colour of
+   * the element), a colour picker, and the custom colours already used in this drawing.
+   */
+  /** Highlight row of the bond menu: on/off, colour picker, colours already used for highlights. */
+  private bondHighlightRow(bd: { highlight?: string }): string {
+    const used = [...new Set([...this.mol.atoms.values(), ...this.mol.bonds.values()].map((x) => x.highlight).filter((c): c is string => !!c))];
+    const cur = bd.highlight ?? BOND_HIGHLIGHT;
+    return `<div class="row bond-hl"><span>Highlight</span><button data-bhl-toggle class="${bd.highlight ? 'active' : ''}" title="Highlight this bond">${bd.highlight ? 'on' : 'off'}</button><input type="color" data-bhl-pick value="${cur}" title="Choose the highlight colour"/>${used
+      .map((c) => `<button data-bhl="${c}" class="swatch${bd.highlight === c ? ' active' : ''}" style="background:${c}" title="Highlight colour used in this drawing">&nbsp;</button>`)
+      .join('')}</div>`;
+  }
+
+  private highlightRow(a: Atom): string {
+    const custom = [...new Set([...this.mol.atoms.values()].filter((x) => x.highlight && x.highlight !== defaultHighlight(x.el)).map((x) => x.highlight!))];
+    const cur = a.highlight ?? defaultHighlight(a.el);
+    return `<div class="row"><span>Highlight</span><button data-hl-toggle class="${a.highlight ? 'active' : ''}" title="Highlight this label">${a.highlight ? 'on' : 'off'}</button><input type="color" data-hl-pick value="${cur}" title="Choose the highlight colour"/>${custom
+      .map((c) => `<button data-hl="${c}" class="swatch${a.highlight === c ? ' active' : ''}" style="background:${c}" title="Colour used in this drawing">&nbsp;</button>`)
+      .join('')}</div>${a.highlight && (a.abbr || implicitHydrogens(this.mol, a) > 0) ? `<div class="row"><span>Covers</span><button data-hl-part="head" class="${a.highlightPart === 'head' ? 'active' : ''}" title="Only the head atom, the one the bonds go to">head atom</button><button data-hl-part="" class="${a.highlightPart === 'head' ? '' : 'active'}" title="The whole label, with H and groups">whole label</button></div>` : ''}`;
+  }
+
+  /**
+   * Colour buttons of the bond menu: "as atoms" (follow the atoms' settings), black, half, and
+   * the whole bond in the colour of one end (one button per coloured end when the elements
+   * differ). Options that would look the same are offered only once.
+   */
+  private bondColorButtons(bd: { a: number; b: number; colored?: BondColoring; colorFrom?: number; color?: string }): string {
+    const a = this.mol.atom(bd.a);
+    const b = this.mol.atom(bd.b);
+    // A colour of its own overrides these settings, so none of them is marked then.
+    const cur = bd.color ? 'own' : (bd.colored ?? 'auto');
+    const btn = (col: string, icon: string, title: string, active: boolean, from?: number) =>
+      `<button data-col="${col}"${from !== undefined ? ` data-from="${from}"` : ''} class="icon-only${active ? ' active' : ''}" title="${title}" aria-label="${title}">${icon}</button>`;
+    const ca = elementColor(a.el, 'jmol');
+    const cb = elementColor(b.el, 'jmol');
+    // Which end a plain 'full' (no colorFrom) paints: heteroatom over carbon, else the first atom.
+    const dflt = a.el === 'C' && b.el !== 'C' ? b.id : a.id;
+    const fullFrom = bd.colorFrom === a.id || bd.colorFrom === b.id ? bd.colorFrom : dflt;
+    // "Whole bond in the colour of a black atom" looks exactly like "Black", so it is offered
+    // only once, as "Black", which is then also marked for such a setting.
+    // What "As atoms" looks like now (as the renderer decides it): the two end colours.
+    const mode = (x: Atom) => x.colorBonds ?? this.settings.bondColoring ?? 'no';
+    const mono = this.settings.colors !== 'jmol';
+    const endColor = (x: Atom, y: Atom, cx: string, cy: string) => {
+      if (mono) return '#000000';
+      if (mode(y) === 'full' && (mode(x) !== 'full' || (x.el === 'C' && y.el !== 'C'))) return cy;
+      return mode(x) !== 'no' ? cx : '#000000';
+    };
+    const norm = (c: string) => (isBlack(c) ? '#000000' : c.toLowerCase());
+    const look = (p: string, q: string) => `${norm(p)}|${norm(q)}`;
+    type Opt = { col: string; icon: string; title: string; active: boolean; from?: number; look: string };
+    const opts: Opt[] = [
+      { col: 'auto', icon: colorBondIcon(ca, cb, true), title: 'As atoms: follow the colour settings of the two atoms (atom menu, or the Bonds setting at the top)', active: cur === 'auto', look: look(endColor(a, b, ca, cb), endColor(b, a, cb, ca)) },
+      { col: 'no', icon: colorBondIcon('#000', '#000'), title: 'Black', active: cur === 'no', look: look('#000000', '#000000') },
+    ];
+    if (ca.toLowerCase() === cb.toLowerCase()) {
+      // Same colour at both ends: half and "all A / all B" would look alike, so one "coloured" button.
+      opts.push({ col: 'full', icon: colorBondIcon(ca, ca), title: "Coloured: whole bond in the atoms' colour", active: cur === 'full' || cur === 'half', look: look(ca, ca) });
+    } else {
+      opts.push({ col: 'half', icon: colorBondIcon(ca, cb), title: 'Half: each half in the colour of its atom', active: cur === 'half', look: look(ca, cb) });
+      for (const x of [a, b]) {
+        const c = elementColor(x.el, 'jmol');
+        opts.push({ col: 'full', icon: colorBondIcon(c, c), title: `Whole bond in the colour of ${esc(x.el)}`, active: cur === 'full' && fullFrom === x.id, from: x.id, look: look(c, c) });
+      }
+    }
+    // Options that look the same are offered once: the first one stays (As atoms before Black
+    // before the colours) and is marked when any of its look-alikes is the current setting.
+    const kept: Opt[] = [];
+    for (const o of opts) {
+      const twin = kept.find((k) => k.look === o.look);
+      if (twin) twin.active ||= o.active;
+      else kept.push(o);
+    }
+    const out = kept.map((o) => btn(o.col, o.icon, o.title, o.active, o.from));
+    return out.join('');
+  }
+
+  /**
+   * The 12th pictogram: a colour wheel for a colour of the bond's own. Without custom bond
+   * colours in the drawing it opens the colour picker directly; otherwise it opens a colour
+   * submenu with the colours already used for bonds and the colour picker.
+   */
+  private bondOwnColorControls(bd: { color?: string }): { button: string; submenu: string } {
+    const used = [...new Set([...this.mol.bonds.values()].map((b) => b.color).filter((c): c is string => !!c))];
+    const picker = `<input type="color" data-bond-color value="${bd.color ?? '#2563eb'}"/>`;
+    const active = bd.color ? ' active' : '';
+    if (!used.some((c) => c !== bd.color)) {
+      return {
+        button: `<label class="icon-only color-wheel${active}" title="Colour of its own for this bond" aria-label="Bond colour">${COLOR_WHEEL_ICON}${picker}</label>`,
+        submenu: '',
+      };
+    }
+    const swatches = used
+      .map((c) => `<button data-bond-swatch="${c}" class="swatch${c === bd.color ? ' active' : ''}" style="background:${c}" title="Colour used in this drawing">&nbsp;</button>`)
+      .join('');
+    return {
+      button: `<button data-bond-color-menu class="icon-only color-wheel${active}" title="Colour of its own for this bond" aria-label="Bond colour" aria-expanded="false">${COLOR_WHEEL_ICON}</button>`,
+      submenu: `<div class="row bond-color-sub" hidden><span>Colour</span>${swatches}<label class="icon-only color-wheel" title="Other colour…" aria-label="Other colour">${COLOR_WHEEL_ICON}${picker}</label></div>`,
+    };
+  }
+
+  /** Brackets around a fully selected part (they move with the selection). */
+  private bracketsOfSelection(): number[] {
+    return [...this.mol.brackets.values()]
+      .filter((br) => {
+        const inside = this.mol.atomsInBracket(br);
+        return inside.length > 0 && inside.every((id) => this.selection.has(id));
+      })
+      .map((br) => br.id);
+  }
+
+  /** Opens the text editor of a text box at a screen position. */
+  private openTextMenu(id: number, clientX: number, clientY: number, isNew = false): void {
+    const wrap = this.svg.parentElement!.getBoundingClientRect();
+    this.menu.style.left = `${Math.min(clientX - wrap.left + 4, wrap.width - 260)}px`;
+    this.menu.style.top = `${clientY - wrap.top + 16}px`;
+    this.menu.hidden = false;
+    this.textMenu(id, isNew);
+  }
+
+  /**
+   * Text box editor: a text area (Enter = new line, Ctrl+Enter or Esc = done), changes show
+   * live and are committed when the menu closes; an empty text box is removed.
+   */
+  private textMenu(id: number, isNew = false): void {
+    const t = this.mol.texts.get(id)!;
+    const before = t.text;
+    this.menu.innerHTML = `
+      <div class="row"><span>Text</span></div>
+      <textarea data-f="text" rows="3" cols="28" placeholder="Text · _2 subscript, ^+ superscript, _{12} ^{2+}" title="Free text. Markup: _x or _{..} subscript, ^x or ^{..} superscript. Ctrl+Enter or Esc: done">${esc(t.text)}</textarea>
+      <div class="row"><button data-done>Done</button>${isNew ? '' : '<button data-del>Delete text</button>'}</div>`;
+    const area = this.menu.querySelector('textarea')!;
+    area.addEventListener('input', () => {
+      t.text = area.value;
+      this.render();
+    });
+    area.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Escape' || (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey))) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        this.closeMenu();
+      }
+    });
+    this.menu.querySelector('[data-done]')!.addEventListener('click', () => this.closeMenu());
+    this.menu.querySelector('[data-del]')?.addEventListener('click', () => {
+      t.text = '';
+      this.closeMenu();
+    });
+    this.onMenuClose = () => {
+      if (!this.mol.texts.has(id)) return;
+      if (!t.text.trim()) {
+        this.mol.texts.delete(id);
+        this.hover = null;
+        this.commit();
+      } else if (t.text !== before || isNew) this.commit();
+      else this.render();
+    };
+    const focus = () => {
+      area.focus();
+      area.setSelectionRange(area.value.length, area.value.length);
+    };
+    focus();
+    window.setTimeout(focus, 0); // the press on the canvas may still move the focus
+  }
+
+  /** Atoms of the whole structures touched by the selection, or all atoms when nothing is selected. */
+  private describedAtoms(): number[] {
+    const sel = [...this.selection].filter((id) => this.mol.atoms.has(id));
+    if (!sel.length) return [...this.mol.atoms.keys()];
+    const set = new Set<number>();
+    for (const id of sel) if (!set.has(id)) for (const x of this.connected(id)) set.add(x);
+    return [...set];
+  }
+
+  /**
+   * The species a mass spectrum is simulated for: the selected atoms only (a fragment keeps the
+   * hydrogens its atoms have in the whole drawing), or the whole drawing when nothing or
+   * everything is selected. `scope` is 'fragment' when the selection cuts bonds. Null when
+   * nothing is drawn.
+   */
+  massSpectrumTarget(): { mol: Molecule; scope: 'fragment' | 'selection' | 'drawing'; structures: number } | null {
+    if (!this.mol.atoms.size) return null;
+    const part = this.selectedPart();
+    const mol = part?.fragment ?? this.mol;
+    let scope: 'fragment' | 'selection' | 'drawing' = 'drawing';
+    if (part) {
+      const keep = new Set(mol.atoms.keys());
+      const cut =
+        [...this.mol.bonds.values()].some((b) => keep.has(b.a) !== keep.has(b.b)) ||
+        [...this.mol.haptics.values()].some((h) => [h.metal, ...h.atoms].some((x) => keep.has(x) !== keep.has(h.metal)));
+      scope = cut ? 'fragment' : 'selection';
+    }
+    // Separate pieces within the simulated species.
+    const seen = new Set<number>();
+    let structures = 0;
+    for (const id of mol.atoms.keys()) {
+      if (seen.has(id)) continue;
+      structures++;
+      const stack = [id];
+      seen.add(id);
+      while (stack.length) {
+        const cur = stack.pop()!;
+        const next = [
+          ...mol.neighbors(cur).map((x) => x.id),
+          ...mol.hapticsOf(cur).flatMap((h) => [h.metal, ...h.atoms]),
+          ...[...mol.haptics.values()].filter((h) => h.metal === cur).flatMap((h) => h.atoms),
+        ];
+        for (const n of next) if (!seen.has(n)) (seen.add(n), stack.push(n));
+      }
+    }
+    return { mol, scope, structures };
+  }
+
+  /**
+   * Inserts the molecular formula and the molar mass as a text box centred below the selected
+   * structure (the whole connected parts of the selection), or below the whole drawing.
+   */
+  insertFormula(): void {
+    const ids = this.describedAtoms();
+    if (!ids.length) {
+      this.cb.onStatus?.('Nothing to describe · draw or select a structure first');
+      return;
+    }
+    const part = this.mol.subset(ids);
+    part.brackets.clear();
+    const f = formula(part);
+    const text = `${formulaMarkup(f.parts, f.charge)}\nM = ${f.mw.toFixed(2)} g/mol`;
+    const k = this.style.bondLength;
+    const b = bounds(part, this.style);
+    const t = this.mol.addText(0, (b.y + b.h) / k + 0.25, text);
+    const e = this.textExtent(t);
+    t.x = (b.x + b.w / 2) / k - (e.x2 - e.x1) / 2;
+    this.commit();
+    this.cb.onStatus?.('Formula and molar mass added · drag to move, right-click to edit');
+  }
+
+  /** Menu of a bracket pair: kind, superscript (charge) and subscript (n), delete. */
+  private bracketMenu(id: number): void {
+    const br = this.mol.brackets.get(id)!;
+    const kindBtn = (k: BracketKind, label: string, title: string) =>
+      `<button data-kind="${k}" class="${br.kind === k ? 'active' : ''}" title="${title}">${label}</button>`;
+    this.menu.innerHTML = `
+      <div class="row"><span>Brackets</span>${kindBtn('square', '[ ]', 'Ions, complexes')}${kindBtn('round', '( )', 'Repeating unit')}${kindBtn('curly', '{ }', 'Grouping')}</div>
+      <div class="row"><span>Superscript</span><input data-f="sup" value="${esc(br.sup ?? '')}" maxlength="20" placeholder="e.g. 2+, 3−, ‡" title="Charge or other text at the top right; markup _x and ^x allowed"/></div>
+      <div class="row"><span>Subscript</span><input data-f="sub" value="${esc(br.sub ?? '')}" maxlength="20" placeholder="e.g. n, 2" title="Number of repeating units or other text at the bottom right"/></div>
+      <div class="row"><button data-del>Delete brackets</button></div>`;
+    const apply = () => {
+      const sup = (this.menu.querySelector('[data-f=sup]') as HTMLInputElement).value.trim();
+      const sub = (this.menu.querySelector('[data-f=sub]') as HTMLInputElement).value.trim();
+      br.sup = sup ? sup.replace(/-/g, '−') : undefined;
+      br.sub = sub || undefined;
+      this.commit();
+    };
+    this.menu.querySelectorAll<HTMLButtonElement>('[data-kind]').forEach((btn) =>
+      btn.addEventListener('click', () => {
+        br.kind = btn.dataset.kind as BracketKind;
+        this.bracketKind = br.kind; // new brackets use the last kind picked
+        this.commit();
+        this.closeMenu();
+      }),
+    );
+    this.menu.querySelector('[data-del]')!.addEventListener('click', () => {
+      this.deleteItem({ type: 'bracket', id });
+      this.closeMenu();
+    });
+    this.menu.querySelectorAll<HTMLInputElement>('input').forEach((inp) => {
+      inp.addEventListener('change', apply);
+      inp.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter') {
+          apply();
+          this.closeMenu();
+        }
+      });
+    });
+    (this.menu.querySelector('[data-f=sup]') as HTMLInputElement).focus();
+  }
+
+  // ---------------------------------------------------------------- two-finger pan and zoom
+
+  /** A second finger turns whatever the first one started into pan + pinch zoom. */
+  private startPinch(): void {
+    window.clearTimeout(this.longPress?.timer);
+    this.longPress = null;
+    window.clearTimeout(this.rotateHold?.timer);
+    this.rotateHold = null;
+    const g = this.gesture;
+    // Undo what the first finger did so far: the two-finger gesture only changes the view.
+    if (g?.mode === 'drag' && g.moved) {
+      for (const id of g.atoms) {
+        const a = this.mol.atoms.get(id);
+        if (a && g.origin) [a.x, a.y] = [g.origin.x, g.origin.y];
+        else if (a) {
+          a.x -= g.last.x - g.start.x;
+          a.y -= g.last.y - g.start.y;
+        }
+      }
+    } else if (g?.mode === 'rotate') {
+      for (const [id, o] of g.orig) {
+        const a = this.mol.atoms.get(id);
+        if (a) [a.x, a.y] = [o.x, o.y];
+      }
+      this.cb.onStatus?.('');
+    } else if (g?.mode === 'erase' && g.changed) this.commit();
+    this.preview = null;
+    this.badge.hidden = true;
+    this.wheelEl.hidden = true;
+    const [a, b] = [...this.touches.values()];
+    const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    this.gesture = { mode: 'pinch', anchor: this.screenToModel(mid), dist0: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)), s0: this.view.s };
+    this.setHover(null);
+    this.render();
+  }
+
+  /** Keeps the model point that was under the fingers' midpoint under the new midpoint. */
+  private updatePinch(): void {
+    const g = this.gesture;
+    if (g?.mode !== 'pinch') return;
+    const [a, b] = [...this.touches.values()];
+    const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    const s = Math.max(8, Math.min(200, (g.s0 * Math.hypot(a.x - b.x, a.y - b.y)) / g.dist0));
+    const r = this.svg.getBoundingClientRect();
+    this.view = { s, ox: g.anchor.x - (mid.x - r.left) / s, oy: g.anchor.y - (mid.y - r.top) / s };
+    this.render();
+  }
+
+  private screenToModel(q: { x: number; y: number }): Point {
+    const r = this.svg.getBoundingClientRect();
+    return { x: this.view.ox + (q.x - r.left) / this.view.s, y: this.view.oy + (q.y - r.top) / this.view.s };
+  }
+
+  // ---------------------------------------------------------------- rotate the selection
+
+  private startRotate(pivot: Point): void {
+    this.rotateHold = null;
+    const g = this.gesture;
+    if (g?.mode !== 'drag' || g.moved) return;
+    window.clearTimeout(this.longPress?.timer);
+    this.longPress = null;
+    const orig = new Map<number, Point>();
+    for (const id of g.atoms) if (this.mol.atoms.has(id)) orig.set(id, { x: this.mol.atom(id).x, y: this.mol.atom(id).y });
+    this.gesture = { mode: 'rotate', pivot, orig, angle: 0, fine: 0 };
+    const r = this.svg.getBoundingClientRect();
+    const wrap = this.svg.parentElement!.getBoundingClientRect();
+    this.wheelEl.style.left = `${r.left - wrap.left + (pivot.x - this.view.ox) * this.view.s}px`;
+    this.wheelEl.style.top = `${r.top - wrap.top + (pivot.y - this.view.oy) * this.view.s}px`;
+    this.wheelEl.hidden = false;
+    this.drawWheel();
+    navigator.vibrate?.(10);
+  }
+
+  /** Angle from the pointer: clockwise from 12 o'clock; inside the inner ring it snaps to 15°. */
+  private updateRotate(p: Point): void {
+    const g = this.gesture;
+    if (g?.mode !== 'rotate') return;
+    const dx = p.x - g.pivot.x;
+    const dy = p.y - g.pivot.y;
+    const px = Math.hypot(dx, dy) * this.view.s;
+    if (px < ROTATE_DEAD_PX) return;
+    let a = (Math.atan2(dx, -dy) * 180) / Math.PI;
+    if (px < ROTATE_SNAP_PX) a = Math.round(a / ROTATE_STEP) * ROTATE_STEP;
+    g.angle = a;
+    if (px < ROTATE_SNAP_PX) g.fine = 0;
+    this.applyRotate();
+  }
+
+  private applyRotate(): void {
+    const g = this.gesture;
+    if (g?.mode !== 'rotate') return;
+    const t = ((g.angle + g.fine) * Math.PI) / 180;
+    const [c, s] = [Math.cos(t), Math.sin(t)];
+    for (const [id, o] of g.orig) {
+      const a = this.mol.atoms.get(id);
+      if (!a) continue;
+      const x = o.x - g.pivot.x;
+      const y = o.y - g.pivot.y;
+      a.x = g.pivot.x + x * c - y * s;
+      a.y = g.pivot.y + x * s + y * c;
+    }
+    this.drawWheel();
+    this.render();
+    let deg = Math.round((g.angle + g.fine) * 10) / 10;
+    deg = Math.round((((deg % 360) + 540) % 360 - 180) * 10) / 10;
+    this.cb.onStatus?.(`Rotate ${deg > 0 ? '+' : ''}${deg}° · inner ring snaps to ${ROTATE_STEP}°, outside free, mouse wheel ±1°`);
+  }
+
+  /** The pop-up wheel: inner snapping ring with 15° ticks, outer free ring, current angle. */
+  private drawWheel(): void {
+    const g = this.gesture;
+    const angle = g?.mode === 'rotate' ? g.angle + g.fine : 0;
+    const R = ROTATE_SNAP_PX;
+    const O = ROTATE_OUTER_PX;
+    const ticks: string[] = [];
+    for (let d = 0; d < 360; d += ROTATE_STEP) {
+      const t = (d * Math.PI) / 180;
+      const major = d % 90 === 0;
+      const r0 = R - (major ? 14 : 8);
+      ticks.push(`<line x1="${(Math.sin(t) * r0).toFixed(1)}" y1="${(-Math.cos(t) * r0).toFixed(1)}" x2="${(Math.sin(t) * R).toFixed(1)}" y2="${(-Math.cos(t) * R).toFixed(1)}" class="${major ? 'major' : ''}"/>`);
+    }
+    const t = (angle * Math.PI) / 180;
+    let deg = Math.round(angle * 10) / 10;
+    deg = Math.round((((deg % 360) + 540) % 360 - 180) * 10) / 10;
+    this.wheelEl.innerHTML = `<svg viewBox="${-O} ${-O} ${2 * O} ${2 * O}" width="${2 * O}" height="${2 * O}" aria-hidden="true">
+      <circle r="${O}" class="outer"/><circle r="${R}" class="inner"/>${ticks.join('')}
+      <line x1="0" y1="0" x2="${(Math.sin(t) * O).toFixed(1)}" y2="${(-Math.cos(t) * O).toFixed(1)}" class="hand"/>
+      <circle r="4" class="pivot"/>
+      <text x="0" y="${-O + 16}" text-anchor="middle">${deg > 0 ? '+' : ''}${deg}°</text></svg>`;
+  }
+
   /** Selects the atoms inside the rectangle (select tool) or the lasso path. */
   private finishSelection(pts: Point[], add: boolean): void {
-    if (!add) this.selection.clear();
+    if (!add) {
+      this.selection.clear();
+      this.textSelection.clear();
+    }
     const length = pts.reduce((s, q, i) => (i ? s + dist(pts[i - 1], q) : 0), 0);
     if (length >= 0.15) {
       const inside =
@@ -638,6 +1585,10 @@ export class Editor {
               return q.x >= Math.min(a.x, b.x) && q.x <= Math.max(a.x, b.x) && q.y >= Math.min(a.y, b.y) && q.y <= Math.max(a.y, b.y);
             };
       for (const a of this.mol.atoms.values()) if (inside(a)) this.selection.add(a.id);
+      for (const t of this.mol.texts.values()) {
+        const ex = this.textExtent(t);
+        if (inside({ x: (ex.x1 + ex.x2) / 2, y: (ex.y1 + ex.y2) / 2 })) this.textSelection.add(t.id);
+      }
     }
     this.renderOverlay();
     this.emitChange();
@@ -646,43 +1597,43 @@ export class Editor {
 
   selectAll(): void {
     this.selection = new Set(this.mol.atoms.keys());
+    this.textSelection = new Set(this.mol.texts.keys());
     this.renderOverlay();
     this.emitChange();
   }
 
   clearSelection(): void {
-    if (!this.selection.size) return;
+    if (!this.selection.size && !this.textSelection.size) return;
     this.selection.clear();
+    this.textSelection.clear();
     this.renderOverlay();
     this.emitChange();
   }
 
+  private alignBondTo(id: number, whole: boolean, turn: 0 | 1 | -1): void {
+    if (alignBond(this.mol, id, this.style.snapAngle, whole, turn)) this.commit();
+  }
+
   private onWheel(e: WheelEvent): void {
     e.preventDefault();
+    if (this.gesture?.mode === 'rotate') {
+      // Fine adjustment while rotating: one degree per wheel step.
+      this.gesture.fine += e.deltaY < 0 ? 1 : -1;
+      this.applyRotate();
+      return;
+    }
+    if (this.tool === 'align' && this.hover?.type === 'bond') {
+      // Align tool over a bond: each wheel step turns it to the next grid angle (shift: the whole structure).
+      const d = e.deltaY || e.deltaX; // shift + wheel scrolls sideways in some browsers
+      if (d) this.alignBondTo(this.hover.id, e.shiftKey, d > 0 ? 1 : -1);
+      return;
+    }
     const p = this.toModel(e);
     const factor = Math.exp(-e.deltaY * 0.0015);
     const s = Math.max(8, Math.min(200, this.view.s * factor));
     const r = this.svg.getBoundingClientRect();
     this.view = { s, ox: p.x - (e.clientX - r.left) / s, oy: p.y - (e.clientY - r.top) / s };
     this.render();
-  }
-
-  private fragmentOf(id: number): number[] {
-    const seen = new Set([id]);
-    const stack = [id];
-    while (stack.length) {
-      const cur = stack.pop()!;
-      const next = [
-        ...this.mol.neighbors(cur).map((a) => a.id),
-        ...this.mol.hapticsOf(cur).map((h) => h.metal),
-        ...[...this.mol.haptics.values()].filter((h) => h.metal === cur).flatMap((h) => h.atoms),
-      ];
-      for (const n of next) if (!seen.has(n)) {
-        seen.add(n);
-        stack.push(n);
-      }
-    }
-    return [...seen];
   }
 
   // ---------------------------------------------------------------- clicks
@@ -696,8 +1647,9 @@ export class Editor {
     if (this.tool !== 'draw') return;
     const t = this.template;
     if (t.kind === 'element') {
-      if (h?.type === 'atom') this.setElement(h.id, t.el);
-      else if (!h) this.mol.addAtom(t.el, p.x, p.y);
+      if (h?.type === 'atom') {
+        if (t.el !== 'C' || !this.toggleCarbonLabel(h.id)) this.setElement(h.id, t.el);
+      } else if (!h) this.mol.addAtom(t.el, p.x, p.y);
       if (!h || h.type === 'atom') this.cb.onElementUsed?.(t.el, false);
       this.commit();
       return;
@@ -773,8 +1725,21 @@ export class Editor {
     const a = this.mol.atom(id);
     a.el = el;
     a.abbr = undefined;
+    a.showLabel = undefined;
     a.hCount = undefined;
     if (a.isotope) a.isotope = undefined;
+  }
+
+  /**
+   * "C" on a carbon: a bare skeletal vertex gets its explicit label with hydrogens (CH3,
+   * CH2...), a labelled one goes back to the skeletal vertex. Returns false for other atoms.
+   */
+  private toggleCarbonLabel(id: number): boolean {
+    const a = this.mol.atom(id);
+    if (a.el !== 'C' || a.abbr || a.charge || a.isotope || a.hCount !== undefined) return false;
+    if (!this.mol.bondsOf(id).length && !this.mol.hapticsOf(id).length) return false;
+    a.showLabel = a.showLabel ? undefined : true;
+    return true;
   }
 
   /** Sets an element symbol or a group abbreviation (the atom becomes the group's attachment atom). */
@@ -797,12 +1762,52 @@ export class Editor {
   private deleteItem(h: NonNullable<Hover>): void {
     if (h.type === 'atom') this.mol.removeAtom(h.id);
     else if (h.type === 'bond') removeBondTidy(this.mol, h.id);
-    else this.mol.removeHaptic(h.id);
+    else if (h.type === 'bracket') this.mol.brackets.delete(h.id);
+    else if (h.type === 'text') this.mol.texts.delete(h.id);
+    else if (h.type === 'partial') {
+      const a = this.mol.atoms.get(h.id);
+      if (a) [a.partial, a.partialAngle] = [undefined, undefined];
+    } else this.mol.removeHaptic(h.id);
     this.hover = null;
     this.commit();
   }
 
   // ---------------------------------------------------------------- keyboard
+
+  /**
+   * Arrow keys move the selection by a twentieth of a bond length. A single selected atom with
+   * shift swings around its bond to the next angle-grid direction (the bond snaps); a larger
+   * selection with shift moves ten times as far.
+   */
+  private nudge(dir: Point, shift: boolean): void {
+    const atoms = [...this.selection].filter((id) => this.mol.atoms.has(id));
+    const STEP = 0.05;
+    if (shift && atoms.length === 1 && !this.textSelection.size && this.mol.neighbors(atoms[0]).length) {
+      const a = this.mol.atom(atoms[0]);
+      const q =
+        swingOnBondGrid(this.mol, a.id, dir, this.style.snapAngle) ??
+        snapToBondGrid(this.mol, a.id, { x: a.x + dir.x * STEP * 2, y: a.y + dir.y * STEP * 2 }, this.style.snapAngle);
+      [a.x, a.y] = [q.x, q.y];
+      this.commit();
+      return;
+    }
+    const k = shift ? STEP * 10 : STEP;
+    const [dx, dy] = [dir.x * k, dir.y * k];
+    for (const id of atoms) {
+      const a = this.mol.atom(id);
+      a.x += dx;
+      a.y += dy;
+    }
+    for (const id of this.bracketsOfSelection()) {
+      const br = this.mol.brackets.get(id)!;
+      [br.x1, br.x2, br.y1, br.y2] = [br.x1 + dx, br.x2 + dx, br.y1 + dy, br.y2 + dy];
+    }
+    for (const id of this.textSelection) {
+      const t = this.mol.texts.get(id);
+      if (t) [t.x, t.y] = [t.x + dx, t.y + dy];
+    }
+    this.commit();
+  }
 
   private onKey(e: KeyboardEvent): void {
     const target = e.target as HTMLElement;
@@ -811,6 +1816,9 @@ export class Editor {
     if (mod) {
       const k = e.key.toLowerCase();
       if (k === 'a') this.selectAll();
+      else if (k === 'c') this.copy();
+      else if (k === 'x') this.cut();
+      else if (k === 'v') this.paste(this.pointer ?? undefined);
       else if (k === 'z' && !e.shiftKey) this.undo();
       else if (k === 'y' || (k === 'z' && e.shiftKey)) this.redo();
       else return;
@@ -818,16 +1826,31 @@ export class Editor {
       return;
     }
     if (e.altKey) return;
+    if (e.shiftKey && e.key.toLowerCase() === 'c') {
+      e.preventDefault();
+      void this.clean();
+      return;
+    }
     if (e.key === 'Escape') {
       this.closeMenu();
       this.keys.reset();
       this.clearSelection();
       return;
     }
+    if (e.key.startsWith('Arrow') && (this.selection.size || this.textSelection.size)) {
+      const dir = { ArrowLeft: { x: -1, y: 0 }, ArrowRight: { x: 1, y: 0 }, ArrowUp: { x: 0, y: -1 }, ArrowDown: { x: 0, y: 1 } }[e.key];
+      if (dir) {
+        e.preventDefault();
+        this.nudge(dir, e.shiftKey);
+        return;
+      }
+    }
     const h = this.hover;
-    if ((e.key === 'Delete' || e.key === 'Backspace') && this.selection.size) {
+    if ((e.key === 'Delete' || e.key === 'Backspace') && (this.selection.size || this.textSelection.size)) {
       for (const id of this.selection) if (this.mol.atoms.has(id)) this.mol.removeAtom(id);
+      for (const id of this.textSelection) this.mol.texts.delete(id);
       this.selection.clear();
+      this.textSelection.clear();
       this.hover = null;
       this.commit();
       e.preventDefault();
@@ -858,7 +1881,7 @@ export class Editor {
       this.commit();
       return;
     }
-    if (h?.type === 'haptic') return;
+    if (h?.type === 'haptic' || h?.type === 'bracket' || h?.type === 'text') return;
     if (h?.type === 'atom' && (e.key === '+' || e.key === '=' || e.key === '-' || e.key === '0')) {
       const a = this.mol.atom(h.id);
       a.charge = e.key === '0' ? 0 : a.charge + (e.key === '-' ? -1 : 1);
@@ -882,7 +1905,7 @@ export class Editor {
       this.setLabel(this.keyTarget, res.label, res.abbr);
       used(this.lastKeyWasElement);
     } else if (h?.type === 'atom') {
-      this.setLabel(h.id, res.label, res.abbr);
+      if (res.label !== 'C' || res.abbr || !this.toggleCarbonLabel(h.id)) this.setLabel(h.id, res.label, res.abbr);
       used(false);
       this.keyTarget = h.id;
     } else {
@@ -916,14 +1939,55 @@ export class Editor {
 
   private openMenuAt(p: Point, clientX: number, clientY: number): void {
     const h = this.hitTest(p);
-    if (!h) return this.closeMenu();
+    const ring = h ? null : this.aromaticRingAt(p);
+    if (!h && !ring) return this.closeMenu();
     const wrap = this.svg.parentElement!.getBoundingClientRect();
     this.menu.style.left = `${Math.min(clientX - wrap.left + 4, wrap.width - 260)}px`;
     this.menu.style.top = `${clientY - wrap.top + 4}px`;
     this.menu.hidden = false;
-    if (h.type === 'atom') this.atomMenu(h.id);
+    if (!h) this.ringMenu(ring!);
+    else if (h.type === 'bracket') this.bracketMenu(h.id);
+    else if (h.type === 'text') this.textMenu(h.id);
+    else if (h.type === 'atom' || h.type === 'partial') this.atomMenu(h.id);
     else if (h.type === 'bond') this.bondMenu(h.id);
     else this.hapticMenu(h.id);
+  }
+
+  /** The smallest aromatic ring whose inside contains p (for the ring's context menu). */
+  private aromaticRingAt(p: Point): number[] | null {
+    let best: number[] | null = null;
+    for (const ring of aromaticRings(this.mol)) {
+      if (pointInPolygon(p, ring.map((id) => this.mol.atom(id))) && (!best || ring.length < best.length)) best = ring;
+    }
+    return best;
+  }
+
+  /** Buttons for the aromatic circle of a ring: as the global option, always on, always off. */
+  private ringCircleRow(ring: number[]): string {
+    const cur = ringCircleOverride(this.mol, ring);
+    const k = cur === undefined ? 'auto' : cur ? 'on' : 'off';
+    const b = (v: string, l: string, t: string) => `<button data-aro="${v}" class="${k === v ? 'active' : ''}" title="${t}">${l}</button>`;
+    return `<div class="row"><span>Aromatic circle</span>${b('auto', 'auto', 'As the global "Aromatic circles" option')}${b('on', 'on', 'Always draw the circle in this ring')}${b('off', 'off', 'Always draw the double bonds in this ring')}</div>`;
+  }
+
+  private bindRingCircle(ring: number[]): void {
+    this.menu.querySelectorAll<HTMLButtonElement>('[data-aro]').forEach((btn) =>
+      btn.addEventListener('click', () => {
+        const v = btn.dataset.aro === 'auto' ? undefined : btn.dataset.aro === 'on';
+        ring.forEach((id, i) => {
+          const bond = this.mol.bondBetween(id, ring[(i + 1) % ring.length]);
+          if (bond) bond.aroCircle = v;
+        });
+        this.commit();
+        this.closeMenu();
+      }),
+    );
+  }
+
+  /** Menu opened inside an aromatic ring. */
+  private ringMenu(ring: number[]): void {
+    this.menu.innerHTML = this.ringCircleRow(ring);
+    this.bindRingCircle(ring);
   }
 
   /** Menu of an η^n bond: which atoms it binds, conversion to single bonds, delete. */
@@ -932,8 +1996,18 @@ export class Editor {
     const metal = this.mol.atom(hp.metal);
     this.menu.innerHTML =
       `<div class="row"><span>η<sup>${hp.atoms.length}</sup> bond</span><b>${metal.el} → ${hp.atoms.length} atoms</b></div>` +
+      (hapticRing(this.mol, hp)
+        ? `<div class="row"><span>View</span><button data-persp="0" class="${isPerspective(this.mol, hp) ? '' : 'active'}" title="Flat ring facing the metal with an edge">flat</button><button data-persp="1" class="${isPerspective(this.mol, hp) ? 'active' : ''}" title="Ring seen slightly from above, front edge bold (sandwich view)">perspective</button></div>`
+        : '') +
       `<div class="row"><button data-split title="Replace by ${hp.atoms.length} single bonds from the metal (σ bonds)">Split into single bonds</button></div>` +
       `<div class="row"><button data-del>Delete η bond</button></div>`;
+    for (const b of this.menu.querySelectorAll<HTMLButtonElement>('[data-persp]')) {
+      b.addEventListener('click', () => {
+        setPerspective(this.mol, hp, b.dataset.persp === '1');
+        this.commit();
+        this.hapticMenu(id);
+      });
+    }
     this.menu.querySelector('[data-split]')!.addEventListener('click', () => {
       this.mol.haptics.delete(id);
       for (const a of hp.atoms) this.mol.addBond(hp.metal, a);
@@ -950,14 +2024,27 @@ export class Editor {
   closeMenu(): void {
     this.menu.hidden = true;
     this.menu.innerHTML = '';
+    const done = this.onMenuClose;
+    this.onMenuClose = null;
+    done?.();
   }
+
+  /** Formal (circled) or ionic (plain) charge, or automatic. */
+  private chargeKindRow(a: Atom): string {
+    const auto = chargeKind(this.mol, { ...a, chargeKind: undefined });
+    const opt = (v: string, label: string, title: string) =>
+      `<button data-ck="${v}" class="${(a.chargeKind ?? '') === v ? 'active' : ''}" title="${title}">${label}</button>`;
+    return `<div class="row"><span>Charge type</span>${opt('', `auto: ${auto}`, 'Formal charge (circled) in a neutral bonded structure, ionic charge (plain) otherwise')}${opt('formal', 'formal', 'Formal charge: drawn circled (⊕ ⊖)')}${opt('ionic', 'ionic', 'Ionic charge: drawn plain (+ −)')}</div>`;
+  }
+
 
   private atomMenu(id: number): void {
     const a = this.mol.atom(id);
     this.menu.innerHTML = `
-      <div class="row"><span>Label</span><input data-f="el" value="${a.abbr ?? a.el}" maxlength="6" title="Element symbol or group abbreviation (OMe, Ph, Boc...)"/></div>
+      <div class="row"><span>Label</span><input data-f="el" value="${esc(a.abbr ?? a.el)}" maxlength="40" title="Element symbol, group abbreviation (OMe, Ph, Boc...) or any text (R, X, Nu...)"/></div>
       <div class="row"><span>Charge</span><button data-c="-1">−</button><b data-f="charge">${a.charge > 0 ? '+' : ''}${a.charge}</b><button data-c="1">+</button></div>
-      <div class="row"><span>Partial</span><button data-p="δ+">δ+</button><button data-p="δ−">δ−</button><button data-p="">none</button></div>
+      ${a.charge ? this.chargeKindRow(a) : ''}
+      <div class="row"><span>Partial</span><button data-p="δ+" class="${a.partial === 'δ+' ? 'active' : ''}">δ+</button><button data-p="δ−" class="${a.partial === 'δ−' ? 'active' : ''}">δ−</button><button data-p="">none</button>${a.partial && a.partialAngle !== undefined ? '<button data-p-auto title="Back to the freest spot around the atom">auto place</button>' : ''}</div>
       <div class="row"><span>Radical</span>${(
         [
           ['0', 'none'],
@@ -980,18 +2067,28 @@ export class Editor {
         })
         .join('')}</div>
       <div class="row"><span>Isotope</span><input data-f="iso" type="number" min="1" max="300" placeholder="natural" value="${a.isotope ?? ''}"/></div>
-      <div class="row"><span>H count</span><input data-f="h" type="number" min="0" max="4" placeholder="auto" value="${a.hCount ?? ''}"/></div>
-      ${this.settings.colors === 'jmol' ? `<div class="row"><span>Colored bond</span>${coloringButtons(a.colorBonds ?? 'no', false)}</div>` : ''}
+      <div class="row"><span>H count</span><input data-f="h" type="number" min="0" max="4" placeholder="auto" value="${a.hCount ?? ''}"/>${
+        this.settings.colors === 'jmol'
+          ? `<button data-colh class="${a.colorH ? 'active' : ''}" title="Draw the attached H in the element colour too">coloured</button>`
+          : ''
+      }</div>
+      ${hasLabel(this.mol, a) ? this.highlightRow(a) : ''}
+      ${this.settings.colors === 'jmol' && !isBlack(elementColor(a.el, 'jmol')) ? `<div class="row"><span>Colored bond</span>${coloringButtons(a.colorBonds ?? this.settings.bondColoring ?? 'no', elementColor(a.el, 'jmol'), esc(a.el))}</div>` : ''}
       <div class="row"><button data-del>Delete atom</button></div>`;
     const apply = () => {
       const el = (this.menu.querySelector('[data-f=el]') as HTMLInputElement).value.trim();
-      const norm = el.charAt(0).toUpperCase() + el.slice(1).toLowerCase();
-      const group = isElementSymbol(el) || isElementSymbol(norm) ? undefined : findAbbreviation(el);
+      // Case carries meaning (CO is carbon monoxide, Co cobalt): only an all-lowercase entry
+      // ("cl", "co") is read as the element with that symbol.
+      const norm = el === el.toLowerCase() ? el.charAt(0).toUpperCase() + el.slice(1) : el;
+      const group = isElementSymbol(norm) ? undefined : findAbbreviation(el);
       if (group) {
         if (group.label !== a.abbr) this.setLabel(id, group.label, true);
       } else if (isElementSymbol(norm) && (norm !== a.el || a.abbr)) {
         this.setElement(id, norm);
         this.cb.onElementUsed?.(norm, false);
+      } else if (el && !isElementSymbol(norm) && (el !== a.el || a.abbr)) {
+        // Any other text becomes a free label (a pseudo-atom without hydrogens).
+        this.setElement(id, el);
       }
       const iso = (this.menu.querySelector('[data-f=iso]') as HTMLInputElement).value;
       a.isotope = iso ? Number(iso) : undefined;
@@ -1014,15 +2111,53 @@ export class Editor {
         this.closeMenu();
       }),
     );
-    this.menu.querySelectorAll<HTMLButtonElement>('[data-col]').forEach((btn) =>
+    this.menu.querySelector('[data-hl-toggle]')?.addEventListener('click', () => {
+      a.highlight = a.highlight ? undefined : defaultHighlight(a.el);
+      this.commit();
+      this.closeMenu();
+    });
+    this.menu.querySelectorAll<HTMLButtonElement>('[data-hl-part]').forEach((btn) =>
       btn.addEventListener('click', () => {
-        const v = btn.dataset.col as BondColoring;
-        a.colorBonds = v === 'no' ? undefined : v;
+        a.highlightPart = btn.dataset.hlPart === 'head' ? 'head' : undefined;
+        this.commit();
+        this.atomMenu(a.id);
+      }),
+    );
+    const pick = this.menu.querySelector<HTMLInputElement>('[data-hl-pick]');
+    pick?.addEventListener('input', () => {
+      a.highlight = pick.value; // live preview while choosing
+      this.render();
+    });
+    pick?.addEventListener('change', () => {
+      a.highlight = pick.value;
+      this.commit();
+    });
+    this.menu.querySelectorAll<HTMLButtonElement>('[data-hl]').forEach((btn) =>
+      btn.addEventListener('click', () => {
+        a.highlight = btn.dataset.hl;
         this.commit();
         this.closeMenu();
       }),
     );
-    this.menu.querySelectorAll<HTMLInputElement>('input').forEach((inp) => {
+    this.menu.querySelector('[data-p-auto]')?.addEventListener('click', () => {
+      a.partialAngle = undefined;
+      this.commit();
+      this.closeMenu();
+    });
+    this.menu.querySelector('[data-colh]')?.addEventListener('click', () => {
+      a.colorH = a.colorH ? undefined : true;
+      this.commit();
+      this.closeMenu();
+    });
+    this.menu.querySelectorAll<HTMLButtonElement>('[data-col]').forEach((btn) =>
+      btn.addEventListener('click', () => {
+        const v = btn.dataset.col as BondColoring;
+        a.colorBonds = v === (this.settings.bondColoring ?? 'no') ? undefined : v;
+        this.commit();
+        this.closeMenu();
+      }),
+    );
+    this.menu.querySelectorAll<HTMLInputElement>('input[data-f]').forEach((inp) => {
       inp.addEventListener('change', apply);
       inp.addEventListener('keydown', (ev) => {
         if (ev.key === 'Enter') {
@@ -1034,6 +2169,13 @@ export class Editor {
     this.menu.querySelectorAll<HTMLButtonElement>('[data-c]').forEach((btn) =>
       btn.addEventListener('click', () => {
         a.charge += Number(btn.dataset.c);
+        this.commit();
+        this.atomMenu(id);
+      }),
+    );
+    this.menu.querySelectorAll<HTMLButtonElement>('[data-ck]').forEach((btn) =>
+      btn.addEventListener('click', () => {
+        a.chargeKind = (btn.dataset.ck || undefined) as Atom['chargeKind'];
         this.commit();
         this.atomMenu(id);
       }),
@@ -1052,6 +2194,11 @@ export class Editor {
   }
 
   private bondMenu(id: number): void {
+    const bd = this.mol.bonds.get(id)!;
+    const bondRing =
+      aromaticRings(this.mol)
+        .filter((r) => r.some((x, i) => (x === bd.a && r[(i + 1) % r.length] === bd.b) || (x === bd.b && r[(i + 1) % r.length] === bd.a)))
+        .sort((x, y) => x.length - y.length)[0] ?? null;
     const items: [string, string][] = [
       ['single', 'Single'],
       ['double', 'Double'],
@@ -1059,16 +2206,29 @@ export class Editor {
       ['wedge', 'Wedge'],
       ['hash', 'Hashed wedge'],
       ['bold', 'Bold'],
-      ['dative', 'Dative →'],
+      ['dative', 'Dative (donor → acceptor)'],
       ['dashed', 'Dashed'],
       ['dotted', 'Dotted'],
     ];
+    // The same pictograms as the bond buttons of the tool bar; the current type is marked.
+    const current: BondTool =
+      bd.kind !== 'covalent' ? (bd.kind as BondTool) : bd.stereo === 'wedge' || bd.stereo === 'hash' || bd.stereo === 'bold' ? bd.stereo : bd.order === 3 ? 'triple' : bd.order === 2 ? 'double' : 'single';
+    const icon = (k: string, l: string) => document.querySelector(`[data-bond="${k}"]`)?.innerHTML ?? esc(l);
+    const own = this.bondOwnColorControls(bd);
     this.menu.innerHTML =
-      `<div class="row" style="flex-wrap:wrap">${items.map(([k, l]) => `<button data-b="${k}">${l}</button>`).join('')}</div>` +
-      `<div class="row"><button data-flip>Flip direction</button><button data-del>Delete bond</button></div>` +
-      (this.settings.colors === 'jmol'
-        ? `<div class="row"><span>Colored bond</span>${coloringButtons(this.mol.bonds.get(id)!.colored ?? 'auto', true)}</div>`
-        : '');
+      `<div class="bond-menu"><div class="bond-menu-main">` +
+      `<div class="grid bond-menu-grid">${items.map(([k, l]) => `<button data-b="${k}" title="${esc(l)}" aria-label="${esc(l)}" class="${k === current ? 'active' : ''}">${icon(k, l)}</button>`).join('')}</div>` +
+      `<div class="row"><button data-flip class="icon-only" title="Flip direction" aria-label="Flip direction">${FLIP_ICON}</button><button data-del class="icon-only" title="Delete bond" aria-label="Delete bond">${DELETE_BOND_ICON}</button>${own.button}</div>${own.submenu}</div>` +
+      // Colours to the right of the bond buttons. Both ends black (e.g. C–C): every colour option
+      // would look the same, so no colour column (the menu is narrower then), unless the bond has
+      // a colour of its own (the column then resets it).
+      ((bd.color || (this.settings.colors === 'jmol' && !(isBlack(elementColor(this.mol.atom(bd.a).el, 'jmol')) && isBlack(elementColor(this.mol.atom(bd.b).el, 'jmol')))))
+        ? `<div class="bond-menu-colours"><span>Colours</span><div class="grid">${this.bondColorButtons(bd)}</div></div>`
+        : '') +
+      `</div>` +
+      this.bondHighlightRow(bd) +
+      (bondRing ? this.ringCircleRow(bondRing) : '');
+    if (bondRing) this.bindRingCircle(bondRing);
     this.menu.querySelectorAll<HTMLButtonElement>('[data-b]').forEach((btn) =>
       btn.addEventListener('click', () => {
         applyBondTool(this.mol.bonds.get(id)!, btn.dataset.b as BondTool);
@@ -1076,10 +2236,56 @@ export class Editor {
         this.closeMenu();
       }),
     );
+    this.menu.querySelector('[data-bhl-toggle]')?.addEventListener('click', () => {
+      bd.highlight = bd.highlight ? undefined : BOND_HIGHLIGHT;
+      this.commit();
+      this.closeMenu();
+    });
+    const hlPick = this.menu.querySelector<HTMLInputElement>('[data-bhl-pick]');
+    hlPick?.addEventListener('input', () => {
+      bd.highlight = hlPick.value; // live preview while choosing
+      this.render();
+    });
+    hlPick?.addEventListener('change', () => {
+      bd.highlight = hlPick.value;
+      this.commit();
+    });
+    this.menu.querySelectorAll<HTMLButtonElement>('[data-bhl]').forEach((btn) =>
+      btn.addEventListener('click', () => {
+        bd.highlight = btn.dataset.bhl;
+        this.commit();
+        this.closeMenu();
+      }),
+    );
+    // Colour of its own: colour wheel (picker), colours already used for bonds, reset.
+    const sub = this.menu.querySelector<HTMLElement>('.bond-color-sub');
+    const subBtn = this.menu.querySelector<HTMLButtonElement>('[data-bond-color-menu]');
+    subBtn?.addEventListener('click', () => {
+      sub!.hidden = !sub!.hidden;
+      subBtn.setAttribute('aria-expanded', String(!sub!.hidden));
+    });
+    const picker = this.menu.querySelector<HTMLInputElement>('[data-bond-color]');
+    picker?.addEventListener('input', () => {
+      this.mol.bonds.get(id)!.color = picker.value; // live preview while choosing
+      this.render();
+    });
+    picker?.addEventListener('change', () => {
+      this.mol.bonds.get(id)!.color = picker.value;
+      this.commit();
+    });
+    this.menu.querySelectorAll<HTMLButtonElement>('[data-bond-swatch]').forEach((btn) =>
+      btn.addEventListener('click', () => {
+        this.mol.bonds.get(id)!.color = btn.dataset.bondSwatch;
+        this.commit();
+        this.closeMenu();
+      }),
+    );
     this.menu.querySelectorAll<HTMLButtonElement>('[data-col]').forEach((btn) =>
       btn.addEventListener('click', () => {
         const b = this.mol.bonds.get(id)!;
+        b.color = undefined; // a colour setting replaces a colour of its own
         b.colored = btn.dataset.col === 'auto' ? undefined : (btn.dataset.col as BondColoring);
+        b.colorFrom = btn.dataset.from ? Number(btn.dataset.from) : undefined;
         this.commit();
         this.closeMenu();
       }),

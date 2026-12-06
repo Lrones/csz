@@ -1,4 +1,5 @@
 import { allowedValences, element, isMetal } from '../model/elements';
+import { formatOxidationStates, oxidationStates } from '../model/oxidation-states';
 import { CELLS, ELEMENT_NAMES, placement, type Category } from './periodic';
 
 const LABELS: Record<Category, string> = {
@@ -222,13 +223,15 @@ export class PeriodicPicker {
     const info = element(symbol);
     const pl = placement(c.number);
     const valences = allowedValences(symbol, 0);
+    const ox = oxidationStates(symbol);
     const mono = info ? `${info.monoisotopic.toFixed(4)} (<sup>${Math.round(info.monoisotopic)}</sup>${symbol})` : '–';
     const where = `period ${pl.period}${pl.group ? `, group ${pl.group}` : ''}, ${pl.block}-block`;
     this.info.innerHTML =
-      `<div class="title"><span class="name">${ELEMENT_NAMES[c.number - 1]}</span><b style="color:${this.colors.get(symbol)}">${c.symbol}</b></div>` +
+      `<div class="title"><b style="color:${this.colors.get(symbol)}">${c.symbol}</b><span class="name">${ELEMENT_NAMES[c.number - 1]}</span></div>` +
       `<div>Z = ${c.number} · ${LABELS[c.category]}${isMetal(symbol) ? ' (metal)' : ''}</div>` +
       `<div>Atomic weight ${c.weight.toFixed(3)} · ${where}</div>` +
       `<div>Most abundant isotope ${mono}</div>` +
+      `${ox.length ? `<div>Common oxidation states ${formatOxidationStates(ox)}</div>` : ''}` +
       `${valences ? `<div>Usual valence ${valences.join(', ')}</div>` : ''}`;
   }
 

@@ -1,5 +1,6 @@
 import { addRing } from './editor/sketch';
 import { Molecule } from './model/molecule';
+import { setPerspective } from './model/perspective';
 
 /** Example structures. Haptic complexes are built directly because SMILES cannot express η bonds. */
 export const SMILES_EXAMPLES: Record<string, string> = {
@@ -13,14 +14,13 @@ export const SMILES_EXAMPLES: Record<string, string> = {
   glucose: 'OC[C@H]1O[C@@H](O)[C@H](O)[C@@H](O)[C@@H]1O',
 };
 
+/** Ferrocene with both Cp rings in perspective (eclipsed, front edges bold), as in textbooks. */
 export function ferrocene(): Molecule {
   const m = new Molecule();
   const fe = m.addAtom('Fe', 0, 0);
-  for (const y of [-1.55, 1.55]) {
+  for (const y of [-1.45, 1.45]) {
     const ring = addRing(m, 5, { center: { x: 0, y } });
-    // Both rings face the iron with an edge, so the η line does not run through a ring atom.
-    if (y > 0) for (const a of ring) a.y = 2 * y - a.y;
-    m.addHaptic(fe.id, ring.map((a) => a.id));
+    setPerspective(m, m.addHaptic(fe.id, ring.map((a) => a.id)), true);
   }
   return m;
 }

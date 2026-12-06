@@ -55,6 +55,7 @@ export const HOTKEYS: HotkeyGroup[] = [
       { keys: ['Circle in ring'], action: 'Aromatic ring' },
       { keys: ['3', '…', '9'], action: 'Hover a ring button: ring size (1 0 … 1 2 for larger rings; mouse wheel steps it)' },
       { keys: ['Metal → ring'], action: 'η bond' },
+      { keys: ['Right-click η bond'], action: 'Ring view: flat or perspective (sandwich, front edge bold)' },
       { keys: ['Click atom'], action: 'New bond in the free direction' },
       { keys: ['Click bond'], action: 'Cycle single → double → triple' },
       { keys: ['Click wedge / hash'], action: 'Flip its direction (style stays)' },

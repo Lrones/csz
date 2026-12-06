@@ -115,7 +115,8 @@ describe('η rings without aromatic circles', () => {
   it('keeps the circle and one line per ring when circles are on', () => {
     const svg = render(ferrocene());
     expect(count(svg, /stroke-dasharray/g)).toBe(0);
-    expect(count(svg, /<circle/g)).toBe(2);
+    // Perspective rings: the circles appear as ellipses.
+    expect(count(svg, /<ellipse/g)).toBe(2);
   });
   it('charge-separated: Fe2+ and two cyclopentadienide rings with two C=C each', () => {
     const m = ferrocene();

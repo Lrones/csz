@@ -1,5 +1,6 @@
 import { defineConfig, type Plugin } from 'vite';
 import { viteSingleFile } from 'vite-plugin-singlefile';
+import pkg from './package.json' with { type: 'json' };
 
 /**
  * Content Security Policy for production builds. connect-src allows only the two structure
@@ -32,6 +33,7 @@ export default defineConfig(({ mode }) => {
   const single = mode === 'single';
   return {
     base: './',
+    define: { __APP_VERSION__: JSON.stringify(pkg.version) },
     plugins: [csp(single), ...(single ? [viteSingleFile({ removeViteModuleLoader: true })] : [])],
     build: {
       outDir: single ? 'dist-single' : 'dist',

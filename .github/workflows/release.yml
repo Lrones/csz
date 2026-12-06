@@ -1,0 +1,35 @@
+name: Release
+
+# Pushing a version tag (e.g. v0.1.0-beta.1) builds the single-file app and publishes it as a GitHub release.
+# Tags with a hyphen (beta, rc) become pre-releases.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - name: Check that the tag matches package.json
+        run: test "v$(node -p 'require("./package.json").version')" = "$GITHUB_REF_NAME"
+      - run: npm run build:single
+      - run: cp dist-single/index.html "csz-$GITHUB_REF_NAME.html"
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          prerelease=""
+          case "$GITHUB_REF_NAME" in *-*) prerelease="--prerelease" ;; esac
+          gh release create "$GITHUB_REF_NAME" "csz-$GITHUB_REF_NAME.html" $prerelease \
+            --title "CSZ $GITHUB_REF_NAME" --notes-file docs/release-notes.md

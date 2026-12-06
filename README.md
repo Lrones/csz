@@ -9,13 +9,14 @@
 
 Focus: organic, organometallic and coordination chemistry; single molecules and reaction schemes with mechanism arrows.
 
-> **Status:** prototype M0 (freehand drawing, element keys, metal complexes, chemistry core = RDKit.js).
-> See [docs/prototype-m0.md](docs/prototype-m0.md).
+> **Status:** public beta (`0.1.0-beta`). Chemistry core = RDKit.js; see [docs/prototype-m0.md](docs/prototype-m0.md).
 
-## Try the prototype
+## Try the beta
 
-- **Without installing anything:** download `csz-prototype` from the latest CI run (GitHub → Actions → CI → Artifacts),
-  unzip and open `index.html` in Chrome, Edge or Firefox. It is one self-contained file and works offline.
+- **In the browser:** https://lrones.github.io/csz/ (latest beta).
+- **Offline:** download `csz-<version>.html` from the [latest release](https://github.com/Lrones/csz/releases)
+  and open it in Chrome, Edge, Firefox or Safari. It is one self-contained file and works offline.
+  Read the [notes for testers](docs/beta-testing.md) for a quick tour and how to give feedback.
 - **From source** (Node.js 22+):
 
   ```sh

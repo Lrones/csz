@@ -1322,17 +1322,41 @@ export class Editor {
     window.setTimeout(focus, 0); // the press on the canvas may still move the focus
   }
 
+  /** Atoms of the whole structures touched by the selection, or all atoms when nothing is selected. */
+  private describedAtoms(): number[] {
+    const sel = [...this.selection].filter((id) => this.mol.atoms.has(id));
+    if (!sel.length) return [...this.mol.atoms.keys()];
+    const set = new Set<number>();
+    for (const id of sel) if (!set.has(id)) for (const x of this.connected(id)) set.add(x);
+    return [...set];
+  }
+
+  /**
+   * The species a mass spectrum is simulated for: the whole structures touched by the
+   * selection, or the whole drawing. Null when there is nothing drawn.
+   */
+  massSpectrumTarget(): { mol: Molecule; scope: 'selection' | 'drawing'; structures: number } | null {
+    const ids = this.describedAtoms();
+    if (!ids.length) return null;
+    const all = ids.length === this.mol.atoms.size;
+    const mol = all ? this.mol : this.mol.subset(ids);
+    const scope = [...this.selection].some((id) => this.mol.atoms.has(id)) && !all ? 'selection' : 'drawing';
+    const seen = new Set<number>();
+    let structures = 0;
+    for (const id of ids) {
+      if (seen.has(id)) continue;
+      structures++;
+      for (const x of this.connected(id)) seen.add(x);
+    }
+    return { mol, scope, structures };
+  }
+
   /**
    * Inserts the molecular formula and the molar mass as a text box centred below the selected
    * structure (the whole connected parts of the selection), or below the whole drawing.
    */
   insertFormula(): void {
-    let ids: number[];
-    if (this.selection.size) {
-      const set = new Set<number>();
-      for (const id of this.selection) if (!set.has(id)) for (const x of this.connected(id)) set.add(x);
-      ids = [...set];
-    } else ids = [...this.mol.atoms.keys()];
+    const ids = this.describedAtoms();
     if (!ids.length) {
       this.cb.onStatus?.('Nothing to describe · draw or select a structure first');
       return;

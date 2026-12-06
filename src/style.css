@@ -1168,3 +1168,175 @@ section.collapsed > :not(h3) {
   grid-column: 1 / -1;
   font-size: 11px;
 }
+
+/* Simulated HRMS panel: floats over the canvas, a bottom sheet on narrow screens. */
+.ms-panel {
+  position: absolute;
+  z-index: 12;
+  top: 10px;
+  right: 10px;
+  width: min(420px, calc(100% - 20px));
+  max-height: calc(100% - 20px);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 6px 24px rgb(0 0 0 / 14%);
+  padding: 8px 10px;
+  font-size: 13px;
+}
+.ms-panel[hidden] {
+  display: none;
+}
+.ms-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: move;
+  touch-action: none;
+  user-select: none;
+}
+.ms-scope {
+  color: var(--muted);
+  font-size: 12px;
+  flex: 1;
+}
+.ms-close {
+  border: none;
+  background: none;
+  font-size: 18px;
+  line-height: 1;
+  padding: 2px 6px;
+  cursor: pointer;
+}
+.ms-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+}
+.ms-controls select {
+  max-width: 190px;
+}
+.ms-summary dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 1px 10px;
+  margin: 3px 0 0;
+  font-size: 12px;
+}
+.ms-summary dt {
+  color: var(--muted);
+}
+.ms-summary dd {
+  margin: 0;
+  font-family: ui-monospace, Consolas, monospace;
+}
+.ms-ion {
+  font-weight: 600;
+  margin-right: 6px;
+}
+.ms-error {
+  color: #b42318;
+}
+.ms-plot-wrap {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.ms-plot {
+  display: block;
+  width: 100%;
+  height: 180px;
+  cursor: zoom-in;
+  touch-action: pan-y;
+}
+.ms-plot .grid {
+  stroke: #eef0f3;
+}
+.ms-plot .axis {
+  stroke: #98a2b3;
+}
+.ms-plot .tick {
+  font-size: 10px;
+  fill: var(--muted);
+}
+.ms-plot .profile {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.3;
+  stroke-linejoin: round;
+}
+.ms-plot .stick {
+  stroke: var(--accent);
+  stroke-width: 1.6;
+}
+.ms-plot .fine {
+  stroke: #98a2b3;
+  stroke-width: 1;
+}
+.ms-plot .peak-label {
+  font-size: 10px;
+  fill: var(--text);
+}
+.ms-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ms-hint {
+  flex: 1;
+  color: var(--muted);
+  font-size: 11px;
+}
+.ms-table-wrap {
+  overflow: auto;
+  min-height: 60px;
+  flex: 1 1 auto;
+  max-height: 220px;
+}
+.ms-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+.ms-table th {
+  position: sticky;
+  top: 0;
+  background: #fff;
+  text-align: left;
+  color: var(--muted);
+  font-weight: 500;
+  border-bottom: 1px solid var(--border);
+}
+.ms-table td {
+  padding: 1px 6px 1px 0;
+  border-bottom: 1px solid #f2f4f7;
+}
+.ms-table tbody tr {
+  cursor: zoom-in;
+}
+.ms-table tbody tr:hover {
+  background: var(--accent-soft);
+}
+.ms-note {
+  margin: 0;
+}
+@media (max-width: 760px) {
+  .ms-panel {
+    top: auto !important;
+    left: 0 !important;
+    right: 0 !important;
+    bottom: 0;
+    width: auto;
+    max-height: 70%;
+    border-radius: 10px 10px 0 0;
+    overflow: auto;
+  }
+  .ms-head {
+    cursor: default;
+  }
+  .ms-hint {
+    display: none;
+  }
+}

@@ -1,4 +1,4 @@
-**CSZ beta for testers.** Download `csz-<version>.html` below and open it in a current browser (Chrome, Edge,
+**CSZ beta for testers.** Open it at https://lrones.github.io/csz/ or download `csz-<version>.html` below and open it in a current browser (Chrome, Edge,
 Firefox, Safari; PC or tablet). It is one self-contained file, works offline and never uploads your drawings.
 
 Please read the [notes for testers](https://github.com/Lrones/csz/blob/main/docs/beta-testing.md) for a quick

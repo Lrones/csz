@@ -4,9 +4,10 @@ Thank you for trying CSZ! This is an early beta. Things will break, and your fee
 
 ## Getting started
 
-1. Download `csz-<version>.html` from the [latest release](https://github.com/Lrones/csz/releases).
-2. Open it in a current Chrome, Edge, Firefox or Safari (desktop or tablet). Double-click is enough: it is one
-   self-contained file and works offline. The first chemistry action may take a second while the chemistry engine loads.
+1. Open **https://lrones.github.io/csz/** in your browser, or download `csz-<version>.html` from the
+   [latest release](https://github.com/Lrones/csz/releases) to use it offline.
+2. Open the file in a current Chrome, Edge, Firefox or Safari (desktop or tablet). Double-click is enough: it is one
+   self-contained file and works offline. The web version is the same app; it also runs entirely in your browser. The first chemistry action may take a second while the chemistry engine loads.
 3. Press `?` or open the **Hotkeys** tab for all shortcuts.
 
 Quick tour:

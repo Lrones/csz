@@ -13,7 +13,8 @@ Focus: organic, organometallic and coordination chemistry; single molecules and 
 
 ## Try the beta
 
-- **Without installing anything:** download `csz-<version>.html` from the [latest release](https://github.com/Lrones/csz/releases)
+- **In the browser:** https://lrones.github.io/csz/ (latest beta).
+- **Offline:** download `csz-<version>.html` from the [latest release](https://github.com/Lrones/csz/releases)
   and open it in Chrome, Edge, Firefox or Safari. It is one self-contained file and works offline.
   Read the [notes for testers](docs/beta-testing.md) for a quick tour and how to give feedback.
 - **From source** (Node.js 22+):

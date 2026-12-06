@@ -1,3 +1,4 @@
+import { hapticRing, isPerspective, setPerspective } from '../model/perspective';
 import { analyse, cleanStructure, isRDKitLoaded, loadRDKit } from '../chem/rdkit';
 import { parseCsz, serializeCsz } from '../io/csz';
 import { alignBond, snapToBondGrid, swingOnBondGrid } from './nudge';
@@ -1949,8 +1950,18 @@ export class Editor {
     const metal = this.mol.atom(hp.metal);
     this.menu.innerHTML =
       `<div class="row"><span>η<sup>${hp.atoms.length}</sup> bond</span><b>${metal.el} → ${hp.atoms.length} atoms</b></div>` +
+      (hapticRing(this.mol, hp)
+        ? `<div class="row"><span>View</span><button data-persp="0" class="${isPerspective(this.mol, hp) ? '' : 'active'}" title="Flat ring facing the metal with an edge">flat</button><button data-persp="1" class="${isPerspective(this.mol, hp) ? 'active' : ''}" title="Ring seen slightly from above, front edge bold (sandwich view)">perspective</button></div>`
+        : '') +
       `<div class="row"><button data-split title="Replace by ${hp.atoms.length} single bonds from the metal (σ bonds)">Split into single bonds</button></div>` +
       `<div class="row"><button data-del>Delete η bond</button></div>`;
+    for (const b of this.menu.querySelectorAll<HTMLButtonElement>('[data-persp]')) {
+      b.addEventListener('click', () => {
+        setPerspective(this.mol, hp, b.dataset.persp === '1');
+        this.commit();
+        this.hapticMenu(id);
+      });
+    }
     this.menu.querySelector('[data-split]')!.addEventListener('click', () => {
       this.mol.haptics.delete(id);
       for (const a of hp.atoms) this.mol.addBond(hp.metal, a);

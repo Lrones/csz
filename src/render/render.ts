@@ -587,10 +587,39 @@ function drawHaptic(ctx: Ctx, h: { metal: number; atoms: number[] }): void {
     }
     return;
   }
-  line(ctx, pm, pc, bondColor(ctx, metal), bondColor(ctx, metal));
+  // A ring in perspective: the η line passes behind the bold front edge, with a gap.
+  const col = bondColor(ctx, metal);
+  const front = ring ? frontCrossing(ctx, ring, pm, pc) : null;
+  if (front !== null) {
+    const len = Math.hypot(pc.x - pm.x, pc.y - pm.y);
+    const gap = (Math.max(o.style.boldWidth, o.style.lineWidth) / 2 + 2 * o.style.lineWidth) / len;
+    const at = (t: number) => ({ x: pm.x + (pc.x - pm.x) * t, y: pm.y + (pc.y - pm.y) * t });
+    if (front - gap > 0) line(ctx, pm, at(front - gap), col, col);
+    if (front + gap < 1) line(ctx, at(front + gap), pc, col, col);
+  } else line(ctx, pm, pc, col, col);
   if (o.aromaticCircles !== false && delocalised) {
     ctx.out.push(ellipseSvg(ellipse!, o.style.lineWidth));
   }
+}
+
+/** Where (0..1 along p -> q) the segment crosses a bold bond of `ring`, or null. */
+function frontCrossing(ctx: Ctx, ring: number[], p: Point, q: Point): number | null {
+  const { mol } = ctx;
+  let best: number | null = null;
+  ring.forEach((id, i) => {
+    const b = mol.bondBetween(id, ring[(i + 1) % ring.length]);
+    if (b?.stereo !== 'bold') return;
+    const a = ctx.pos(mol.atom(b.a));
+    const c = ctx.pos(mol.atom(b.b));
+    const d = { x: q.x - p.x, y: q.y - p.y };
+    const e = { x: c.x - a.x, y: c.y - a.y };
+    const den = d.x * e.y - d.y * e.x;
+    if (Math.abs(den) < 1e-9) return;
+    const t = ((a.x - p.x) * e.y - (a.y - p.y) * e.x) / den;
+    const u = ((a.x - p.x) * d.y - (a.y - p.y) * d.x) / den;
+    if (t > 0 && t < 1 && u >= 0 && u <= 1 && (best === null || t < best)) best = t;
+  });
+  return best;
 }
 
 /** Charge label: formal charges circled (⊕ ⊖), ionic charges plain (+ −). */
@@ -963,8 +992,14 @@ function boldEnd(ctx: Ctx, at: Atom, to: Atom, p: Point, bondId: number | null, 
       const m = { x: -d.y, y: d.x };
       const facing = Math.sign(m.x * u.x + m.y * u.y) || 1;
       const tau = own ? facing : -facing;
+      // Mitre limit on the outer corner: at an acute joint (a perspective ring seen from a
+      // vertex) the mitre would stick out as a spike, so it is bevelled instead.
       t = Math.max(-4 * w, Math.min(4 * w, (-tau * h - side * w * cross(n, d)) / cross(u, d)));
-      if (!own && t > 0) extraPoint = { x: p.x + tau * m.x * h, y: p.y + tau * m.y * h };
+      if (!own && d.x * u.x + d.y * u.y > 0.1) {
+        const sg = Math.sign((m.x * n.x + m.y * n.y) * side) || 1;
+        extraPoint = { x: p.x + sg * m.x * h, y: p.y + sg * m.y * h };
+        t = 0;
+      } else if (!own && t > 0) extraPoint = { x: p.x + tau * m.x * h, y: p.y + tau * m.y * h };
     }
     return { x: p.x + side * n.x * w + t * u.x, y: p.y + side * n.y * w + t * u.y };
   };

@@ -5,6 +5,7 @@ import type { BondTool } from './editor/sketch';
 import { ferrocene, SMILES_EXAMPLES, zeise } from './examples';
 import { buildGeometry, GEOMETRIES, geometryIcon } from './templates';
 import { hotkeysHtml } from './hotkeys';
+import { makeDraggable } from './editor/draggable';
 import { PeriodicPicker } from './editor/periodic-picker';
 import { FIXED_ELEMENTS, RecentElements } from './editor/recent-elements';
 import { parseCsz, serializeCsz } from './io/csz';
@@ -355,6 +356,8 @@ try {
 } catch {
   /* storage unavailable or corrupt: keep the defaults */
 }
+// The periodic table can be moved by its grip and stays where it was put.
+makeDraggable($('#periodic'), { gripOnly: true });
 const periodic = new PeriodicPicker($('#periodic'), (el) => pickElement(el), {
   get: (el) => elementColor(el, 'jmol'),
   set: (el, hex) => {

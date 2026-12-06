@@ -45,6 +45,7 @@ function coloringButtons(current: BondColoring, col: string, el: string): string
 }
 import { aromaticRings, bounds, bracketSvg, doubleBondPlacement, hasLabel, partialPosition, renderBody, ringCircleOverride, textBoxExtent } from '../render/render';
 import { normalizeStyle, styleById, type DrawingStyle } from '../render/style';
+import { makeDraggable } from './draggable';
 import { eraseAlong, eraseAt, removeBondTidy } from './erase';
 import { ElementKeys } from './keys';
 import {
@@ -222,6 +223,8 @@ export class Editor {
     });
     svg.addEventListener('wheel', (e) => this.onWheel(e), { passive: false });
     svg.addEventListener('contextmenu', (e) => this.onContextMenu(e));
+    // The context menu can be moved by its grip; each new menu opens at the pointer again.
+    makeDraggable(menu, { resetOnShow: true });
     window.addEventListener('keydown', (e) => this.onKey(e));
     window.addEventListener('resize', () => this.render());
     document.addEventListener('pointerdown', (e) => {

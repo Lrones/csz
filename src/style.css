@@ -1168,3 +1168,52 @@ section.collapsed > :not(h3) {
   grid-column: 1 / -1;
   font-size: 11px;
 }
+
+/* Grip strip of movable panels (context menu, periodic table): drag it to move the panel. */
+.drag-grip {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  height: 12px;
+  margin: -6px -4px 2px;
+  border-radius: 6px;
+  cursor: grab;
+  touch-action: none;
+}
+.drag-grip::before {
+  content: '';
+  width: 36px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--border);
+}
+.drag-grip:hover::before,
+.drag-grip:focus-visible::before,
+.dragging .drag-grip::before {
+  background: var(--muted);
+}
+.drag-grip:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.draggable.dragging,
+.draggable.dragging * {
+  cursor: grabbing !important;
+  user-select: none;
+}
+/* The context menu can also be dragged by its padding and row labels, also with a finger. */
+.context-menu.draggable {
+  touch-action: none;
+}
+.context-menu.draggable textarea {
+  touch-action: auto;
+}
+.periodic > .drag-grip {
+  margin: -6px -6px 4px;
+}
+/* Fingers and pens need a taller grip. */
+@media (pointer: coarse) {
+  .drag-grip {
+    height: 22px;
+  }
+}

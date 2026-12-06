@@ -40,11 +40,13 @@ interface Prefs {
   adduct: string;
   /** Adduct used for charged species (the drawn ion by default). */
   adductCharged: string;
+  /** Adduct used for fragments (the fragment cation by default). */
+  adductFragment: string;
   resolution: number;
 }
 
 function loadPrefs(): Prefs {
-  const def: Prefs = { adduct: 'M+H', adductCharged: 'M', resolution: 60000 };
+  const def: Prefs = { adduct: 'M+H', adductCharged: 'M', adductFragment: 'F+', resolution: 60000 };
   try {
     const p = JSON.parse(localStorage.getItem(PREF_KEY) ?? '{}');
     return { ...def, ...p, resolution: p.resolution === null ? Infinity : (p.resolution ?? def.resolution) };
@@ -125,6 +127,7 @@ export function initMassSpectrumPanel(editor: Editor, host: HTMLElement): { togg
   let charge = 0;
   let view: [number, number] | null = null; // zoomed m/z range, null = whole pattern
   let lastKey = '';
+  let lastScope = '';
 
   const resolution = () => (resSel.value === 'inf' ? Infinity : Number(resSel.value));
 
@@ -156,12 +159,14 @@ export function initMassSpectrumPanel(editor: Editor, host: HTMLElement): { togg
     const f = formula(target.mol);
     charge = f.charge;
     // Adduct list for neutral or charged species.
-    const options = adductsFor(charge);
-    const want = charge ? prefs.adductCharged : prefs.adduct;
+    const fragment = target.scope === 'fragment';
+    lastScope = target.scope;
+    const options = adductsFor(charge, fragment);
+    const want = charge ? prefs.adductCharged : fragment ? prefs.adductFragment : prefs.adduct;
     const optKey = options.map((a) => a.id).join();
     if (adductSel.dataset.key !== optKey) {
       adductSel.innerHTML = options
-        .map((a) => `<option value="${a.id}">${esc(adductLabel(a, charge))}${a.id === 'M' ? ' (as drawn)' : ''}</option>`)
+        .map((a) => `<option value="${a.id}">${esc(adductLabel(a, charge))}${a.id === 'M' ? ' (as drawn)' : a.fragmentOnly ? ' (fragment ion)' : ''}</option>`)
         .join('');
       adductSel.dataset.key = optKey;
     }
@@ -169,9 +174,10 @@ export function initMassSpectrumPanel(editor: Editor, host: HTMLElement): { togg
     const adduct = options.find((a) => a.id === adductSel.value)!;
     const made = makeIon(compositionOf(f.parts), charge, adduct);
     const key = `${f.formula}|${adduct.id}|${resSel.value}`;
-    const scopeText = target.scope === 'selection' ? 'selected structure' : 'whole drawing';
+    const scopeText = { fragment: 'selected fragment', selection: 'selection', drawing: 'whole drawing' }[target.scope];
     q<HTMLSpanElement>('.ms-scope').textContent = `· ${scopeText}`;
     const notes: string[] = [];
+    if (target.scope === 'fragment') notes.push('Fragment as selected: its atoms keep the hydrogens they have in the whole structure; cut bonds add none.');
     if (target.structures > 1) notes.push(`${target.structures} separate structures are counted as one species: select one structure to simulate it alone.`);
     const pseudo = [...target.mol.atoms.values()].filter((a) => !a.abbr && !element(a.el));
     if (pseudo.length) notes.push(`Labels without a mass are ignored: ${[...new Set(pseudo.map((a) => a.el))].join(', ')}.`);
@@ -317,6 +323,7 @@ export function initMassSpectrumPanel(editor: Editor, host: HTMLElement): { togg
 
   adductSel.addEventListener('change', () => {
     if (charge) prefs.adductCharged = adductSel.value;
+    else if (lastScope === 'fragment') prefs.adductFragment = adductSel.value;
     else prefs.adduct = adductSel.value;
     savePrefs(prefs);
     refresh();

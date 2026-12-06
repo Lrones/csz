@@ -1332,21 +1332,40 @@ export class Editor {
   }
 
   /**
-   * The species a mass spectrum is simulated for: the whole structures touched by the
-   * selection, or the whole drawing. Null when there is nothing drawn.
+   * The species a mass spectrum is simulated for: the selected atoms only (a fragment keeps the
+   * hydrogens its atoms have in the whole drawing), or the whole drawing when nothing or
+   * everything is selected. `scope` is 'fragment' when the selection cuts bonds. Null when
+   * nothing is drawn.
    */
-  massSpectrumTarget(): { mol: Molecule; scope: 'selection' | 'drawing'; structures: number } | null {
-    const ids = this.describedAtoms();
-    if (!ids.length) return null;
-    const all = ids.length === this.mol.atoms.size;
-    const mol = all ? this.mol : this.mol.subset(ids);
-    const scope = [...this.selection].some((id) => this.mol.atoms.has(id)) && !all ? 'selection' : 'drawing';
+  massSpectrumTarget(): { mol: Molecule; scope: 'fragment' | 'selection' | 'drawing'; structures: number } | null {
+    if (!this.mol.atoms.size) return null;
+    const part = this.selectedPart();
+    const mol = part?.fragment ?? this.mol;
+    let scope: 'fragment' | 'selection' | 'drawing' = 'drawing';
+    if (part) {
+      const keep = new Set(mol.atoms.keys());
+      const cut =
+        [...this.mol.bonds.values()].some((b) => keep.has(b.a) !== keep.has(b.b)) ||
+        [...this.mol.haptics.values()].some((h) => [h.metal, ...h.atoms].some((x) => keep.has(x) !== keep.has(h.metal)));
+      scope = cut ? 'fragment' : 'selection';
+    }
+    // Separate pieces within the simulated species.
     const seen = new Set<number>();
     let structures = 0;
-    for (const id of ids) {
+    for (const id of mol.atoms.keys()) {
       if (seen.has(id)) continue;
       structures++;
-      for (const x of this.connected(id)) seen.add(x);
+      const stack = [id];
+      seen.add(id);
+      while (stack.length) {
+        const cur = stack.pop()!;
+        const next = [
+          ...mol.neighbors(cur).map((x) => x.id),
+          ...mol.hapticsOf(cur).flatMap((h) => [h.metal, ...h.atoms]),
+          ...[...mol.haptics.values()].filter((h) => h.metal === cur).flatMap((h) => h.atoms),
+        ];
+        for (const n of next) if (!seen.has(n)) (seen.add(n), stack.push(n));
+      }
     }
     return { mol, scope, structures };
   }

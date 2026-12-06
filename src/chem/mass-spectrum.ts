@@ -55,6 +55,8 @@ export interface Adduct {
   dz: number;
   /** Shown in the list when the drawn species is neutral / charged. */
   forNeutral: boolean;
+  /** Only for fragments (a selection that cuts bonds): the fragment itself as an ion. */
+  fragmentOnly?: boolean;
 }
 
 const A = (id: string, label: string, dz: number, add: [string, number][] = [], remove: [string, number][] = [], k = 1): Adduct => ({
@@ -63,6 +65,8 @@ const A = (id: string, label: string, dz: number, add: [string, number][] = [], 
 
 export const ADDUCTS: Adduct[] = [
   { ...A('M', '[M]', 0), forNeutral: false },
+  { ...A('F+', '[M]', 1), fragmentOnly: true },
+  { ...A('F-', '[M]', -1), fragmentOnly: true },
   A('M+H', '[M+H]', 1, [['H', 1]]),
   A('M+Na', '[M+Na]', 1, [['Na', 1]]),
   A('M+K', '[M+K]', 1, [['K', 1]]),
@@ -84,9 +88,15 @@ export const ADDUCTS: Adduct[] = [
   A('2M-H', '[2M−H]', -1, [], [['H', 1]], 2),
 ];
 
-/** Adducts that make sense for a species of the drawn charge. */
-export function adductsFor(charge: number): Adduct[] {
-  return ADDUCTS.filter((a) => (charge ? a.id !== 'M.+' && a.id !== 'M.-' : a.forNeutral) && a.k * charge + a.dz !== 0);
+/**
+ * Adducts that make sense for a species of the drawn charge. A fragment (selection that cuts
+ * bonds) can also be the ion itself, [M]+ or [M]−, offered first.
+ */
+export function adductsFor(charge: number, fragment = false): Adduct[] {
+  return ADDUCTS.filter((a) => {
+    if (a.fragmentOnly) return fragment && !charge;
+    return (charge ? a.id !== 'M.+' && a.id !== 'M.-' : a.forNeutral) && a.k * charge + a.dz !== 0;
+  });
 }
 
 export interface Ion {

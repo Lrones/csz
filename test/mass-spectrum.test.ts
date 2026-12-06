@@ -82,3 +82,14 @@ describe('isotope pattern', () => {
     expect(sticks.length).toBeGreaterThan(10);
   });
 });
+
+describe('fragments', () => {
+  it('offers the fragment itself as a cation or anion, first', () => {
+    const list = adductsFor(0, true);
+    expect(list.slice(0, 2).map((a) => a.id)).toEqual(['F+', 'F-']);
+    expect(adductsFor(0).some((a) => a.fragmentOnly)).toBe(false);
+    const acylium = makeIon(compositionOf([['C', 1], ['O', 1], ['Cl', 1]]), 0, list[0]) as Ion;
+    expect(acylium.label).toBe('[M]+');
+    expect(monoisotopicMz(acylium)).toBeCloseTo(12 + 15.994915 + 34.968853 - 0.000549, 5);
+  });
+});

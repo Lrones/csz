@@ -808,3 +808,7 @@ window.addEventListener('keydown', (e) => {
 
 // Start with a small demo so the canvas is not empty.
 editor.setMolecule(ferrocene());
+
+// Show the build version so beta testers can quote it in feedback.
+const versionTag = document.getElementById('app-version');
+if (versionTag) versionTag.textContent = `v${__APP_VERSION__}`;

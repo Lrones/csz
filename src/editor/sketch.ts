@@ -102,6 +102,25 @@ export function snapAngle(angle: number): number {
   return Math.round(angle / geo.grid) * geo.grid;
 }
 
+/**
+ * Wedge or hash on a dative bond, or dative on a wedge/hash: a wedge-shaped dative bond
+ * (donor -> acceptor, narrow at the acceptor, in front of or behind the plane). A wedge's
+ * narrow end (atom a) becomes the acceptor. Returns false when the tools don't combine.
+ */
+export function combineDativeWedge(bond: Bond, tool: BondTool): boolean {
+  if (bond.order !== 1) return false;
+  if ((tool === 'wedge' || tool === 'hash') && bond.kind === 'dative') {
+    bond.stereo = tool;
+    return true;
+  }
+  if (tool === 'dative' && bond.kind === 'covalent' && (bond.stereo === 'wedge' || bond.stereo === 'hash')) {
+    bond.kind = 'dative';
+    [bond.a, bond.b] = [bond.b, bond.a];
+    return true;
+  }
+  return false;
+}
+
 export function applyBondTool(bond: Bond, tool: BondTool): void {
   bond.kind = tool === 'dative' || tool === 'dashed' || tool === 'dotted' ? tool : 'covalent';
   bond.stereo = tool === 'wedge' || tool === 'hash' || tool === 'wavy' || tool === 'bold' ? tool : 'none';

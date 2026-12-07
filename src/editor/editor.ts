@@ -62,6 +62,7 @@ import {
   applyBondTool,
   cycleDoubleBondPosition,
   applyStroke,
+  combineDativeWedge,
   freeDirection,
   nearestAtom,
   nearestBond,
@@ -878,7 +879,7 @@ export class Editor {
       const hc = implicitHydrogens(this.mol, a);
       return `Atom ${a.isotope ?? ''}${a.el}${hc ? `H${hc > 1 ? hc : ''}` : ''}${a.charge ? ` (charge ${a.charge > 0 ? '+' : ''}${a.charge})` : ''} · type a symbol or group (OMe, Ph...), +/− for charge, right-click for more`;
     }
-    if (h.type === 'bond') return 'Bond · 1/2/3 order, W wedge, H hash, B bold, D dative, - dashed, . dotted, F flip, Del delete';
+    if (h.type === 'bond') return 'Bond · 1/2/3 order, W wedge, H hash, B bold, D dative (D + W/H: dative wedge), - dashed, . dotted, F flip, Del delete';
     if (h.type === 'bracket') return 'Brackets · drag to move, right-click for charge or n, Del delete';
     if (h.type === 'text') return 'Text · drag to move, click with the text tool or right-click to edit, Del delete';
     return 'η bond · Del delete, right-click for more';
@@ -1861,8 +1862,9 @@ export class Editor {
     const b = this.mol.bonds.get(id)!;
     const same =
       (tool === 'wedge' && b.stereo === 'wedge') || (tool === 'hash' && b.stereo === 'hash') || (tool === 'dative' && b.kind === 'dative');
-    if (same) [b.a, b.b] = [b.b, b.a];
-    else applyBondTool(b, tool);
+    const sameDativeWedge = b.kind === 'dative' && (tool === 'dative' || tool === b.stereo);
+    if (same || sameDativeWedge) [b.a, b.b] = [b.b, b.a];
+    else if (!combineDativeWedge(b, tool)) applyBondTool(b, tool);
   }
 
   private setElement(id: number, el: string): void {
@@ -2570,7 +2572,10 @@ export class Editor {
     if (bondRing) this.bindRingCircle(bondRing);
     this.menu.querySelectorAll<HTMLButtonElement>('[data-b]').forEach((btn) =>
       btn.addEventListener('click', () => {
-        applyBondTool(this.mol.bonds.get(id)!, btn.dataset.b as BondTool);
+        const b = this.mol.bonds.get(id)!;
+        const t = btn.dataset.b as BondTool;
+        // Wedge/hash on a dative bond (or dative on a wedge): wedge-shaped dative bond.
+        if (!combineDativeWedge(b, t)) applyBondTool(b, t);
         this.commit();
         this.closeMenu();
       }),

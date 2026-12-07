@@ -45,7 +45,41 @@ export function isOverValent(mol: Molecule, atom: Atom): boolean {
   }
   const valences = allowedValences(atom.el, atom.charge);
   if (!valences) return false;
-  return valenceUsed(mol, atom.id) > valences[valences.length - 1];
+  // Unpaired electrons and explicitly set hydrogens take valence too (CH5 or a radical on a
+  // saturated carbon are just as wrong as a fifth bond).
+  return valenceUsed(mol, atom.id) + (atom.radical ?? 0) + (atom.hCount ?? 0) > valences[valences.length - 1];
+}
+
+/** One valence problem: the atom, its label and what it carries against what it may carry. */
+export interface ValenceProblem {
+  atom: number;
+  label: string;
+  used: number;
+  max: number | null;
+}
+
+/** All atoms that break the valence rules, for the editor's warning line. */
+export function valenceProblems(mol: Molecule): ValenceProblem[] {
+  const out: ValenceProblem[] = [];
+  for (const a of mol.atoms.values()) {
+    if (!isOverValent(mol, a)) continue;
+    const v = a.abbr ? null : allowedValences(a.el, a.charge);
+    out.push({
+      atom: a.id,
+      label: a.abbr ?? a.el,
+      used: valenceUsed(mol, a.id) + (a.abbr ? 0 : (a.radical ?? 0) + (a.hCount ?? 0)),
+      max: v ? v[v.length - 1] : null,
+    });
+  }
+  return out;
+}
+
+/** Short English sentence for the warning line, or '' when everything is fine. */
+export function valenceMessage(problems: ValenceProblem[]): string {
+  if (!problems.length) return '';
+  const labels = [...new Set(problems.map((p) => p.label))].slice(0, 4).join(', ');
+  const n = problems.length;
+  return `Valence ${n === 1 ? 'problem' : 'problems'} at ${n} ${n === 1 ? 'atom' : 'atoms'} (${labels}), marked red in the drawing.`;
 }
 
 const ELECTRON_MASS = 0.000548579909;

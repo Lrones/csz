@@ -2,10 +2,11 @@ import { hapticRing, isPerspective, setPerspective } from '../model/perspective'
 import { analyse, cleanStructure, isRDKitLoaded, loadRDKit } from '../chem/rdkit';
 import { parseCsz, serializeCsz } from '../io/csz';
 import { alignBond, snapToBondGrid, swingOnBondGrid } from './nudge';
-import { chargeKind, formula, formulaMarkup, implicitHydrogens } from '../model/chemistry';
+import { chargeKind, formula, formulaMarkup, implicitHydrogens, valenceMessage, valenceProblems } from '../model/chemistry';
 import { ABBREVIATIONS, abbreviation, attachmentElement, findAbbreviation } from '../model/abbreviations';
-import { defaultHighlight, elementColor, isElementSymbol } from '../model/elements';
-import { Molecule, bracketDistance, dist, distToSegment, type Atom, type BondColoring, type BondOrder, type Bracket, type BracketKind, type Point, type TextBox } from '../model/molecule';
+import { defaultHighlight, elementColor, isElementSymbol, setCustomElementColors } from '../model/elements';
+import type { ColorScheme } from '../io/color-schemes';
+import { Molecule, bracketDistance, dist, sameRing, distToSegment, type Atom, type BondColoring, type BondOrder, type Bracket, type BracketKind, type Point, type TextBox } from '../model/molecule';
 
 /** Escapes text for an HTML attribute or element. */
 function esc(s: string): string {
@@ -19,6 +20,10 @@ function esc(s: string): string {
 /** Black or nearly black: colouring a bond in it changes nothing. */
 /** Default highlighter colour of a bond (a light yellow marker). */
 const BOND_HIGHLIGHT = '#fff59d';
+/** Characters offered in the text box menu: Greek letters used in chemistry and common signs. */
+const TEXT_PAD = [...'αβγδεηθκλμνπρστφχψω', ...'ΔΣΩΦΨ', '°', '±', '‡', '→', '⇌', '≈', '·'];
+/** Preset ring fills: light pastels that keep bonds and labels readable (black text on them has contrast > 10:1). */
+const RING_FILLS = ['#dbeafe', '#dcfce7', '#fef3c7', '#fde2e4', '#ede9fe', '#e5e7eb'];
 
 function isBlack(hex: string): boolean {
   const v = hex.replace('#', '');
@@ -44,7 +49,7 @@ function coloringButtons(current: BondColoring, col: string, el: string): string
   ];
   return items.map(([k, icon, t]) => `<button data-col="${k}" class="icon-only${k === current ? ' active' : ''}" title="${esc(t)}" aria-label="${esc(t)}">${icon}</button>`).join('');
 }
-import { aromaticRings, bounds, bracketSvg, doubleBondPlacement, hasLabel, partialPosition, renderBody, ringCircleOverride, textBoxExtent } from '../render/render';
+import { aromaticRings, bounds, bracketSvg, doubleBondPlacement, hasLabel, labelExtents, partialPosition, renderBody, ringCircleOverride, textBoxExtent } from '../render/render';
 import { normalizeStyle, styleById, type DrawingStyle } from '../render/style';
 import { makeDraggable } from './draggable';
 import { eraseAlong, eraseAt, removeBondTidy } from './erase';
@@ -92,6 +97,8 @@ export interface ViewSettings {
   customStyle?: DrawingStyle;
   /** Size of exported SVG documents in % (100 = the style's sizes in pt). */
   exportScale?: number;
+  /** The user's own element colour scheme in use (on top of the element colours), saved with the drawing. */
+  colorScheme?: ColorScheme;
 }
 
 export interface EditorCallbacks {
@@ -133,6 +140,8 @@ export class Editor {
   mol = new Molecule();
   tool: Tool = 'draw';
   bondTool: BondTool = 'single';
+  /** The fill colour chosen last, used when a ring fill is switched on. */
+  private lastRingFill?: string;
   /** Kind of new brackets: square (ions, complexes), round (repeating units) or curly. The last kind picked in a bracket menu is reused. */
   bracketKind: BracketKind = 'square';
   template: Template = { kind: 'bond' };
@@ -447,6 +456,8 @@ export class Editor {
 
   updateSettings(s: Partial<ViewSettings>): void {
     this.settings = { ...this.settings, ...s };
+    // Element colours are looked up globally (labels, bonds, menus): follow the scheme in use.
+    if ('colorScheme' in s) setCustomElementColors(s.colorScheme?.colors ?? {});
     this.render();
   }
 
@@ -669,7 +680,7 @@ export class Editor {
       mw: target.atoms.size ? f.mw.toFixed(3) : '–',
       exact: target.atoms.size ? f.exactMass.toFixed(4) : '–',
       smiles: this.smiles || '–',
-      note: this.note,
+      note: [this.note, valenceMessage(valenceProblems(this.mol))].filter(Boolean).join(' '),
     });
   }
 
@@ -804,7 +815,7 @@ export class Editor {
         start,
         timer: window.setTimeout(() => {
           this.longPress = null;
-          if (!this.hitTest(p) && !this.aromaticRingAt(p)) return;
+          if (!this.hitTest(p) && !this.ringAt(p)) return;
           this.gesture = null;
           this.preview = null;
           this.badge.hidden = true;
@@ -1148,15 +1159,16 @@ export class Editor {
   /** Rectangle around atoms with room for their labels. */
   private enclosing(ids: number[]): [number, number, number, number] {
     let [x1, y1, x2, y2] = [Infinity, Infinity, -Infinity, -Infinity];
+    // Labels (H3N, PPh3...) by their drawn extent, bare vertices with a small margin.
+    const ext = labelExtents(this.mol, this.style);
+    const gap = 0.2;
     for (const id of ids) {
       const at = this.mol.atom(id);
-      const lab = hasLabel(this.mol, at);
-      const px = lab ? 0.6 : 0.35;
-      const py = lab ? 0.5 : 0.35;
-      x1 = Math.min(x1, at.x - px);
-      x2 = Math.max(x2, at.x + px);
-      y1 = Math.min(y1, at.y - py);
-      y2 = Math.max(y2, at.y + py);
+      const e = ext.get(id) ?? { x1: at.x - 0.15, x2: at.x + 0.15, y1: at.y - 0.15, y2: at.y + 0.15 };
+      x1 = Math.min(x1, e.x1 - gap);
+      x2 = Math.max(x2, e.x2 + gap);
+      y1 = Math.min(y1, e.y1 - gap);
+      y2 = Math.max(y2, e.y2 + gap);
     }
     return [x1, y1, x2, y2];
   }
@@ -1290,9 +1302,30 @@ export class Editor {
     const before = t.text;
     this.menu.innerHTML = `
       <div class="row"><span>Text</span></div>
-      <textarea data-f="text" rows="3" cols="28" placeholder="Text · _2 subscript, ^+ superscript, _{12} ^{2+}" title="Free text. Markup: _x or _{..} subscript, ^x or ^{..} superscript. Ctrl+Enter or Esc: done">${esc(t.text)}</textarea>
+      <div class="row text-format"><button data-wrap="_" title="Subscript (selection or next character): _{..}">x<sub>2</sub></button><button data-wrap="^" title="Superscript: ^{..}">x<sup>2</sup></button><button data-wrap="*" title="Italic: *..*"><i>I</i></button></div>
+      <div class="greek-pad">${TEXT_PAD.map((c) => `<button data-ins="${c}" title="Insert ${c}">${c}</button>`).join('')}</div>
+      <textarea data-f="text" rows="3" cols="28" placeholder="Text · _2 subscript, ^+ superscript, *italic*, \\alpha → α" title="Free text. Markup: _x or _{..} subscript, ^x or ^{..} superscript, *..* italic, \\alpha \\Delta \\deg … for Greek letters and signs. Ctrl+Enter or Esc: done">${esc(t.text)}</textarea>
       <div class="row"><button data-done>Done</button>${isNew ? '' : '<button data-del>Delete text</button>'}</div>`;
     const area = this.menu.querySelector('textarea')!;
+    // Insert a character or wrap the selection in markup, keeping the caret in the text.
+    const edit = (before: string, after: string) => {
+      const [s0, s1] = [area.selectionStart, area.selectionEnd];
+      const sel = area.value.slice(s0, s1);
+      area.value = area.value.slice(0, s0) + before + sel + after + area.value.slice(s1);
+      const caret = s0 + before.length + sel.length + (sel ? after.length : 0);
+      area.focus();
+      area.setSelectionRange(caret, caret);
+      t.text = area.value;
+      this.render();
+    };
+    this.menu.querySelectorAll<HTMLButtonElement>('[data-ins]').forEach((btn) => btn.addEventListener('click', () => edit(btn.dataset.ins!, '')));
+    this.menu.querySelectorAll<HTMLButtonElement>('[data-wrap]').forEach((btn) =>
+      btn.addEventListener('click', () => {
+        const w = btn.dataset.wrap!;
+        if (w === '*') edit('*', '*');
+        else edit(`${w}{`, '}');
+      }),
+    );
     area.addEventListener('input', () => {
       t.text = area.value;
       this.render();
@@ -1872,6 +1905,7 @@ export class Editor {
       } else if (k === 'w') this.applyBondKey(h.id, 'wedge');
       else if (k === 'h') this.applyBondKey(h.id, 'hash');
       else if (k === 'b') applyBondTool(b, 'bold');
+      else if (k === 'y') applyBondTool(b, 'wavy');
       else if (k === 'd') this.applyBondKey(h.id, 'dative');
       else if (k === '-') applyBondTool(b, 'dashed');
       else if (k === '.') applyBondTool(b, 'dotted');
@@ -1882,6 +1916,22 @@ export class Editor {
       return;
     }
     if (h?.type === 'haptic' || h?.type === 'bracket' || h?.type === 'text') return;
+    if (h?.type === 'atom' && (e.key === '.' || e.key === ':')) {
+      const a = this.mol.atom(h.id);
+      if (e.key === '.') {
+        // Unpaired electrons: none -> radical -> diradical -> none.
+        const next = ((a.radical ?? 0) + 1) % 3;
+        a.radical = next === 0 ? undefined : (next as 1 | 2);
+      } else {
+        // Lone pairs: toggle what is visible; back at the view setting the atom follows it again.
+        const byView = this.settings.lonePairs !== 'off';
+        const show = !(a.lonePairs ?? byView);
+        a.lonePairs = show === byView ? undefined : show;
+      }
+      e.preventDefault();
+      this.commit();
+      return;
+    }
     if (h?.type === 'atom' && (e.key === '+' || e.key === '=' || e.key === '-' || e.key === '0')) {
       const a = this.mol.atom(h.id);
       a.charge = e.key === '0' ? 0 : a.charge + (e.key === '-' ? -1 : 1);
@@ -1939,7 +1989,7 @@ export class Editor {
 
   private openMenuAt(p: Point, clientX: number, clientY: number): void {
     const h = this.hitTest(p);
-    const ring = h ? null : this.aromaticRingAt(p);
+    const ring = h ? null : this.ringAt(p);
     if (!h && !ring) return this.closeMenu();
     const wrap = this.svg.parentElement!.getBoundingClientRect();
     this.menu.style.left = `${Math.min(clientX - wrap.left + 4, wrap.width - 260)}px`;
@@ -1953,10 +2003,10 @@ export class Editor {
     else this.hapticMenu(h.id);
   }
 
-  /** The smallest aromatic ring whose inside contains p (for the ring's context menu). */
-  private aromaticRingAt(p: Point): number[] | null {
+  /** The smallest ring whose inside contains p (for the ring's context menu). */
+  private ringAt(p: Point): number[] | null {
     let best: number[] | null = null;
-    for (const ring of aromaticRings(this.mol)) {
+    for (const ring of this.mol.rings()) {
       if (pointInPolygon(p, ring.map((id) => this.mol.atom(id))) && (!best || ring.length < best.length)) best = ring;
     }
     return best;
@@ -1984,10 +2034,48 @@ export class Editor {
     );
   }
 
-  /** Menu opened inside an aromatic ring. */
+  /** Menu opened inside a ring: fill colour, and for aromatic rings the circle. */
   private ringMenu(ring: number[]): void {
-    this.menu.innerHTML = this.ringCircleRow(ring);
-    this.bindRingCircle(ring);
+    const aromatic = aromaticRings(this.mol).some((r) => sameRing(r, ring));
+    this.menu.innerHTML = this.ringFillRow(ring) + (aromatic ? this.ringCircleRow(ring) : '');
+    this.bindRingFill(ring);
+    if (aromatic) this.bindRingCircle(ring);
+  }
+
+  /** Fill row of the ring menu: on/off, colour picker, preset pastels and colours already used. */
+  private ringFillRow(ring: number[]): string {
+    const fill = this.mol.ringFillOf(ring);
+    const used = [...this.mol.ringFills.values()].map((f) => f.color);
+    const swatches = [...new Set([...RING_FILLS, ...used])];
+    return `<div class="row ring-fill-row"><span>Fill</span><button data-rf-toggle class="${fill ? 'active' : ''}" title="Fill this ring">${fill ? 'on' : 'off'}</button><input type="color" data-rf-pick value="${fill?.color ?? RING_FILLS[0]}" title="Choose the fill colour"/>${swatches
+      .map((c) => `<button data-rf="${c}" class="swatch${fill?.color === c ? ' active' : ''}" style="background:${c}" title="Fill colour">&nbsp;</button>`)
+      .join('')}</div>`;
+  }
+
+  private bindRingFill(ring: number[]): void {
+    this.menu.querySelector('[data-rf-toggle]')?.addEventListener('click', () => {
+      this.mol.setRingFill(ring, this.mol.ringFillOf(ring) ? undefined : (this.lastRingFill ?? RING_FILLS[0]));
+      this.commit();
+      this.closeMenu();
+    });
+    const pick = this.menu.querySelector<HTMLInputElement>('[data-rf-pick]');
+    pick?.addEventListener('input', () => {
+      this.mol.setRingFill(ring, pick.value); // live preview while choosing
+      this.render();
+    });
+    pick?.addEventListener('change', () => {
+      this.lastRingFill = pick.value;
+      this.mol.setRingFill(ring, pick.value);
+      this.commit();
+    });
+    this.menu.querySelectorAll<HTMLButtonElement>('[data-rf]').forEach((btn) =>
+      btn.addEventListener('click', () => {
+        this.lastRingFill = btn.dataset.rf;
+        this.mol.setRingFill(ring, btn.dataset.rf);
+        this.commit();
+        this.closeMenu();
+      }),
+    );
   }
 
   /** Menu of an η^n bond: which atoms it binds, conversion to single bonds, delete. */
@@ -2034,7 +2122,14 @@ export class Editor {
     const auto = chargeKind(this.mol, { ...a, chargeKind: undefined });
     const opt = (v: string, label: string, title: string) =>
       `<button data-ck="${v}" class="${(a.chargeKind ?? '') === v ? 'active' : ''}" title="${title}">${label}</button>`;
-    return `<div class="row"><span>Charge type</span>${opt('', `auto: ${auto}`, 'Formal charge (circled) in a neutral bonded structure, ionic charge (plain) otherwise')}${opt('formal', 'formal', 'Formal charge: drawn circled (⊕ ⊖)')}${opt('ionic', 'ionic', 'Ionic charge: drawn plain (+ −)')}</div>`;
+    // A charged complex ion (more than one atom, ionic charge) not yet in square brackets:
+    // offer to write its charge outside the brackets, as IUPAC recommends: [Co(NH3)6]3+.
+    const group = this.connected(a.id);
+    const inBracket = [...this.mol.brackets.values()].some((b) => b.kind === 'square' && this.mol.atomsInBracket(b).includes(a.id));
+    const offer = chargeKind(this.mol, a) === 'ionic' && group.length > 1 && !inBracket;
+    return `<div class="row"><span>Charge type</span>${opt('', `auto: ${auto}`, 'Formal charge (circled) in a neutral bonded structure, ionic charge (plain) otherwise')}${opt('formal', 'formal', 'Formal charge: drawn circled (⊕ ⊖)')}${opt('ionic', 'ionic', 'Ionic charge: drawn plain (+ −)')}</div>${
+      offer ? `<div class="row"><span></span><button data-ion-bracket title="Put the complex ion in square brackets with its total charge at the top right">[ ]${'<sup>±</sup>'} charge outside brackets</button></div>` : ''
+    }`;
   }
 
 
@@ -2173,6 +2268,12 @@ export class Editor {
         this.atomMenu(id);
       }),
     );
+    this.menu.querySelector('[data-ion-bracket]')?.addEventListener('click', () => {
+      const rect = this.enclosing(this.connected(id));
+      if (rect) this.mol.addBracket('square', ...rect);
+      this.commit();
+      this.closeMenu();
+    });
     this.menu.querySelectorAll<HTMLButtonElement>('[data-ck]').forEach((btn) =>
       btn.addEventListener('click', () => {
         a.chargeKind = (btn.dataset.ck || undefined) as Atom['chargeKind'];
@@ -2205,6 +2306,7 @@ export class Editor {
       ['triple', 'Triple'],
       ['wedge', 'Wedge'],
       ['hash', 'Hashed wedge'],
+      ['wavy', 'Wavy (unknown configuration)'],
       ['bold', 'Bold'],
       ['dative', 'Dative (donor → acceptor)'],
       ['dashed', 'Dashed'],
@@ -2212,7 +2314,7 @@ export class Editor {
     ];
     // The same pictograms as the bond buttons of the tool bar; the current type is marked.
     const current: BondTool =
-      bd.kind !== 'covalent' ? (bd.kind as BondTool) : bd.stereo === 'wedge' || bd.stereo === 'hash' || bd.stereo === 'bold' ? bd.stereo : bd.order === 3 ? 'triple' : bd.order === 2 ? 'double' : 'single';
+      bd.kind !== 'covalent' ? (bd.kind as BondTool) : bd.stereo === 'wedge' || bd.stereo === 'hash' || bd.stereo === 'wavy' || bd.stereo === 'bold' ? bd.stereo : bd.order === 3 ? 'triple' : bd.order === 2 ? 'double' : 'single';
     const icon = (k: string, l: string) => document.querySelector(`[data-bond="${k}"]`)?.innerHTML ?? esc(l);
     const own = this.bondOwnColorControls(bd);
     this.menu.innerHTML =

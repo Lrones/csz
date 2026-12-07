@@ -124,3 +124,65 @@ export function registerFonts(): void {
     }
   }
 }
+
+/** Cap height of a built-in font in em (from the font's OS/2 table), used to centre labels on their atom. */
+export function capHeight(family: string): number {
+  const f = fontFaces(family)[0] as Font & { tables: { os2?: { sCapHeight?: number } } };
+  const v = f.tables.os2?.sCapHeight;
+  return v ? v / f.unitsPerEm : 0.716;
+}
+
+const hulls = new Map<string, { x: number; y: number }[]>();
+
+/**
+ * Convex hull of the outlines of a text in em, origin at the start of the baseline, y down
+ * (screen). Bonds are clipped against it, so the gap between a bond and a label is the same
+ * all around the letter (round O, slanted N...). Curve control points are included, which
+ * keeps the hull on the safe (outer) side.
+ */
+export function textHull(family: string, text: string, italic = false): { x: number; y: number }[] {
+  const key = `${builtinFont(family).family}/${italic ? 'i' : 'n'}/${text}`;
+  const hit = hulls.get(key);
+  if (hit) return hit;
+  const fonts = fontFaces(family, italic);
+  const pts: { x: number; y: number }[] = [];
+  let x = 0;
+  for (const ch of text) {
+    const g = glyphOf(fonts, ch);
+    if (!g) {
+      const w = DRAWN_SIGNS[ch] ?? 0.6;
+      pts.push({ x, y: 0 }, { x: x + w, y: 0 }, { x: x + w, y: -0.7 }, { x, y: -0.7 });
+      x += w;
+      continue;
+    }
+    const path = g.glyph.getPath(x, 0, 1);
+    for (const c of path.commands as { type: string; x?: number; y?: number; x1?: number; y1?: number; x2?: number; y2?: number }[]) {
+      if (c.x !== undefined && c.y !== undefined) pts.push({ x: c.x, y: c.y });
+      if (c.x1 !== undefined && c.y1 !== undefined) pts.push({ x: c.x1, y: c.y1 });
+      if (c.x2 !== undefined && c.y2 !== undefined) pts.push({ x: c.x2, y: c.y2 });
+    }
+    x += (g.glyph.advanceWidth ?? 0) / g.font.unitsPerEm;
+  }
+  const hull = convexHull(pts);
+  hulls.set(key, hull);
+  return hull;
+}
+
+/** Convex hull (Andrew's monotone chain), counter-clockwise in screen coordinates. */
+export function convexHull(points: { x: number; y: number }[]): { x: number; y: number }[] {
+  const p = [...points].sort((a, b) => a.x - b.x || a.y - b.y);
+  if (p.length < 3) return p;
+  const cross = (o: { x: number; y: number }, a: { x: number; y: number }, b: { x: number; y: number }) => (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
+  const lower: { x: number; y: number }[] = [];
+  for (const q of p) {
+    while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], q) <= 0) lower.pop();
+    lower.push(q);
+  }
+  const upper: { x: number; y: number }[] = [];
+  for (let i = p.length - 1; i >= 0; i--) {
+    const q = p[i];
+    while (upper.length >= 2 && cross(upper[upper.length - 2], upper[upper.length - 1], q) <= 0) upper.pop();
+    upper.push(q);
+  }
+  return [...lower.slice(0, -1), ...upper.slice(0, -1)];
+}

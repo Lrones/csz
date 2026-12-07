@@ -128,6 +128,22 @@ export interface TextBox {
   text: string;
 }
 
+/**
+ * A ring area filled with a colour (behind the bonds), e.g. to mark a pharmacophore or the
+ * aromatic part of a ligand. `atoms` lists the ring in order; the fill disappears when the
+ * ring is broken (an atom is deleted).
+ */
+export interface RingFill {
+  id: number;
+  atoms: number[];
+  color: string;
+}
+
+/** Same ring, regardless of start atom and direction. */
+export function sameRing(p: number[], q: number[]): boolean {
+  return p.length === q.length && p.every((x) => q.includes(x));
+}
+
 /** Distance from p to the nearer of the two bracket lines (vertical sides). */
 export function bracketDistance(b: Bracket, p: Point): number {
   return Math.min(distToSegment(p, { x: b.x1, y: b.y1 }, { x: b.x1, y: b.y2 }), distToSegment(p, { x: b.x2, y: b.y1 }, { x: b.x2, y: b.y2 }));
@@ -139,6 +155,7 @@ export class Molecule {
   haptics = new Map<number, Haptic>();
   brackets = new Map<number, Bracket>();
   texts = new Map<number, TextBox>();
+  ringFills = new Map<number, RingFill>();
   private nextId = 1;
 
   newId(): number {
@@ -183,7 +200,23 @@ export class Molecule {
       const id = this.newId();
       this.texts.set(id, { ...t, id, x: t.x + dx, y: t.y + dy });
     }
+    for (const f of other.ringFills.values()) {
+      const id = this.newId();
+      this.ringFills.set(id, { id, atoms: f.atoms.map((x) => map.get(x)!), color: f.color });
+    }
     return [...map.values()];
+  }
+
+  /** Fills a ring (replacing an earlier fill of the same ring); color undefined removes the fill. */
+  setRingFill(atoms: number[], color: string | undefined): void {
+    for (const f of [...this.ringFills.values()]) if (sameRing(f.atoms, atoms)) this.ringFills.delete(f.id);
+    if (!color) return;
+    const f: RingFill = { id: this.newId(), atoms: [...atoms], color };
+    this.ringFills.set(f.id, f);
+  }
+
+  ringFillOf(atoms: number[]): RingFill | undefined {
+    return [...this.ringFills.values()].find((f) => sameRing(f.atoms, atoms));
   }
 
   addBracket(kind: Bracket['kind'], x1: number, y1: number, x2: number, y2: number, extra: Partial<Bracket> = {}): Bracket {
@@ -210,6 +243,7 @@ export class Molecule {
   }
 
   removeAtom(id: number): void {
+    for (const f of [...this.ringFills.values()]) if (f.atoms.includes(id)) this.ringFills.delete(f.id);
     for (const h of [...this.haptics.values()]) if (h.metal === id) this.removeHaptic(h.id);
     this.atoms.delete(id);
     for (const b of [...this.bonds.values()]) if (b.a === id || b.b === id) this.bonds.delete(b.id);
@@ -292,6 +326,7 @@ export class Molecule {
     for (const h of this.haptics.values()) m.haptics.set(h.id, { ...h, atoms: [...h.atoms] });
     for (const b of this.brackets.values()) m.brackets.set(b.id, { ...b });
     for (const t of this.texts.values()) m.texts.set(t.id, { ...t });
+    for (const f of this.ringFills.values()) m.ringFills.set(f.id, { ...f, atoms: [...f.atoms] });
     m.nextId = this.nextId;
     return m;
   }
@@ -314,6 +349,7 @@ export class Molecule {
       const inside = this.atomsInBracket(b);
       if (inside.length && inside.every((id) => keep.has(id))) m.brackets.set(b.id, { ...b });
     }
+    for (const f of this.ringFills.values()) if (f.atoms.every((id) => keep.has(id))) m.ringFills.set(f.id, { ...f, atoms: [...f.atoms] });
     m.nextId = this.nextId;
     return m;
   }
@@ -321,7 +357,7 @@ export class Molecule {
   /** Ensures newly created ids never collide after loading external data. */
   syncNextId(): void {
     let max = 0;
-    for (const map of [this.atoms, this.bonds, this.haptics, this.brackets, this.texts]) for (const k of map.keys()) max = Math.max(max, k);
+    for (const map of [this.atoms, this.bonds, this.haptics, this.brackets, this.texts, this.ringFills]) for (const k of map.keys()) max = Math.max(max, k);
     this.nextId = max + 1;
   }
 

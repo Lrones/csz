@@ -1,4 +1,4 @@
-import { BRACKET_KINDS, Molecule, type Atom, type Bond, type BondColoring, type Bracket, type Haptic, type TextBox } from '../model/molecule';
+import { BRACKET_KINDS, Molecule, type Atom, type Bond, type BondColoring, type Bracket, type Haptic, type RingFill, type TextBox } from '../model/molecule';
 
 /**
  * The .csz format: plain JSON, the source of truth for every drawing.
@@ -18,6 +18,8 @@ export interface CszDocument {
     brackets?: Bracket[];
     /** Free text boxes (optional). */
     texts?: TextBox[];
+    /** Filled ring areas (optional). */
+    ringFills?: RingFill[];
   };
   /** Free-form view settings (style, colour scheme...). */
   settings?: Record<string, unknown>;
@@ -85,6 +87,7 @@ export function toCsz(mol: Molecule, settings?: Record<string, unknown>): CszDoc
       haptics: [...mol.haptics.values()].map((h) => ({ id: h.id, metal: h.metal, atoms: [...h.atoms] })),
       ...(mol.brackets.size ? { brackets: [...mol.brackets.values()].map(bracketOut) } : {}),
       ...(mol.texts.size ? { texts: [...mol.texts.values()].map(textOut) } : {}),
+      ...(mol.ringFills.size ? { ringFills: [...mol.ringFills.values()].map((f) => ({ id: f.id, atoms: [...f.atoms], color: f.color })) } : {}),
     },
     ...(settings ? { settings } : {}),
   };
@@ -118,6 +121,11 @@ export function parseCsz(text: string): { molecule: Molecule; settings?: Record<
   for (const t of doc.molecule.texts ?? []) {
     if (typeof t.id !== 'number' || typeof t.x !== 'number' || typeof t.y !== 'number' || typeof t.text !== 'string') throw new Error('Invalid text box');
     mol.texts.set(t.id, textOut(t));
+  }
+  for (const f of doc.molecule.ringFills ?? []) {
+    if (typeof f.id !== 'number' || !Array.isArray(f.atoms) || f.atoms.length < 3 || !f.atoms.every((x) => mol.atoms.has(x))) throw new Error('Invalid ring fill');
+    if (typeof f.color !== 'string' || !/^#[0-9a-f]{6}$/i.test(f.color)) throw new Error('Invalid ring fill colour');
+    mol.ringFills.set(f.id, { id: f.id, atoms: [...f.atoms], color: f.color.toLowerCase() });
   }
   mol.syncNextId();
   return { molecule: mol, settings: doc.settings };

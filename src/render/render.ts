@@ -1,9 +1,9 @@
 import { chargeKind, implicitHydrogens, isOverValent, lonePairCount } from '../model/chemistry';
 import { abbreviation, isParsed } from '../model/abbreviations';
-import { markupSegs, type Seg } from '../model/label-parser';
+import { markupSegs, textSegs, type Seg } from '../model/label-parser';
 import { elementColor, isMetal } from '../model/elements';
 import type { Atom, Bond, BondColoring, Bracket, Molecule, Point, TextBox } from '../model/molecule';
-import { measureText } from './fonts';
+import { capHeight, measureText, textHull } from './fonts';
 import { HAS_DRAWN_SIGN, outlineText } from './outline';
 import { STYLES, type DrawingStyle } from './style';
 
@@ -45,13 +45,19 @@ export interface LabelBox {
   /** Half width / half height of the element symbol box (used to clip bonds). */
   hw: number;
   hh: number;
+  /**
+   * Outline hull of the symbol in pt, relative to the atom (y down), and the gap bonds keep
+   * from it. When set, bonds end at the same distance from the letters all around.
+   */
+  hull?: Point[];
+  gap?: number;
 }
 
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 /** Approximate advance widths (fraction of font size) for Arial/Helvetica. */
-function textWidth(s: string, size: number): number {
-  return measureText(cur.fontFamily, s, size);
+function textWidth(s: string, size: number, italic = false): number {
+  return measureText(cur.fontFamily, s, size, italic);
 }
 
 /**
@@ -82,9 +88,42 @@ export function labelBox(mol: Molecule, atom: Atom, style: DrawingStyle): LabelB
   const fs = style.fontSize;
   const group = groupLabel(mol, atom, style);
   // Bonds end at the character of the attachment atom.
-  if (group) return { hw: group.anchorW / 2 + style.margin, hh: fs * 0.36 + style.margin };
-  const w = /[_^]/.test(atom.el) ? layoutSegs(markupSegs(atom.el), fs).width : textWidth(atom.el, fs);
-  return { hw: w / 2 + style.margin, hh: fs * 0.36 + style.margin };
+  if (group) return { hw: group.anchorW / 2 + style.margin, hh: capHalf(fs) + style.margin };
+  if (/[_^]/.test(atom.el)) return { hw: layoutSegs(markupSegs(atom.el), fs).width / 2 + style.margin, hh: capHalf(fs) + style.margin };
+  const w = textWidth(atom.el, fs);
+  // The symbol is centred on the atom, its cap height centred vertically (see drawLabel).
+  const hull = textHull(style.fontFamily, atom.el).map((q) => ({ x: q.x * fs - w / 2, y: q.y * fs + capHalf(fs) }));
+  return { hw: w / 2 + style.margin, hh: capHalf(fs) + style.margin, hull, gap: style.margin };
+}
+
+/** Half the cap height of the drawing font at size fs: labels are centred on it. */
+function capHalf(fs: number): number {
+  return (fs * capHeight(cur.fontFamily)) / 2;
+}
+
+/** Signed distance from q to a convex polygon (negative inside), for either winding. */
+function hullDistance(q: Point, hull: Point[]): number {
+  let pos = false;
+  let neg = false;
+  let best = Infinity;
+  for (let i = 0; i < hull.length; i++) {
+    const a = hull[i];
+    const b = hull[(i + 1) % hull.length];
+    best = Math.min(best, distSeg(q, a, b));
+    // Inside a convex polygon, q lies on the same side of every edge.
+    const c = (b.x - a.x) * (q.y - a.y) - (b.y - a.y) * (q.x - a.x);
+    if (c > 1e-12) pos = true;
+    else if (c < -1e-12) neg = true;
+  }
+  return pos && neg ? best : -best;
+}
+
+function distSeg(p: Point, a: Point, b: Point): number {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const l2 = dx * dx + dy * dy;
+  const t = l2 ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / l2)) : 0;
+  return Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy);
 }
 
 interface Run {
@@ -164,7 +203,7 @@ export function layoutSegs(segs: Seg[], fs: number): GroupLabel {
   let seen = false;
   for (const sg of segs) {
     const size = sg.kind === 'sub' || sg.kind === 'sup' ? subOf(fs) : fs;
-    const width = textWidth(sg.text, size);
+    const width = textWidth(sg.text, size, sg.kind === 'italic');
     if (sg.anchor && !seen) {
       anchorX = x;
       anchorW = width;
@@ -178,10 +217,30 @@ export function layoutSegs(segs: Seg[], fs: number): GroupLabel {
 }
 
 /** Shortens segment p->q so it starts outside the label box around p. */
-function clipAt(p: Point, q: Point, box: LabelBox | null): Point {
+/**
+ * Where a line from p towards q leaves an atom's label. With an outline hull (relative to the
+ * atom at `center`) the line ends `gap` away from the letters; otherwise at the label box.
+ */
+function clipAt(p: Point, q: Point, box: LabelBox | null, center: Point = p): Point {
   if (!box) return p;
   const dx = q.x - p.x;
   const dy = q.y - p.y;
+  if (box.hull && box.hull.length >= 3) {
+    // Outwards from p: the first point that is `gap` away from the outline. Along a line
+    // leaving the letters the distance only grows, so bisection finds it.
+    const gap = box.gap ?? 0;
+    const f = (t: number) => hullDistance({ x: p.x + dx * t - center.x, y: p.y + dy * t - center.y }, box.hull!) - gap;
+    if (f(0) >= 0) return p;
+    if (f(1) <= 0) return q;
+    let lo = 0;
+    let hi = 1;
+    for (let i = 0; i < 30; i++) {
+      const mid = (lo + hi) / 2;
+      if (f(mid) < 0) lo = mid;
+      else hi = mid;
+    }
+    return { x: p.x + dx * hi, y: p.y + dy * hi };
+  }
   const tx = dx === 0 ? Infinity : box.hw / Math.abs(dx);
   const ty = dy === 0 ? Infinity : box.hh / Math.abs(dy);
   const t = Math.min(tx, ty, 1);
@@ -212,6 +271,8 @@ interface Ctx {
   grad?: number;
   /** Extent of each drawn label (for highlights), and of its head atom alone. */
   ext?: Map<number, Extent & { head: Extent }>;
+  /** Atoms whose (ionic) charge is written at the square bracket around their complex instead. */
+  chargeOutside?: Set<number>;
 }
 
 /**
@@ -348,6 +409,11 @@ function bondColor(ctx: Ctx, atom: Atom, bond?: Bond, other?: Atom): string {
   // A 'full' atom paints the whole bond; when both ends are 'full', a heteroatom wins over carbon.
   if (other && theirs === 'full' && (own !== 'full' || (atom.el === 'C' && other.el !== 'C'))) return color(ctx, other);
   return own !== 'no' ? color(ctx, atom) : '#000000';
+}
+
+/** Length of one half-wave of a wavy bond in pt: about the width of a wedge's wide end, never tiny. */
+export function wavyHalfWave(s: DrawingStyle): number {
+  return Math.max(Math.max(s.boldWidth, s.lineWidth) * 1.25, s.lineWidth * 3.5);
 }
 
 /** Line from p to q; split into two colour halves when the end colours differ. */
@@ -491,6 +557,27 @@ function drawBond(ctx: Ctx, bond: Bond): void {
     return;
   }
 
+  if (bond.stereo === 'wavy' && bond.order === 1) {
+    // Wavy bond (IUPAC ST-1.2, configuration unknown): a row of alternating half circles
+    // along the bond, starting at atom a. Whole half-waves, so both ends lie on the bond axis.
+    const l = Math.hypot(pb.x - pa.x, pb.y - pa.y);
+    const n = Math.max(2, Math.round(l / wavyHalfWave(s)));
+    const amp = wavyHalfWave(s) * 0.55;
+    const step = l / n;
+    let d = `M${fmt(pa.x)} ${fmt(pa.y)}`;
+    for (let i = 0; i < n; i++) {
+      const sgn = i % 2 ? -1 : 1;
+      const t0 = i * step;
+      const c1 = { x: pa.x + ux * (t0 + step * 0.05) + nx * amp * sgn * 1.33, y: pa.y + uy * (t0 + step * 0.05) + ny * amp * sgn * 1.33 };
+      const c2 = { x: pa.x + ux * (t0 + step * 0.95) + nx * amp * sgn * 1.33, y: pa.y + uy * (t0 + step * 0.95) + ny * amp * sgn * 1.33 };
+      const e = { x: pa.x + ux * (t0 + step), y: pa.y + uy * (t0 + step) };
+      d += ` C${fmt(c1.x)} ${fmt(c1.y)} ${fmt(c2.x)} ${fmt(c2.y)} ${fmt(e.x)} ${fmt(e.y)}`;
+    }
+    const paint = ca === cb ? ca : gradientPaint(ctx, pa, pb, ca, cb);
+    ctx.out.push(`<path d="${d}" fill="none" stroke="${paint}" stroke-width="${fmt(s.lineWidth)}" stroke-linecap="round" stroke-linejoin="round"/>`);
+    return;
+  }
+
   if (bond.stereo === 'wedge' && bond.order === 1) {
     // The narrow end is exactly as wide as a normal line, never thinner; the wide end is the bold width.
     const w0 = s.lineWidth / 2;
@@ -535,8 +622,9 @@ function drawBond(ctx: Ctx, bond: Bond): void {
     line(ctx, pa, pb, ca, cb);
     for (const sign of [1, -1]) {
       const off = { x: nx * d * sign, y: ny * d * sign };
-      const p = clipAt({ x: pa0.x + off.x, y: pa0.y + off.y }, pb0, ba);
-      const q = clipAt({ x: pb0.x + off.x, y: pb0.y + off.y }, pa0, bb);
+      // Parallel to the middle line, each end cut at its label.
+      const p = clipAt({ x: pa0.x + off.x, y: pa0.y + off.y }, { x: pb0.x + off.x, y: pb0.y + off.y }, ba, pa0);
+      const q = clipAt({ x: pb0.x + off.x, y: pb0.y + off.y }, { x: pa0.x + off.x, y: pa0.y + off.y }, bb, pb0);
       line(ctx, p, q, ca, cb);
     }
     return;
@@ -547,8 +635,8 @@ function drawBond(ctx: Ctx, bond: Bond): void {
   if (side === 0) {
     for (const sign of [0.5, -0.5]) {
       const off = { x: nx * d * sign, y: ny * d * sign };
-      const p = clipAt({ x: pa0.x + off.x, y: pa0.y + off.y }, { x: pb0.x + off.x, y: pb0.y + off.y }, ba);
-      const q = clipAt({ x: pb0.x + off.x, y: pb0.y + off.y }, { x: pa0.x + off.x, y: pa0.y + off.y }, bb);
+      const p = clipAt({ x: pa0.x + off.x, y: pa0.y + off.y }, { x: pb0.x + off.x, y: pb0.y + off.y }, ba, pa0);
+      const q = clipAt({ x: pb0.x + off.x, y: pb0.y + off.y }, { x: pa0.x + off.x, y: pa0.y + off.y }, bb, pb0);
       line(ctx, p, q, ca, cb);
     }
     return;
@@ -559,8 +647,8 @@ function drawBond(ctx: Ctx, bond: Bond): void {
   const trim = d * 0.9;
   let p = { x: pa0.x + off.x, y: pa0.y + off.y };
   let q = { x: pb0.x + off.x, y: pb0.y + off.y };
-  p = ba ? clipAt(p, q, ba) : { x: p.x + ux * trim, y: p.y + uy * trim };
-  q = bb ? clipAt(q, p, bb) : { x: q.x - ux * trim, y: q.y - uy * trim };
+  p = ba ? clipAt(p, q, ba, pa0) : { x: p.x + ux * trim, y: p.y + uy * trim };
+  q = bb ? clipAt(q, p, bb, pb0) : { x: q.x - ux * trim, y: q.y - uy * trim };
   line(ctx, p, q, ca, cb);
 }
 
@@ -660,13 +748,23 @@ function drawGroupLabel(ctx: Ctx, atom: Atom, g: GroupLabel): void {
   const y2 = p.y + fs * 0.5;
   ctx.ext?.set(atom.id, { x1: p.x + g.startX, x2: p.x + g.startX + g.width, y1, y2, head: { x1: p.x - g.anchorW / 2, x2: p.x + g.anchorW / 2, y1, y2 } });
   ctx.out.push(
-    `<text x="${fmt(p.x + g.startX)}" y="${fmt(p.y + fs * 0.36)}" font-size="${fmt(fs)}" font-family="${s.fontFamily}" fill="#000" data-abbr="${esc(atom.abbr!)}">${spans.join('')}</text>`,
+    `<text x="${fmt(p.x + g.startX)}" y="${fmt(p.y + capHalf(fs))}" font-size="${fmt(fs)}" font-family="${s.fontFamily}" fill="#000" data-abbr="${esc(atom.abbr!)}">${spans.join('')}</text>`,
   );
-  if (ctx.o.editor && isOverValent(ctx.mol, atom)) {
-    ctx.out.push(
-      `<circle cx="${fmt(p.x)}" cy="${fmt(p.y)}" r="${fmt(fs * 0.75)}" fill="none" stroke="#d00" stroke-width="${fmt(s.lineWidth)}" stroke-dasharray="1 1"/>`,
-    );
-  }
+}
+
+/**
+ * Editor-only mark for an atom that breaks the valence rules: a dashed red circle around the
+ * label, or around the bare vertex of an unlabelled carbon (smaller, so it does not hide the bonds).
+ */
+function drawValenceWarning(ctx: Ctx, atom: Atom): void {
+  const s = ctx.o.style;
+  const p = ctx.pos(atom);
+  const e = ctx.ext?.get(atom.id);
+  const r = e ? Math.max(s.fontSize * 0.75, (e.x2 - e.x1) / 2 + s.fontSize * 0.15) : s.fontSize * 0.55;
+  const cx = e ? (e.x1 + e.x2) / 2 : p.x;
+  ctx.out.push(
+    `<circle class="valence-warning" cx="${fmt(cx)}" cy="${fmt(p.y)}" r="${fmt(r)}" fill="none" stroke="#d00" stroke-width="${fmt(s.lineWidth)}" stroke-dasharray="1 1"/>`,
+  );
 }
 
 /**
@@ -705,7 +803,7 @@ function drawLabel(ctx: Ctx, atom: Atom): void {
   const h = labelHydrogens(mol, atom);
   const side = hSide(mol, atom);
   const hLeft = side === 'left';
-  const base = p.y + fs * 0.36;
+  const base = p.y + capHalf(fs);
   const sub = subOf(fs);
   const elW = textWidth(atom.el, fs);
   const font = `font-family="${s.fontFamily}"`;
@@ -738,7 +836,7 @@ function drawLabel(ctx: Ctx, atom: Atom): void {
   }
   const sup = (txt: string, x: number, anchor: 'start' | 'end') =>
     `<text x="${fmt(x)}" y="${fmt(base - fs * 0.45)}" text-anchor="${anchor}" font-size="${fmt(sub)}" ${font} fill="${col}">${esc(txt)}</text>`;
-  if (atom.charge) {
+  if (atom.charge && !ctx.chargeOutside?.has(atom.id)) {
     // Charge sits at the upper right of the symbol (after H when H is on the right).
     parts.push(sup(chargeText(ctx.mol, atom), hLeft ? p.x + elW / 2 + fs * 0.03 : right + fs * 0.03, 'start'));
   }
@@ -755,11 +853,6 @@ function drawLabel(ctx: Ctx, atom: Atom): void {
     head: { x1: p.x - headW / 2, x2: p.x + headW / 2, y1: p.y - fs * 0.5, y2: p.y + fs * 0.5 },
   });
   ctx.out.push(...parts);
-  if (o.editor && isOverValent(mol, atom)) {
-    ctx.out.push(
-      `<circle cx="${fmt(p.x)}" cy="${fmt(p.y)}" r="${fmt(fs * 0.75)}" fill="none" stroke="#d00" stroke-width="${fmt(s.lineWidth)}" stroke-dasharray="1 1"/>`,
-    );
-  }
 }
 
 /**
@@ -816,6 +909,9 @@ function drawElectrons(ctx: Ctx, atom: Atom): void {
   }
   // The charge sits upper right; with no bonds the even layout already leaves that free.
   if (atom.charge && taken.length) taken.push(-Math.PI / 4);
+  // The isotope sits upper left, the partial charge where it was put (or the freest side).
+  if (atom.isotope && labelled) taken.push((-3 * Math.PI) / 4);
+  if (atom.partial) taken.push((partialPosition(mol, atom, s).angle * Math.PI) / 180);
   const items: ('pair' | 'single')[] = [...Array(singles).fill('single'), ...Array(pairs).fill('pair')];
   const angles = electronAngles(taken, items.length);
   items.forEach((item, idx) => {
@@ -823,7 +919,7 @@ function drawElectrons(ctx: Ctx, atom: Atom): void {
     const ux = Math.cos(best);
     const uy = Math.sin(best);
     // Outside the symbol box (wider than high), or close to a bare vertex.
-    const box = labelled ? { hw: textWidth(atom.el, fs) / 2, hh: fs * 0.36 } : { hw: s.lineWidth, hh: s.lineWidth };
+    const box = labelled ? { hw: textWidth(atom.el, fs) / 2, hh: capHalf(fs) } : { hw: s.lineWidth, hh: s.lineWidth };
     const t = Math.min(Math.abs(ux) > 1e-6 ? box.hw / Math.abs(ux) : Infinity, Math.abs(uy) > 1e-6 ? box.hh / Math.abs(uy) : Infinity);
     const r = t + fs * 0.2;
     const c = { x: p.x + ux * r, y: p.y + uy * r };
@@ -1020,7 +1116,7 @@ export function renderBody(mol: Molecule, o: RenderOptions): string {
       const k = o.style.bondLength;
       const fs = o.style.fontSize;
       const minus = ionic.centres.map(
-        (c) => `<text x="${fmt(c.x * k)}" y="${fmt(c.y * k + fs * 0.36)}" font-size="${fmt(fs)}" font-family="${o.style.fontFamily}" text-anchor="middle" fill="#000">−</text>`,
+        (c) => `<text x="${fmt(c.x * k)}" y="${fmt(c.y * k + capHalf(fs))}" font-size="${fmt(fs)}" font-family="${o.style.fontFamily}" text-anchor="middle" fill="#000">−</text>`,
       );
       return [renderBody(ionic.mol, { ...o, hapticStyle: 'dashed' }), ...minus].join('\n');
     }
@@ -1037,10 +1133,21 @@ export function renderBody(mol: Molecule, o: RenderOptions): string {
       (ringCircleOverride(mol, ring) ?? o.aromaticCircles !== false) && ringEllipse(ring.map((id) => ctx.pos(mol.atom(id)))) !== null,
   );
   for (const ring of aro) ring.forEach((id, i) => ctx.aroBonds.add(mol.bondBetween(id, ring[(i + 1) % ring.length])!.id));
+  // Complex ions: ionic charges inside square brackets are written once, at the bracket.
+  ctx.chargeOutside = new Set();
+  for (const br of mol.brackets.values()) for (const id of bracketChargeAtoms(mol, br)) ctx.chargeOutside.add(id);
   // Labels are laid out first so that highlights (drawn first, under everything) know their size.
   ctx.ext = new Map();
   for (const a of mol.atoms.values()) if (boxes.get(a.id)) drawLabel(ctx, a);
   const labels = ctx.out.splice(0);
+  // Ring fills at the very bottom, under highlights and bonds. A fill whose ring was broken
+  // (a bond removed) is not drawn.
+  for (const f of mol.ringFills.values()) {
+    const closed = f.atoms.every((id, i) => mol.atoms.has(id) && mol.bondBetween(id, f.atoms[(i + 1) % f.atoms.length]));
+    if (!closed) continue;
+    const pts = f.atoms.map((id) => ctx.pos(mol.atom(id)));
+    ctx.out.push(`<path class="ring-fill" d="M${pts.map((q) => `${fmt(q.x)} ${fmt(q.y)}`).join(' L')} Z" fill="${f.color}" stroke="none"/>`);
+  }
   // Bond highlights first, under the atom highlights: broad bands with round ends, so the
   // highlights of neighbouring bonds join into one stroke.
   for (const b of mol.bonds.values()) {
@@ -1055,6 +1162,7 @@ export function renderBody(mol: Molecule, o: RenderOptions): string {
   for (const ring of aro) drawRingCircle(ctx, ring);
   ctx.out.push(...labels);
   for (const a of mol.atoms.values()) drawElectrons(ctx, a);
+  if (o.editor) for (const a of mol.atoms.values()) if (isOverValent(mol, a)) drawValenceWarning(ctx, a);
   drawAnnotations(ctx);
   for (const br of mol.brackets.values()) drawBracket(ctx, br);
   for (const t of mol.texts.values()) ctx.out.push(textBoxSvg(t, o.style));
@@ -1090,7 +1198,7 @@ export function highlightSvg(e: { x1: number; y1: number; x2: number; y2: number
  * A pair of brackets: square (ions, complexes), round (repeating units) or curly, hooks pointing
  * inwards; superscript text (charge) at the top right, subscript text (n) at the bottom right.
  */
-export function bracketSvg(b: Bracket, style: DrawingStyle, color = '#000'): string {
+export function bracketSvg(b: Bracket, style: DrawingStyle, color = '#000', mol?: Molecule): string {
   const k = style.bondLength;
   const [x1, y1, x2, y2] = [b.x1 * k, b.y1 * k, b.x2 * k, b.y2 * k];
   const h = Math.min((y2 - y1) * 0.12, k * 0.22, (x2 - x1) / 4);
@@ -1108,10 +1216,11 @@ export function bracketSvg(b: Bracket, style: DrawingStyle, color = '#000'): str
   const small = style.fontSize * 0.8;
   const font = `font-family="${style.fontFamily}"`;
   const text = (t: string, y: number) => {
-    const g = layoutSegs(markupSegs(t), small);
+    const g = layoutSegs(textSegs(t), small);
     return `<text x="${fmt(x2 + lw * 2)}" y="${fmt(y)}" font-size="${fmt(small)}" ${font} fill="${color}">${segTspans(g.runs, small)}</text>`;
   };
-  if (b.sup) out.push(text(b.sup, y1 + small * 0.55));
+  const sup = bracketSup(b, mol);
+  if (sup) out.push(text(sup, y1 + small * 0.55));
   if (b.sub) out.push(text(b.sub, y2 + small * 0.45));
   return out.join('');
 }
@@ -1123,7 +1232,7 @@ const TEXT_LINE = 1.25;
 export function textBoxExtent(t: TextBox, style: DrawingStyle): { x1: number; y1: number; x2: number; y2: number } {
   const fs = style.fontSize;
   const lines = t.text.split('\n');
-  const w = Math.max(fs * 0.3, ...lines.map((l) => layoutSegs(markupSegs(l), fs).width));
+  const w = Math.max(fs * 0.3, ...lines.map((l) => layoutSegs(textSegs(l), fs).width));
   const x1 = t.x * style.bondLength;
   const y1 = t.y * style.bondLength;
   return { x1, y1, x2: x1 + w, y2: y1 + lines.length * fs * TEXT_LINE };
@@ -1138,14 +1247,70 @@ export function textBoxSvg(t: TextBox, style: DrawingStyle, color = '#000'): str
     .split('\n')
     .map((line, i) => {
       if (!line) return '';
-      const g = layoutSegs(markupSegs(line), fs);
+      const g = layoutSegs(textSegs(line), fs);
       return `<text x="${fmt(x)}" y="${fmt(y + fs * (i * TEXT_LINE + 0.95))}" font-size="${fmt(fs)}" font-family="${style.fontFamily}" fill="${color}" xml:space="preserve">${segTspans(g.runs, fs)}</text>`;
     })
     .join('');
 }
 
 function drawBracket(ctx: Ctx, b: Bracket): void {
-  ctx.out.push(bracketSvg(b, ctx.o.style));
+  ctx.out.push(bracketSvg(b, ctx.o.style, '#000', ctx.mol));
+}
+
+/**
+ * Extent of each atom's drawn label (symbol, H, counts) in model units, for fitting brackets
+ * around labelled atoms. Atoms without a label are left out.
+ */
+export function labelExtents(mol: Molecule, style: DrawingStyle): Map<number, { x1: number; y1: number; x2: number; y2: number }> {
+  cur = style;
+  const k = style.bondLength;
+  const boxes = new Map<number, LabelBox | null>();
+  for (const a of mol.atoms.values()) boxes.set(a.id, labelBox(mol, a, style));
+  const ctx: Ctx = { mol, o: { style, colors: 'mono', dativeArrows: true }, pos: (a) => ({ x: a.x * k, y: a.y * k }), boxes, out: [], rings: [], aroBonds: new Set(), ext: new Map() };
+  for (const a of mol.atoms.values()) if (boxes.get(a.id)) drawLabel(ctx, a);
+  const out = new Map<number, { x1: number; y1: number; x2: number; y2: number }>();
+  for (const [id, e] of ctx.ext!) out.set(id, { x1: e.x1 / k, y1: e.y1 / k, x2: e.x2 / k, y2: e.y2 / k });
+  return out;
+}
+
+/** Charge text such as "3+", "2−", "+" (IUPAC: number before the sign, no circle for ions). */
+export function ionChargeText(charge: number): string {
+  if (!charge) return '';
+  return (Math.abs(charge) > 1 ? String(Math.abs(charge)) : '') + (charge > 0 ? '+' : '−');
+}
+
+/**
+ * Net ionic charge of the atoms inside a square bracket (formal charges, drawn circled, stay
+ * on their atoms): [Co(NH3)6]3+ rather than Co3+ inside the bracket. 0 for other brackets.
+ */
+export function bracketIonCharge(mol: Molecule, b: Bracket): number {
+  if (b.kind !== 'square') return 0;
+  let q = 0;
+  for (const id of mol.atomsInBracket(b)) {
+    const a = mol.atom(id);
+    if (a.charge && chargeKind(mol, a) === 'ionic') q += a.charge;
+  }
+  return q;
+}
+
+/**
+ * Atoms whose charge the bracket shows: the ionic charges inside, when the bracket's
+ * superscript is automatic (empty) or the same charge typed by hand.
+ */
+export function bracketChargeAtoms(mol: Molecule, b: Bracket): number[] {
+  const q = bracketIonCharge(mol, b);
+  if (!q) return [];
+  if (b.sup && b.sup.replace(/-/g, '−').replace(/[\^{}]/g, '') !== ionChargeText(q)) return [];
+  return mol.atomsInBracket(b).filter((id) => {
+    const a = mol.atom(id);
+    return a.charge && chargeKind(mol, a) === 'ionic';
+  });
+}
+
+/** What the bracket writes at its top right: the typed superscript, or the complex's charge. */
+export function bracketSup(b: Bracket, mol?: Molecule): string | undefined {
+  if (b.sup) return b.sup;
+  return mol ? ionChargeText(bracketIonCharge(mol, b)) || undefined : undefined;
 }
 
 /**
@@ -1194,7 +1359,7 @@ export function bounds(mol: Molecule, style: DrawingStyle): { x: number; y: numb
   let maxY = -Infinity;
   for (const b of mol.brackets.values()) {
     const k = style.bondLength;
-    const textW = Math.max(b.sup?.length ?? 0, b.sub?.length ?? 0) * style.fontSize * 0.6;
+    const textW = Math.max(bracketSup(b, mol)?.length ?? 0, b.sub?.length ?? 0) * style.fontSize * 0.6;
     minX = Math.min(minX, b.x1 * k - style.lineWidth * 2);
     maxX = Math.max(maxX, b.x2 * k + textW + style.lineWidth * 3);
     minY = Math.min(minY, b.y1 * k - style.fontSize * 0.5);

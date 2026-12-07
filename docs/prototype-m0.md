@@ -71,7 +71,8 @@ formula/mass calculation with RDKit's for organic and organometallic molecules).
 - SMILES cannot express η bonds; CSZ shows no SMILES rather than a wrong one. A future option is CXSMILES
   coordinate bonds.
 - Bulky ligands (PPh3) clash when idealising the geometry; the layout step then keeps RDKit's layout.
-- Charges of complex ions should eventually go outside square brackets (`[Co(NH3)6]3+`); the prototype
-  attaches them to the metal.
-- Label placement is approximate (character widths estimated); the real renderer needs font metrics.
+- Charges of complex ions: done in M1. A square bracket writes the net ionic charge of the atoms inside
+  (`[Co(NH3)6]3+`); formal (circled) charges stay on their atoms.
+- Label placement: done in M1. Widths, kerning and cap height come from the built-in fonts; bonds end at a
+  fixed gap from the outline hull of the letters.
 - Not in M0: reactions and arrows, isotope patterns, CDX, filled rings, touch/stylus gestures, PWA install.

@@ -3,7 +3,7 @@ import { abbreviation, isParsed } from '../model/abbreviations';
 import { markupSegs, textSegs, type Seg } from '../model/label-parser';
 import { elementColor, isMetal } from '../model/elements';
 import type { Atom, Bond, BondColoring, Bracket, Molecule, Point, TextBox } from '../model/molecule';
-import { measureText } from './fonts';
+import { capHeight, measureText, textHull } from './fonts';
 import { HAS_DRAWN_SIGN, outlineText } from './outline';
 import { STYLES, type DrawingStyle } from './style';
 
@@ -45,6 +45,12 @@ export interface LabelBox {
   /** Half width / half height of the element symbol box (used to clip bonds). */
   hw: number;
   hh: number;
+  /**
+   * Outline hull of the symbol in pt, relative to the atom (y down), and the gap bonds keep
+   * from it. When set, bonds end at the same distance from the letters all around.
+   */
+  hull?: Point[];
+  gap?: number;
 }
 
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -82,9 +88,42 @@ export function labelBox(mol: Molecule, atom: Atom, style: DrawingStyle): LabelB
   const fs = style.fontSize;
   const group = groupLabel(mol, atom, style);
   // Bonds end at the character of the attachment atom.
-  if (group) return { hw: group.anchorW / 2 + style.margin, hh: fs * 0.36 + style.margin };
-  const w = /[_^]/.test(atom.el) ? layoutSegs(markupSegs(atom.el), fs).width : textWidth(atom.el, fs);
-  return { hw: w / 2 + style.margin, hh: fs * 0.36 + style.margin };
+  if (group) return { hw: group.anchorW / 2 + style.margin, hh: capHalf(fs) + style.margin };
+  if (/[_^]/.test(atom.el)) return { hw: layoutSegs(markupSegs(atom.el), fs).width / 2 + style.margin, hh: capHalf(fs) + style.margin };
+  const w = textWidth(atom.el, fs);
+  // The symbol is centred on the atom, its cap height centred vertically (see drawLabel).
+  const hull = textHull(style.fontFamily, atom.el).map((q) => ({ x: q.x * fs - w / 2, y: q.y * fs + capHalf(fs) }));
+  return { hw: w / 2 + style.margin, hh: capHalf(fs) + style.margin, hull, gap: style.margin };
+}
+
+/** Half the cap height of the drawing font at size fs: labels are centred on it. */
+function capHalf(fs: number): number {
+  return (fs * capHeight(cur.fontFamily)) / 2;
+}
+
+/** Signed distance from q to a convex polygon (negative inside), for either winding. */
+function hullDistance(q: Point, hull: Point[]): number {
+  let pos = false;
+  let neg = false;
+  let best = Infinity;
+  for (let i = 0; i < hull.length; i++) {
+    const a = hull[i];
+    const b = hull[(i + 1) % hull.length];
+    best = Math.min(best, distSeg(q, a, b));
+    // Inside a convex polygon, q lies on the same side of every edge.
+    const c = (b.x - a.x) * (q.y - a.y) - (b.y - a.y) * (q.x - a.x);
+    if (c > 1e-12) pos = true;
+    else if (c < -1e-12) neg = true;
+  }
+  return pos && neg ? best : -best;
+}
+
+function distSeg(p: Point, a: Point, b: Point): number {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const l2 = dx * dx + dy * dy;
+  const t = l2 ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / l2)) : 0;
+  return Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy);
 }
 
 interface Run {
@@ -178,10 +217,30 @@ export function layoutSegs(segs: Seg[], fs: number): GroupLabel {
 }
 
 /** Shortens segment p->q so it starts outside the label box around p. */
-function clipAt(p: Point, q: Point, box: LabelBox | null): Point {
+/**
+ * Where a line from p towards q leaves an atom's label. With an outline hull (relative to the
+ * atom at `center`) the line ends `gap` away from the letters; otherwise at the label box.
+ */
+function clipAt(p: Point, q: Point, box: LabelBox | null, center: Point = p): Point {
   if (!box) return p;
   const dx = q.x - p.x;
   const dy = q.y - p.y;
+  if (box.hull && box.hull.length >= 3) {
+    // Outwards from p: the first point that is `gap` away from the outline. Along a line
+    // leaving the letters the distance only grows, so bisection finds it.
+    const gap = box.gap ?? 0;
+    const f = (t: number) => hullDistance({ x: p.x + dx * t - center.x, y: p.y + dy * t - center.y }, box.hull!) - gap;
+    if (f(0) >= 0) return p;
+    if (f(1) <= 0) return q;
+    let lo = 0;
+    let hi = 1;
+    for (let i = 0; i < 30; i++) {
+      const mid = (lo + hi) / 2;
+      if (f(mid) < 0) lo = mid;
+      else hi = mid;
+    }
+    return { x: p.x + dx * hi, y: p.y + dy * hi };
+  }
   const tx = dx === 0 ? Infinity : box.hw / Math.abs(dx);
   const ty = dy === 0 ? Infinity : box.hh / Math.abs(dy);
   const t = Math.min(tx, ty, 1);
@@ -563,8 +622,9 @@ function drawBond(ctx: Ctx, bond: Bond): void {
     line(ctx, pa, pb, ca, cb);
     for (const sign of [1, -1]) {
       const off = { x: nx * d * sign, y: ny * d * sign };
-      const p = clipAt({ x: pa0.x + off.x, y: pa0.y + off.y }, pb0, ba);
-      const q = clipAt({ x: pb0.x + off.x, y: pb0.y + off.y }, pa0, bb);
+      // Parallel to the middle line, each end cut at its label.
+      const p = clipAt({ x: pa0.x + off.x, y: pa0.y + off.y }, { x: pb0.x + off.x, y: pb0.y + off.y }, ba, pa0);
+      const q = clipAt({ x: pb0.x + off.x, y: pb0.y + off.y }, { x: pa0.x + off.x, y: pa0.y + off.y }, bb, pb0);
       line(ctx, p, q, ca, cb);
     }
     return;
@@ -575,8 +635,8 @@ function drawBond(ctx: Ctx, bond: Bond): void {
   if (side === 0) {
     for (const sign of [0.5, -0.5]) {
       const off = { x: nx * d * sign, y: ny * d * sign };
-      const p = clipAt({ x: pa0.x + off.x, y: pa0.y + off.y }, { x: pb0.x + off.x, y: pb0.y + off.y }, ba);
-      const q = clipAt({ x: pb0.x + off.x, y: pb0.y + off.y }, { x: pa0.x + off.x, y: pa0.y + off.y }, bb);
+      const p = clipAt({ x: pa0.x + off.x, y: pa0.y + off.y }, { x: pb0.x + off.x, y: pb0.y + off.y }, ba, pa0);
+      const q = clipAt({ x: pb0.x + off.x, y: pb0.y + off.y }, { x: pa0.x + off.x, y: pa0.y + off.y }, bb, pb0);
       line(ctx, p, q, ca, cb);
     }
     return;
@@ -587,8 +647,8 @@ function drawBond(ctx: Ctx, bond: Bond): void {
   const trim = d * 0.9;
   let p = { x: pa0.x + off.x, y: pa0.y + off.y };
   let q = { x: pb0.x + off.x, y: pb0.y + off.y };
-  p = ba ? clipAt(p, q, ba) : { x: p.x + ux * trim, y: p.y + uy * trim };
-  q = bb ? clipAt(q, p, bb) : { x: q.x - ux * trim, y: q.y - uy * trim };
+  p = ba ? clipAt(p, q, ba, pa0) : { x: p.x + ux * trim, y: p.y + uy * trim };
+  q = bb ? clipAt(q, p, bb, pb0) : { x: q.x - ux * trim, y: q.y - uy * trim };
   line(ctx, p, q, ca, cb);
 }
 
@@ -688,7 +748,7 @@ function drawGroupLabel(ctx: Ctx, atom: Atom, g: GroupLabel): void {
   const y2 = p.y + fs * 0.5;
   ctx.ext?.set(atom.id, { x1: p.x + g.startX, x2: p.x + g.startX + g.width, y1, y2, head: { x1: p.x - g.anchorW / 2, x2: p.x + g.anchorW / 2, y1, y2 } });
   ctx.out.push(
-    `<text x="${fmt(p.x + g.startX)}" y="${fmt(p.y + fs * 0.36)}" font-size="${fmt(fs)}" font-family="${s.fontFamily}" fill="#000" data-abbr="${esc(atom.abbr!)}">${spans.join('')}</text>`,
+    `<text x="${fmt(p.x + g.startX)}" y="${fmt(p.y + capHalf(fs))}" font-size="${fmt(fs)}" font-family="${s.fontFamily}" fill="#000" data-abbr="${esc(atom.abbr!)}">${spans.join('')}</text>`,
   );
 }
 
@@ -743,7 +803,7 @@ function drawLabel(ctx: Ctx, atom: Atom): void {
   const h = labelHydrogens(mol, atom);
   const side = hSide(mol, atom);
   const hLeft = side === 'left';
-  const base = p.y + fs * 0.36;
+  const base = p.y + capHalf(fs);
   const sub = subOf(fs);
   const elW = textWidth(atom.el, fs);
   const font = `font-family="${s.fontFamily}"`;
@@ -859,7 +919,7 @@ function drawElectrons(ctx: Ctx, atom: Atom): void {
     const ux = Math.cos(best);
     const uy = Math.sin(best);
     // Outside the symbol box (wider than high), or close to a bare vertex.
-    const box = labelled ? { hw: textWidth(atom.el, fs) / 2, hh: fs * 0.36 } : { hw: s.lineWidth, hh: s.lineWidth };
+    const box = labelled ? { hw: textWidth(atom.el, fs) / 2, hh: capHalf(fs) } : { hw: s.lineWidth, hh: s.lineWidth };
     const t = Math.min(Math.abs(ux) > 1e-6 ? box.hw / Math.abs(ux) : Infinity, Math.abs(uy) > 1e-6 ? box.hh / Math.abs(uy) : Infinity);
     const r = t + fs * 0.2;
     const c = { x: p.x + ux * r, y: p.y + uy * r };
@@ -1056,7 +1116,7 @@ export function renderBody(mol: Molecule, o: RenderOptions): string {
       const k = o.style.bondLength;
       const fs = o.style.fontSize;
       const minus = ionic.centres.map(
-        (c) => `<text x="${fmt(c.x * k)}" y="${fmt(c.y * k + fs * 0.36)}" font-size="${fmt(fs)}" font-family="${o.style.fontFamily}" text-anchor="middle" fill="#000">−</text>`,
+        (c) => `<text x="${fmt(c.x * k)}" y="${fmt(c.y * k + capHalf(fs))}" font-size="${fmt(fs)}" font-family="${o.style.fontFamily}" text-anchor="middle" fill="#000">−</text>`,
       );
       return [renderBody(ionic.mol, { ...o, hapticStyle: 'dashed' }), ...minus].join('\n');
     }

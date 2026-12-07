@@ -197,6 +197,21 @@ function bridgedBicycle(mol: Molecule, sys: { atoms: number[]; bonds: Set<string
     at(inner[0], 0.3, -0.3);
     at(inner[1], 0.3, 0.42);
   }
+  // A one-atom bridge with substituents (camphor, 7-norbornanol): the usual perspective
+  // drawing, bridgeheads left and right, the bridge atom above with its substituents pointing
+  // up into free space, the more substituted two-atom bridge in front below, the other one
+  // behind it (shorter, foreshortened). Nothing crosses.
+  if (inner.length === 1 && outside(mol, inner[0], set) > 0) {
+    const subs = (p: number[]) => p.reduce((n, id) => n + outside(mol, id, set), 0);
+    const [front, back] = subs(l) >= subs(r) ? [l, r] : [r, l];
+    at(top, -1, 0);
+    at(bottom, 1, 0);
+    at(front[0], -0.5, 0.8);
+    at(front[1], 0.5, 0.8);
+    at(back[0], -0.42, 0.25);
+    at(back[1], 0.42, 0.25);
+    at(inner[0], 0, -0.65);
+  }
   return old;
 }
 

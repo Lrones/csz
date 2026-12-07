@@ -2556,6 +2556,16 @@ export class Editor {
         : '') +
       `</div>` +
       this.bondHighlightRow(bd) +
+      // Where bonds cross: which one lies on top (the other gets a gap); 'behind' is a hidden edge, dashed.
+      `<div class="row bond-depth"><span>Crossing</span>${(
+        [
+          ['front', 'in front', 'Lies on top where bonds cross; the other bond gets a gap'],
+          ['', 'auto', 'The bond drawn later lies on top'],
+          ['back', 'behind', 'Hidden edge: lies below where bonds cross and is drawn dashed'],
+        ] as const
+      )
+        .map(([k, l, t]) => `<button data-depth="${k}" class="${(bd.depth ?? '') === k ? 'active' : ''}" title="${t}">${l}</button>`)
+        .join('')}</div>` +
       (bondRing ? this.ringCircleRow(bondRing) : '');
     if (bondRing) this.bindRingCircle(bondRing);
     this.menu.querySelectorAll<HTMLButtonElement>('[data-b]').forEach((btn) =>
@@ -2615,6 +2625,14 @@ export class Editor {
         b.color = undefined; // a colour setting replaces a colour of its own
         b.colored = btn.dataset.col === 'auto' ? undefined : (btn.dataset.col as BondColoring);
         b.colorFrom = btn.dataset.from ? Number(btn.dataset.from) : undefined;
+        this.commit();
+        this.closeMenu();
+      }),
+    );
+    this.menu.querySelectorAll<HTMLButtonElement>('[data-depth]').forEach((btn) =>
+      btn.addEventListener('click', () => {
+        const b = this.mol.bonds.get(id)!;
+        b.depth = (btn.dataset.depth || undefined) as 'front' | 'back' | undefined;
         this.commit();
         this.closeMenu();
       }),

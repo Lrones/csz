@@ -906,8 +906,8 @@ export function wavyHalfWave(s: DrawingStyle): number {
 }
 
 /** Line from p to q; split into two colour halves when the end colours differ. */
-function line(ctx: Ctx, p: Point, q: Point, cp: string, cq: string, width = ctx.o.style.lineWidth, dash = ''): void {
-  const attrs = `stroke-width="${fmt(width)}" stroke-linecap="${dash ? 'butt' : (ctx.o.style.lineCap ?? 'round')}"${dash}`;
+function line(ctx: Ctx, p: Point, q: Point, cp: string, cq: string, width = ctx.o.style.lineWidth, dash = '', cap?: 'butt'): void {
+  const attrs = `stroke-width="${fmt(width)}" stroke-linecap="${dash || cap ? 'butt' : (ctx.o.style.lineCap ?? 'round')}"${dash}`;
   if (cp === cq) {
     ctx.out.push(`<line x1="${fmt(p.x)}" y1="${fmt(p.y)}" x2="${fmt(q.x)}" y2="${fmt(q.y)}" stroke="${cp}" ${attrs}/>`);
     return;
@@ -1026,6 +1026,208 @@ function drawDativeWedge(ctx: Ctx, bond: Bond): void {
   }
 }
 
+let gapCounter = 0;
+
+/** Stacking rank of a bond where two bonds cross: higher lies on top. */
+function crossRank(b: Bond): number {
+  if (b.depth === 'front') return 4;
+  if (b.depth === 'back') return 0;
+  if (b.stereo === 'bold' || b.stereo === 'wedge') return 3;
+  if (b.stereo === 'hash' || b.kind === 'dashed' || b.kind === 'dotted') return 1;
+  return 2;
+}
+
+/**
+ * Bonds that cross another bond (not at a shared atom) and lie below it: for each, the upper
+ * bonds to cut out along, with the width of the gap (the upper bond's drawn width plus a
+ * clearance on both sides). Ties: the bond drawn later lies on top.
+ */
+function crossingGaps(ctx: Ctx): Map<number, { p: Point; q: Point; width: number }[]> {
+  const { mol, o } = ctx;
+  const s = o.style;
+  const out = new Map<number, { p: Point; q: Point; width: number }[]>();
+  const bonds = [...mol.bonds.values()];
+  const seg = bonds.map((b) => [ctx.pos(mol.atom(b.a)), ctx.pos(mol.atom(b.b))]);
+  const cross = (u: Point, v: Point) => u.x * v.y - u.y * v.x;
+  const width = (b: Bond) => {
+    const lw = s.lineWidth;
+    if (b.stereo === 'bold' || b.stereo === 'wedge') return Math.max(s.boldWidth, lw);
+    if (b.order > 1 && !ctx.aroBonds.has(b.id)) return (b.order - 1) * s.bondSpacing * s.bondLength + lw;
+    return lw;
+  };
+  for (let i = 0; i < bonds.length; i++) {
+    for (let j = i + 1; j < bonds.length; j++) {
+      const [bi, bj] = [bonds[i], bonds[j]];
+      if (bi.a === bj.a || bi.a === bj.b || bi.b === bj.a || bi.b === bj.b) continue;
+      const [p, p2] = seg[i];
+      const [q, q2] = seg[j];
+      const r = { x: p2.x - p.x, y: p2.y - p.y };
+      const d = { x: q2.x - q.x, y: q2.y - q.y };
+      const den = cross(r, d);
+      if (Math.abs(den) < 1e-9) continue;
+      const w = { x: q.x - p.x, y: q.y - p.y };
+      const t = cross(w, d) / den;
+      const u = cross(w, r) / den;
+      if (t <= 0.02 || t >= 0.98 || u <= 0.02 || u >= 0.98) continue;
+      const iOnTop = crossRank(bi) > crossRank(bj);
+      const tie = crossRank(bi) === crossRank(bj);
+      const [lower, upper, us] = iOnTop ? [bj, bi, seg[i]] : tie || !iOnTop ? [bi, bj, seg[j]] : [bi, bj, seg[j]];
+      const gap = width(upper) + 2 * Math.max(s.lineWidth * 1.6, s.bondLength * 0.06);
+      // The hole is a short piece of the upper bond centred on the crossing, just long enough to
+      // cut straight through the lower bond. Running the hole along the whole upper bond would
+      // end it at the upper bond's atom: a crossing near that end was then cut at a slant.
+      const X = { x: p.x + r.x * t, y: p.y + r.y * t };
+      const lu = Math.hypot(us[1].x - us[0].x, us[1].y - us[0].y) || 1;
+      const e = { x: (us[1].x - us[0].x) / lu, y: (us[1].y - us[0].y) / lu };
+      const ls = lower === bi ? seg[i] : seg[j];
+      const ll = Math.hypot(ls[1].x - ls[0].x, ls[1].y - ls[0].y) || 1;
+      const sin = Math.abs(cross(e, { x: (ls[1].x - ls[0].x) / ll, y: (ls[1].y - ls[0].y) / ll })) || 1;
+      const half = (width(lower) / 2 + gap / 2) / sin + s.lineWidth;
+      const hp = { x: X.x - e.x * half, y: X.y - e.y * half };
+      const hq = { x: X.x + e.x * half, y: X.y + e.y * half };
+      out.set(lower.id, [...(out.get(lower.id) ?? []), { p: hp, q: hq, width: gap }]);
+    }
+  }
+  // An unlabelled atom that lies on (or right next to) another bond: its bonds run under that
+  // bond, so all of them get the gap, not only the one that crosses it. Otherwise the vertex
+  // would touch the upper bond and look bonded to it.
+  for (const up of bonds) {
+    const pa = ctx.pos(mol.atom(up.a));
+    const pb = ctx.pos(mol.atom(up.b));
+    const lu = Math.hypot(pb.x - pa.x, pb.y - pa.y) || 1;
+    const e = { x: (pb.x - pa.x) / lu, y: (pb.y - pa.y) / lu };
+    const gap = width(up) + 2 * Math.max(s.lineWidth * 1.6, s.bondLength * 0.06);
+    for (const at of mol.atoms.values()) {
+      if (at.id === up.a || at.id === up.b || ctx.boxes.get(at.id)) continue;
+      const q = ctx.pos(at);
+      const along = (q.x - pa.x) * e.x + (q.y - pa.y) * e.y;
+      if (along <= 0.05 * lu || along >= 0.95 * lu) continue;
+      const off = Math.abs(cross(e, { x: q.x - pa.x, y: q.y - pa.y }));
+      if (off >= gap / 2) continue;
+      const X = { x: pa.x + e.x * along, y: pa.y + e.y * along };
+      for (const lb of mol.bondsOf(at.id)) {
+        if (lb.a === up.a || lb.a === up.b || lb.b === up.a || lb.b === up.b) continue;
+        if (crossRank(lb) > crossRank(up)) continue;
+        const o = ctx.pos(mol.atom(lb.a === at.id ? lb.b : lb.a));
+        const lo = Math.hypot(o.x - q.x, o.y - q.y) || 1;
+        const sin = Math.max(0.3, Math.abs(cross(e, { x: (o.x - q.x) / lo, y: (o.y - q.y) / lo })));
+        const half = (width(lb) / 2 + gap / 2) / sin + off + s.lineWidth;
+        const hp = { x: X.x - e.x * half, y: X.y - e.y * half };
+        const hq = { x: X.x + e.x * half, y: X.y + e.y * half };
+        out.set(lb.id, [...(out.get(lb.id) ?? []), { p: hp, q: hq, width: gap }]);
+      }
+    }
+  }
+  return out;
+}
+
+/** Convex hull (Andrew's monotone chain), counter-clockwise. */
+function convexHull(points: Point[]): Point[] {
+  const p = [...points].sort((a, b) => a.x - b.x || a.y - b.y);
+  if (p.length < 3) return p;
+  const cross = (o: Point, a: Point, b: Point) => (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
+  const lower: Point[] = [];
+  for (const q of p) {
+    while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], q) <= 0) lower.pop();
+    lower.push(q);
+  }
+  const upper: Point[] = [];
+  for (const q of [...p].reverse()) {
+    while (upper.length >= 2 && cross(upper[upper.length - 2], upper[upper.length - 1], q) <= 0) upper.pop();
+    upper.push(q);
+  }
+  return [...lower.slice(0, -1), ...upper.slice(0, -1)];
+}
+
+/** Whether `bond` is a side edge of a ring drawn in perspective (next to its bold front edge). */
+function perspectiveSide(ctx: Ctx, bond: Bond): boolean {
+  for (const h of ctx.mol.haptics.values()) {
+    const ring = ctx.rings.find((r) => r.length === h.atoms.length && r.every((x) => h.atoms.includes(x)));
+    if (!ring || !ring.includes(bond.a) || !ring.includes(bond.b)) continue;
+    const edges = ring.map((id, i) => ctx.mol.bondBetween(id, ring[(i + 1) % ring.length]));
+    if (edges.some((e) => e?.stereo === 'bold')) return true;
+  }
+  return false;
+}
+
+/**
+ * A filled outline; with `grow` > 0 also stroked in its own colour with round joins, which
+ * widens it by `grow` on every side and rounds all its corners (round line-end style).
+ */
+function filledOutline(pts: Point[], fill: string, grow: number): string {
+  const d = `M${pts.map((q) => `${fmt(q.x)} ${fmt(q.y)}`).join(' L')} Z`;
+  return grow > 0
+    ? `<path d="${d}" fill="${fill}" stroke="${fill}" stroke-width="${fmt(2 * grow)}" stroke-linejoin="round"/>`
+    : `<path d="${d}" fill="${fill}"/>`;
+}
+
+/**
+ * Square line ends: lines that meet at a bare vertex would leave a notch on the outer side of
+ * the corner. Each such corner is filled to a sharp mitre (bevelled when very acute), so the
+ * lines join in one corner.
+ */
+function drawMitreJoins(ctx: Ctx): void {
+  const { mol } = ctx;
+  const h = ctx.o.style.lineWidth / 2;
+  const plain = (b: Bond) => b.order === 1 && b.kind === 'covalent' && b.stereo === 'none' && b.depth !== 'back';
+  for (const at of mol.atoms.values()) {
+    if (ctx.boxes.get(at.id)) continue;
+    const bonds = mol.bondsOf(at.id);
+    const lines = bonds.filter((b) => plain(b) || ctx.aroBonds.has(b.id));
+    if (lines.length < 2) continue;
+    const p = ctx.pos(at);
+    const dirs = lines
+      .map((b) => {
+        const q = ctx.pos(mol.atom(b.a === at.id ? b.b : b.a));
+        const l = Math.hypot(q.x - p.x, q.y - p.y) || 1;
+        return { x: (q.x - p.x) / l, y: (q.y - p.y) / l, t: Math.atan2(q.y - p.y, q.x - p.x), b };
+      })
+      .sort((u, v) => u.t - v.t);
+    // Every bond at the atom, in angular order: only neighbouring plain lines with nothing between them join.
+    const all = bonds.map((b) => {
+      const q = ctx.pos(mol.atom(b.a === at.id ? b.b : b.a));
+      return Math.atan2(q.y - p.y, q.x - p.x);
+    });
+    for (let i = 0; i < dirs.length; i++) {
+      const d1 = dirs[i];
+      const d2 = dirs[(i + 1) % dirs.length];
+      if (d1 === d2) continue;
+      let gap = d2.t - d1.t;
+      if (gap <= 0) gap += 2 * Math.PI;
+      if (gap >= Math.PI - 1e-6) continue; // the outer side of this pair faces the other way
+      if (all.some((t) => {
+        let g = t - d1.t;
+        if (g <= 1e-9) g += 2 * Math.PI;
+        return g < gap - 1e-9;
+      })) continue;
+      // The outer side lies opposite the bisector.
+      const bis = { x: d1.x + d2.x, y: d1.y + d2.y };
+      const norm = (d: Point) => {
+        const m = { x: -d.y, y: d.x };
+        return m.x * bis.x + m.y * bis.y > 0 ? { x: -m.x, y: -m.y } : m;
+      };
+      const m1 = norm(d1);
+      const m2 = norm(d2);
+      const e1 = { x: p.x + m1.x * h, y: p.y + m1.y * h };
+      const e2 = { x: p.x + m2.x * h, y: p.y + m2.y * h };
+      const den = d1.x * d2.y - d1.y * d2.x;
+      let pts = [p, e1, e2];
+      if (Math.abs(den) > 1e-9) {
+        const t = ((e2.x - e1.x) * d2.y - (e2.y - e1.y) * d2.x) / den;
+        const x = { x: e1.x + d1.x * t, y: e1.y + d1.y * t };
+        if (Math.hypot(x.x - p.x, x.y - p.y) <= 4 * h) pts = [p, e1, x, e2];
+      }
+      const col = bondColor(ctx, at, d1.b, mol.atom(d1.b.a === at.id ? d1.b.b : d1.b.a));
+      ctx.out.push(`<path d="M${pts.map((q) => `${fmt(q.x)} ${fmt(q.y)}`).join(' L')} Z" fill="${col}"/>`);
+    }
+  }
+}
+
+/** Whether another bond at `atom` is a bold single bond (perspective front edge). */
+function meetsBold(ctx: Ctx, atom: number, bondId: number): boolean {
+  return ctx.mol.bondsOf(atom).some((b) => b.id !== bondId && b.stereo === 'bold' && b.order === 1);
+}
+
 function drawBond(ctx: Ctx, bond: Bond): void {
   // A dative bond drawn in perspective: a wedge/hash starting at the acceptor (the metal, the
   // stereocentre), with the arrowhead at its narrow end when arrows are shown.
@@ -1051,6 +1253,9 @@ function drawBond(ctx: Ctx, bond: Bond): void {
   const nx = -uy;
   const ny = ux;
   const d = s.bondSpacing * s.bondLength;
+
+  // A hidden edge of a cage drawn in perspective: dashed like the back edges in the IUPAC drawings.
+  if (bond.depth === 'back' && bond.kind === 'covalent' && bond.order === 1 && bond.stereo === 'none') return dashedLine(ctx, pa, pb, ca, cb);
 
   if (bond.kind === 'dashed' || bond.kind === 'dotted') {
     // Dashes start and end with a full dash; dots are round dots of line width.
@@ -1079,12 +1284,14 @@ function drawBond(ctx: Ctx, bond: Bond): void {
 
   if (bond.stereo === 'bold' && bond.order === 1) {
     // Bold bond: a filled band whose ends are cut along the adjacent bonds, so nothing sticks out.
-    const w = Math.max(s.boldWidth, s.lineWidth) / 2;
-    const [a1, a2, am] = boldEnd(ctx, a, b, pa, ba ? null : bond.id, w);
-    const [b2, b1, bm] = boldEnd(ctx, b, a, pb, bb ? null : bond.id, w);
+    // With round line ends the band is drawn half a line width narrower and stroked with round
+    // joins: every corner (free ends and where it meets other lines) is rounded like a line cap.
+    const sh = (s.lineCap ?? 'round') === 'round' ? s.lineWidth / 2 : 0;
+    const w = Math.max(s.boldWidth, s.lineWidth) / 2 - sh;
+    const [a1, a2, am] = boldEnd(ctx, a, b, pa, ba ? null : bond.id, w, sh);
+    const [b2, b1, bm] = boldEnd(ctx, b, a, pb, bb ? null : bond.id, w, sh);
     const extra = (q: Point | null) => (q ? [q] : []);
-    const poly = (pts: Point[], fill: string) =>
-      ctx.out.push(`<path d="M${pts.map((q) => `${fmt(q.x)} ${fmt(q.y)}`).join(' L')} Z" fill="${fill}"/>`);
+    const poly = (pts: Point[], fill: string) => ctx.out.push(filledOutline(pts, fill, sh));
     if (ca === cb) poly([a1, b1, ...extra(bm), b2, a2, ...extra(am)], ca);
     else if (o.bondGradient) poly([a1, b1, ...extra(bm), b2, a2, ...extra(am)], gradientPaint(ctx, pa, pb, ca, cb));
     else {
@@ -1154,7 +1361,41 @@ function drawBond(ctx: Ctx, bond: Bond): void {
     return;
   }
 
-  if (bond.order === 1) return line(ctx, pa, pb, ca, cb);
+  if (bond.order === 1) {
+    // Where the line meets a bold bond at a bare vertex, it ends flat at the atom, so that the
+    // bold band's mitred end forms the corner (one inner and one outer corner, no round cap
+    // beside the band).
+    const jointA = !ba && meetsBold(ctx, a.id, bond.id);
+    const jointB = !bb && meetsBold(ctx, b.id, bond.id);
+    if (!jointA && !jointB) return line(ctx, pa, pb, ca, cb);
+    const sh = (s.lineCap ?? 'round') === 'round' ? s.lineWidth / 2 : 0;
+    if (ca !== cb) {
+      line(ctx, pa, pb, ca, cb, s.lineWidth, '', 'butt');
+      if (sh && !jointA) ctx.out.push(`<circle cx="${fmt(pa.x)}" cy="${fmt(pa.y)}" r="${fmt(sh)}" fill="${ca}"/>`);
+      if (sh && !jointB) ctx.out.push(`<circle cx="${fmt(pb.x)}" cy="${fmt(pb.y)}" r="${fmt(sh)}" fill="${cb}"/>`);
+    } else {
+      // The line as a filled outline: at a joint end it reaches the bold band's outer corner
+      // (mitre, or bevel at an acute joint), so line and band form one corner on each side.
+      // In a ring drawn in perspective, the side edges running back from the bold front edge
+      // are wedges: as wide as the band at the front, a normal line at the back. With round line
+      // ends the outline is drawn narrower and stroked with round joins (rounded corners and ends).
+      const taper = perspectiveSide(ctx, bond);
+      const w = Math.max(s.boldWidth, s.lineWidth) / 2 - sh;
+      const end = (p: Point, q: Point, joint: boolean, at: Atom): Point[] => {
+        const h = joint && taper ? w : s.lineWidth / 2 - sh;
+        const l = Math.hypot(q.x - p.x, q.y - p.y) || 1;
+        const m = { x: -(q.y - p.y) / l, y: (q.x - p.x) / l };
+        const side = [{ x: p.x + m.x * h, y: p.y + m.y * h }, { x: p.x - m.x * h, y: p.y - m.y * h }];
+        if (!joint) return side;
+        const bold = ctx.mol.bondsOf(at.id).find((x) => x.id !== bond.id && x.stereo === 'bold' && x.order === 1)!;
+        const other = ctx.mol.atom(bold.a === at.id ? bold.b : bold.a);
+        const [c1, c2] = boldEnd(ctx, at, other, p, bold.id, w, sh);
+        return [...side, c1, c2];
+      };
+      ctx.out.push(filledOutline(convexHull([...end(pa, pb, jointA, a), ...end(pb, pa, jointB, b)]), ca, sh));
+    }
+    return;
+  }
 
   if (bond.order === 3) {
     line(ctx, pa, pb, ca, cb);
@@ -1627,7 +1868,7 @@ function drawAnnotations(ctx: Ctx): void {
  * The two corners of a bold bond at atom `at` (end point p, other atom `to`): [left, right] of
  * the direction into the bond, mitred with the adjacent bond; plain square end without one.
  */
-function boldEnd(ctx: Ctx, at: Atom, to: Atom, p: Point, bondId: number | null, w: number): [Point, Point, Point | null] {
+function boldEnd(ctx: Ctx, at: Atom, to: Atom, p: Point, bondId: number | null, w: number, shrink = 0): [Point, Point, Point | null] {
   const p0 = ctx.pos(at);
   const q0 = ctx.pos(to);
   const l = Math.hypot(q0.x - p0.x, q0.y - p0.y) || 1;
@@ -1635,19 +1876,21 @@ function boldEnd(ctx: Ctx, at: Atom, to: Atom, p: Point, bondId: number | null, 
   const n = { x: -u.y, y: u.x };
   const cross = (v: Point, d: Point) => v.x * d.y - v.y * d.x;
   // Neighbour directions with the half width of their line (bold neighbours are as wide as this band).
-  const dirs: (Point & { half: number })[] = [];
+  const dirs: (Point & { half: number; wide: boolean; far: Point | null })[] = [];
   if (bondId !== null) {
     for (const nb of ctx.mol.bondsOf(at.id)) {
       if (nb.id === bondId) continue;
       const o = ctx.pos(ctx.mol.atom(nb.a === at.id ? nb.b : nb.a));
       const ld = Math.hypot(o.x - p0.x, o.y - p0.y) || 1;
       const d = { x: (o.x - p0.x) / ld, y: (o.y - p0.y) / ld };
-      const half = nb.stereo === 'bold' && nb.order === 1 ? w : ctx.o.style.lineWidth / 2;
-      if (Math.abs(cross(u, d)) > 0.05) dirs.push({ ...d, half });
+      // A side edge of a perspective ring is a wedge, as wide as the band where they meet.
+      const wide = (nb.stereo === 'bold' && nb.order === 1) || perspectiveSide(ctx, nb);
+      const half = wide ? w : ctx.o.style.lineWidth / 2 - shrink;
+      if (Math.abs(cross(u, d)) > 0.05) dirs.push({ ...d, half, wide, far: perspectiveSide(ctx, nb) ? o : null });
     }
   }
   // Most acute neighbour on a side (largest u·d).
-  type Dir = Point & { half: number };
+  type Dir = Point & { half: number; wide: boolean; far: Point | null };
   const closest = (list: Dir[]) => list.reduce<Dir | null>((best, d) => (!best || d.x * u.x + d.y * u.y > best.x * u.x + best.y * u.y ? d : best), null);
   // Mitre joint with the neighbouring line (half width h): the band's edge on a side meets the
   // facing edge of the neighbour on that side, or the far edge of the neighbour on the other
@@ -1668,8 +1911,23 @@ function boldEnd(ctx: Ctx, at: Atom, to: Atom, p: Point, bondId: number | null, 
       const tau = own ? facing : -facing;
       // Mitre limit on the outer corner: at an acute joint (a perspective ring seen from a
       // vertex) the mitre would stick out as a spike, so it is bevelled instead.
-      t = Math.max(-4 * w, Math.min(4 * w, (-tau * h - side * w * cross(n, d)) / cross(u, d)));
-      if (!own && d.x * u.x + d.y * u.y > 0.1) {
+      // Against a wide neighbour (another band, a perspective wedge) the corner stays a mitre,
+      // so it shows the same small rounding (or sharp corner) as every other joint.
+      const wideNb = d.wide;
+      const lim = (wideNb ? 6 : 4) * w;
+      if (d.far) {
+        // A perspective wedge narrows away from the joint: its edge runs from half the band's
+        // width at the atom to half a line width at its far end.
+        const hf = ctx.o.style.lineWidth / 2 - shrink;
+        const e0 = { x: p.x + tau * m.x * h, y: p.y + tau * m.y * h };
+        const fp = d.far;
+        const E = { x: fp.x + tau * m.x * hf - e0.x, y: fp.y + tau * m.y * hf - e0.y };
+        const b0 = { x: p.x + side * n.x * w, y: p.y + side * n.y * w };
+        const den = cross(u, E);
+        t = Math.abs(den) < 1e-9 ? 0 : cross({ x: e0.x - b0.x, y: e0.y - b0.y }, E) / den;
+        t = Math.max(-lim, Math.min(lim, t));
+      } else t = Math.max(-lim, Math.min(lim, (-tau * h - side * w * cross(n, d)) / cross(u, d)));
+      if (!own && !wideNb && d.x * u.x + d.y * u.y > 0.1) {
         const sg = Math.sign((m.x * n.x + m.y * n.y) * side) || 1;
         extraPoint = { x: p.x + sg * m.x * h, y: p.y + sg * m.y * h };
         t = 0;
@@ -1743,7 +2001,28 @@ export function renderBody(mol: Molecule, o: RenderOptions): string {
     if (e) ctx.out.push(highlightSvg(a.highlightPart === 'head' ? e.head : e, a.highlight!, o.style.fontSize, o.style.atomHighlight));
   }
   for (const h of mol.haptics.values()) drawHaptic(ctx, h);
-  for (const b of mol.bonds.values()) drawBond(ctx, ctx.aroBonds.has(b.id) ? { ...b, order: 1, position: undefined } : b);
+  const gaps = crossingGaps(ctx);
+  for (const b of mol.bonds.values()) {
+    const cut = gaps.get(b.id);
+    const start = ctx.out.length;
+    drawBond(ctx, ctx.aroBonds.has(b.id) ? { ...b, order: 1, position: undefined } : b);
+    if (cut) {
+      // The lower of two crossing bonds is drawn through a mask with a gap along the upper one.
+      const id = `csz-gap-${++gapCounter}`;
+      const xs = [...mol.atoms.values()].map((a) => a.x * k);
+      const ys = [...mol.atoms.values()].map((a) => a.y * k);
+      const pad = k * 2;
+      const [x0, y0] = [Math.min(...xs) - pad, Math.min(...ys) - pad];
+      const [w, h] = [Math.max(...xs) - x0 + pad, Math.max(...ys) - y0 + pad];
+      const holes = cut.map((c) => `<line x1="${fmt(c.p.x)}" y1="${fmt(c.p.y)}" x2="${fmt(c.q.x)}" y2="${fmt(c.q.y)}" stroke="#000" stroke-width="${fmt(c.width)}" stroke-linecap="butt"/>`);
+      const body = ctx.out.splice(start);
+      ctx.out.push(
+        `<mask id="${id}" maskUnits="userSpaceOnUse" x="${fmt(x0)}" y="${fmt(y0)}" width="${fmt(w)}" height="${fmt(h)}"><rect x="${fmt(x0)}" y="${fmt(y0)}" width="${fmt(w)}" height="${fmt(h)}" fill="#fff"/>${holes.join('')}</mask>`,
+        `<g mask="url(#${id})">${body.join('')}</g>`,
+      );
+    }
+  }
+  if ((o.style.lineCap ?? 'round') === 'butt') drawMitreJoins(ctx);
   for (const ring of aro) drawRingCircle(ctx, ring);
   ctx.out.push(...labels);
   for (const a of mol.atoms.values()) drawElectrons(ctx, a);

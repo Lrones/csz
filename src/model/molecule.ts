@@ -126,6 +126,12 @@ export interface Bond {
   /** Highlighter colour (#rrggbb) behind the bond, a broad band along it. */
   highlight?: string;
   /**
+   * Layer where bonds cross: 'front' lies on top (the other bond gets a gap), 'back' lies below
+   * and is drawn dashed as a hidden edge (cages in perspective). Unset = automatic: the bond
+   * drawn later lies on top.
+   */
+  depth?: 'front' | 'back';
+  /**
    * Drawn in the other form of a charge-separated group (see model/charge-form.ts): N⊕–O⊖ as
    * N=O, or S=O as S⊕–O⊖. The model keeps the structure as it is; only the drawing changes.
    */

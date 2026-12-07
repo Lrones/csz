@@ -89,9 +89,29 @@ describe('perspective η rings', () => {
     const m = ferrocene();
     const svg = renderBody(m, { style: STYLES[0], colors: 'mono', dativeArrows: true });
     expect(svg).toContain('<ellipse');
-    // Three bold bands: one front edge above, two below.
-    expect(svg.match(/<path d="M[^"]*Z" fill="#000000"\/>/g)!.length).toBe(3);
-    // Seven plain ring bonds, and the η lines: the upper one split in two by the front edge.
-    expect((svg.match(/<line /g) ?? []).length).toBe(7 + 3);
+    // Three bold bands (one front edge above, two below) and the four side edges running back
+    // from them as wedges.
+    expect(svg.match(/<path d="M[^"]*Z" fill="#000000"/g)!.length).toBe(3 + 4);
+    // Three plain ring bonds at the back, and the η lines: the upper one split in two by the front edge.
+    expect((svg.match(/<line /g) ?? []).length).toBe(3 + 3);
+  });
+
+  it('rounds every corner of a bold band with round line ends and keeps them sharp with square ends', () => {
+    const m = ferrocene();
+    const svg = (cap: 'round' | 'butt') => renderBody(m, { style: { ...STYLES[0], lineCap: cap }, colors: 'mono', dativeArrows: true });
+    const bands = (t: string) => t.match(/<path d="M[^"]*Z" fill="#000000"[^>]*>/g) ?? [];
+    expect(bands(svg('round')).length).toBe(7);
+    for (const b of bands(svg('round'))) expect(b).toContain('stroke-linejoin="round"');
+    for (const b of bands(svg('butt'))) expect(b).not.toContain('stroke=');
+  });
+
+  it('closes the corners of square-ended lines with a mitre', () => {
+    const m = new Molecule();
+    const a = m.addAtom('C', 0, 0);
+    m.addBond(a.id, m.addAtom('C', 1, 0).id);
+    m.addBond(a.id, m.addAtom('C', -0.5, 0.87).id);
+    const svg = (cap: 'round' | 'butt') => renderBody(m, { style: { ...STYLES[0], lineCap: cap }, colors: 'mono', dativeArrows: true });
+    expect(svg('butt')).toMatch(/<path d="M[^"]*Z" fill="#000000"\/>/);
+    expect(svg('round')).not.toMatch(/<path d="M[^"]*Z" fill/);
   });
 });

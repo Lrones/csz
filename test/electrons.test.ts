@@ -110,7 +110,7 @@ describe('η rings without aromatic circles', () => {
   it('draws dashed lines from Fe to all ten Cp carbons', () => {
     const svg = render(ferrocene(), { aromaticCircles: false, hapticStyle: 'dashed' });
     expect(count(svg, /stroke-dasharray/g)).toBe(10);
-    expect(count(svg, /<circle/g)).toBe(0);
+    expect(count(svg, /<ellipse/g)).toBe(0);
   });
   it('keeps the circle and one line per ring when circles are on', () => {
     const svg = render(ferrocene());

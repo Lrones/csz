@@ -87,6 +87,19 @@ describe('freehand strokes', () => {
     expect([...h.atoms].sort()).toEqual(ring.map((a) => a.id).sort());
     expect(m.bonds.size).toBe(5);
   });
+  it('a line from a metal to the middle of a double bond creates an η2 bond', () => {
+    const m = new Molecule();
+    const c1 = m.addAtom('C', -0.5, 0);
+    const c2 = m.addAtom('C', 0.5, 0);
+    m.addBond(c1.id, c2.id, 2);
+    const pt = m.addAtom('Pt', 0, 1.5);
+    const r = applyStroke(m, stroke([{ x: 0, y: 1.5 }, { x: 0.02, y: 0.05 }]));
+    expect(r.kind).toBe('haptic');
+    const h = [...m.haptics.values()][0];
+    expect(h.metal).toBe(pt.id);
+    expect([...h.atoms].sort()).toEqual([c1.id, c2.id].sort());
+    expect(m.bonds.size).toBe(1);
+  });
   it('new bonds on a chain end continue the zigzag', () => {
     const m = new Molecule();
     applyStroke(m, stroke([{ x: 0, y: 0 }, { x: 0.87, y: -0.5 }]));

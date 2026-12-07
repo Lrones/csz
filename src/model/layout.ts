@@ -179,6 +179,33 @@ export function rigidTransform(old: Pt[], fresh: Pt[]): (p: Pt) => Pt {
 }
 
 /**
+ * Lines the parts of a drawing up from left to right in the given order (e.g. the cation and
+ * anion of a salt as written in SMILES), vertically centred, with `gap` bond lengths between
+ * their atoms' extents: room for the labels and charges at both ends.
+ */
+export function lineUpParts(mol: Molecule, parts: number[][], gap = 1.6): void {
+  if (parts.length < 2) return;
+  const box = (part: number[]) => {
+    const xs = part.map((id) => mol.atom(id).x);
+    const ys = part.map((id) => mol.atom(id).y);
+    return { x1: Math.min(...xs), x2: Math.max(...xs), cy: (Math.min(...ys) + Math.max(...ys)) / 2 };
+  };
+  const first = box(parts[0]);
+  let x = first.x2 + gap;
+  for (const part of parts.slice(1)) {
+    const b = box(part);
+    const dx = x - b.x1;
+    const dy = first.cy - b.cy;
+    for (const id of part) {
+      const a = mol.atom(id);
+      a.x += dx;
+      a.y += dy;
+    }
+    x += b.x2 - b.x1 + gap;
+  }
+}
+
+/**
  * Pushes the parts apart until no atom of one part is closer than `gap` (bond lengths) to
  * an atom of another. The largest part stays put; smaller ones move away from it.
  */

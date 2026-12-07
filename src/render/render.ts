@@ -51,6 +51,8 @@ export interface LabelBox {
    */
   hull?: Point[];
   gap?: number;
+  /** Charge and mass number beside the symbol (pt, relative to the atom): bonds end outside them too. */
+  extras?: { x1: number; y1: number; x2: number; y2: number }[];
 }
 
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -93,7 +95,134 @@ export function labelBox(mol: Molecule, atom: Atom, style: DrawingStyle): LabelB
   const w = textWidth(atom.el, fs);
   // The symbol is centred on the atom, its cap height centred vertically (see drawLabel).
   const hull = textHull(style.fontFamily, atom.el).map((q) => ({ x: q.x * fs - w / 2, y: q.y * fs + capHalf(fs) }));
-  return { hw: w / 2 + style.margin, hh: capHalf(fs) + style.margin, hull, gap: style.margin };
+  // Bonds also keep clear of the charge and the mass number written beside the symbol.
+  const extras: Rect[] = [];
+  if (atom.charge && !chargeAtBracket(mol, atom)) extras.push(chargeSpot(mol, atom, style).box);
+  if (atom.isotope) extras.push(isotopeBox(atom, style));
+  const m = style.margin;
+  return {
+    hw: w / 2 + m,
+    hh: capHalf(fs) + m,
+    hull,
+    gap: m,
+    extras: extras.length ? extras.map((r) => ({ x1: r.x1 - m, y1: r.y1 - m, x2: r.x2 + m, y2: r.y2 + m })) : undefined,
+  };
+}
+
+interface Rect {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+}
+
+/** Whether the atom's charge is written at the square bracket of its complex instead. */
+function chargeAtBracket(mol: Molecule, atom: Atom): boolean {
+  for (const br of mol.brackets.values()) if (bracketChargeAtoms(mol, br).includes(atom.id)) return true;
+  return false;
+}
+
+/** Horizontal extent of an atom's symbol and the H written beside it, in pt relative to the atom. */
+function labelSpan(mol: Molecule, atom: Atom, style: DrawingStyle): { left: number; right: number; elW: number; side: ReturnType<typeof hSide> } {
+  const fs = style.fontSize;
+  const elW = textWidth(atom.el, fs);
+  const h = labelHydrogens(mol, atom);
+  const side = hSide(mol, atom);
+  const hW = h > 0 ? textWidth('H', fs) + (h > 1 ? textWidth(String(h), subOf(fs)) : 0) : 0;
+  return { left: -elW / 2 - (side === 'left' ? hW : 0), right: elW / 2 + (side === 'right' ? hW : 0), elW, side };
+}
+
+/** Box of the mass number (upper left of the symbol, IUPAC), in pt relative to the atom. */
+function isotopeBox(atom: Atom, style: DrawingStyle): Rect {
+  const fs = style.fontSize;
+  const sub = subOf(fs);
+  const x2 = -textWidth(atom.el, fs) / 2 - fs * 0.03;
+  const base = capHalf(fs) - fs * 0.45;
+  return { x1: x2 - textWidth(String(atom.isotope), sub), y1: base - sub * capHeight(style.fontFamily), x2, y2: base };
+}
+
+/** Corners for a charge, in order of preference: upper right (IUPAC), upper left, lower right, lower left. */
+const CHARGE_CORNERS = [
+  { name: 'ur', angle: -Math.PI / 4 },
+  { name: 'ul', angle: (-3 * Math.PI) / 4 },
+  { name: 'lr', angle: Math.PI / 4 },
+  { name: 'll', angle: (3 * Math.PI) / 4 },
+] as const;
+
+/** Whether the segment a–b crosses the rectangle r. */
+function segmentHitsRect(a: Point, b: Point, r: Rect): boolean {
+  return segmentInRect(a, b, r) !== null;
+}
+
+/** The part of the segment a–b (as parameters 0..1) inside the rectangle r, or null. */
+function segmentInRect(a: Point, b: Point, r: Rect): [number, number] | null {
+  // Liang–Barsky clipping.
+  let t0 = 0;
+  let t1 = 1;
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const edges: [number, number][] = [
+    [-dx, a.x - r.x1],
+    [dx, r.x2 - a.x],
+    [-dy, a.y - r.y1],
+    [dy, r.y2 - a.y],
+  ];
+  for (const [p, q] of edges) {
+    if (Math.abs(p) < 1e-12) {
+      if (q < 0) return null;
+      continue;
+    }
+    const t = q / p;
+    if (p < 0) t0 = Math.max(t0, t);
+    else t1 = Math.min(t1, t);
+    if (t0 > t1) return null;
+  }
+  return [t0, t1];
+}
+
+/**
+ * Where an atom's charge is written, in pt relative to the atom: at the upper right of the
+ * label (after an H on the right), unless a bond, η bond or the mass number is in the way;
+ * then at the first free corner of upper left, lower right and lower left.
+ */
+export function chargeSpot(mol: Molecule, atom: Atom, style: DrawingStyle): { x: number; baseline: number; anchor: 'start' | 'end'; angle: number; box: Rect } {
+  cur = style;
+  const fs = style.fontSize;
+  const sub = subOf(fs);
+  const k = style.bondLength;
+  const span = labelSpan(mol, atom, style);
+  const w = textWidth(chargeText(mol, atom), sub);
+  const capSub = sub * capHeight(style.fontFamily);
+  const upper = capHalf(fs) - fs * 0.45;
+  const lower = capHalf(fs) + fs * 0.3;
+  const targets: Point[] = mol.neighbors(atom.id).map((n) => ({ x: (n.x - atom.x) * k, y: (n.y - atom.y) * k }));
+  for (const h of mol.hapticsOf(atom.id)) {
+    const c = mol.centroid(h.atoms);
+    targets.push({ x: (c.x - atom.x) * k, y: (c.y - atom.y) * k });
+  }
+  const iso = atom.isotope ? isotopeBox(atom, style) : null;
+  const pad = style.margin;
+  let best: { x: number; baseline: number; anchor: 'start' | 'end'; angle: number; box: Rect } | null = null;
+  let bestHits = Infinity;
+  for (const c of CHARGE_CORNERS) {
+    const right = c.name === 'ur' || c.name === 'lr';
+    // An H on the right comes before the charge; at the lower right it would sit on H's subscript.
+    if (c.name === 'lr' && span.side === 'right' && labelHydrogens(mol, atom) > 0) continue;
+    if (c.name === 'ul' && iso) continue;
+    const x = right ? (c.name === 'ur' && span.side !== 'left' ? span.right : span.elW / 2) + fs * 0.03 : (c.name === 'ul' || span.side !== 'left' ? -span.elW / 2 : span.left) - fs * 0.03;
+    // Charges left of the symbol stay clear of an H written on the left.
+    const xx = !right && span.side === 'left' && labelHydrogens(mol, atom) > 0 ? span.left - fs * 0.03 : x;
+    const baseline = c.name === 'ur' || c.name === 'ul' ? upper : lower;
+    const box = right ? { x1: xx, y1: baseline - capSub, x2: xx + w, y2: baseline } : { x1: xx - w, y1: baseline - capSub, x2: xx, y2: baseline };
+    const padded = { x1: box.x1 - pad, y1: box.y1 - pad, x2: box.x2 + pad, y2: box.y2 + pad };
+    const hits = targets.filter((t) => segmentHitsRect({ x: 0, y: 0 }, t, padded)).length;
+    if (hits < bestHits) {
+      bestHits = hits;
+      best = { x: xx, baseline, anchor: right ? 'start' : 'end', angle: c.angle, box };
+      if (!hits) break;
+    }
+  }
+  return best!;
 }
 
 /** Half the cap height of the drawing font at size fs: labels are centred on it. */
@@ -223,6 +352,17 @@ export function layoutSegs(segs: Seg[], fs: number): GroupLabel {
  */
 function clipAt(p: Point, q: Point, box: LabelBox | null, center: Point = p): Point {
   if (!box) return p;
+  let r = clipAtSymbol(p, q, box, center);
+  // Then past the charge or mass number, if the bond runs through one.
+  for (const e of box.extras ?? []) {
+    const rect = { x1: e.x1 + center.x, y1: e.y1 + center.y, x2: e.x2 + center.x, y2: e.y2 + center.y };
+    const hit = segmentInRect(r, q, rect);
+    if (hit && hit[1] > 1e-9) r = hit[1] >= 1 ? q : { x: r.x + (q.x - r.x) * hit[1], y: r.y + (q.y - r.y) * hit[1] };
+  }
+  return r;
+}
+
+function clipAtSymbol(p: Point, q: Point, box: LabelBox, center: Point): Point {
   const dx = q.x - p.x;
   const dy = q.y - p.y;
   if (box.hull && box.hull.length >= 3) {
@@ -837,8 +977,9 @@ function drawLabel(ctx: Ctx, atom: Atom): void {
   const sup = (txt: string, x: number, anchor: 'start' | 'end') =>
     `<text x="${fmt(x)}" y="${fmt(base - fs * 0.45)}" text-anchor="${anchor}" font-size="${fmt(sub)}" ${font} fill="${col}">${esc(txt)}</text>`;
   if (atom.charge && !ctx.chargeOutside?.has(atom.id)) {
-    // Charge sits at the upper right of the symbol (after H when H is on the right).
-    parts.push(sup(chargeText(ctx.mol, atom), hLeft ? p.x + elW / 2 + fs * 0.03 : right + fs * 0.03, 'start'));
+    // Upper right of the symbol (after H when H is on the right), or the first free corner.
+    const c = chargeSpot(mol, atom, s);
+    parts.push(`<text x="${fmt(p.x + c.x)}" y="${fmt(p.y + c.baseline)}" text-anchor="${c.anchor}" font-size="${fmt(sub)}" ${font} fill="${col}">${esc(chargeText(mol, atom))}</text>`);
   }
   if (atom.isotope) parts.push(sup(String(atom.isotope), p.x - elW / 2 - fs * 0.03, 'end'));
   // Extent of the symbol and the H beside it (charges and isotopes stay outside a highlight).
@@ -907,8 +1048,8 @@ function drawElectrons(ctx: Ctx, atom: Atom): void {
   if (labelled && labelHydrogens(mol, atom) > 0) {
     taken.push({ right: 0, left: Math.PI, up: -Math.PI / 2, down: Math.PI / 2 }[hSide(mol, atom)]);
   }
-  // The charge sits upper right; with no bonds the even layout already leaves that free.
-  if (atom.charge && taken.length) taken.push(-Math.PI / 4);
+  // The charge sits upper right or at a free corner; with no bonds the even layout already leaves that free.
+  if (atom.charge && taken.length) taken.push(labelled ? chargeSpot(mol, atom, s).angle : -Math.PI / 4);
   // The isotope sits upper left, the partial charge where it was put (or the freest side).
   if (atom.isotope && labelled) taken.push((-3 * Math.PI) / 4);
   if (atom.partial) taken.push((partialPosition(mol, atom, s).angle * Math.PI) / 180);
@@ -955,7 +1096,7 @@ export function freestAngle(mol: Molecule, atom: Atom, cip = false): number {
   }
   const labelled = hasLabel(mol, atom) && !groupLabelText(atom);
   if (labelled && labelHydrogens(mol, atom) > 0) busy.push({ right: 0, left: 180, up: -90, down: 90 }[hSide(mol, atom)]);
-  if (atom.charge) busy.push(-30);
+  if (atom.charge) busy.push(hasLabel(mol, atom) ? (chargeSpot(mol, atom, cur).angle * 180) / Math.PI : -30);
   if (atom.isotope) busy.push(-150);
   if (cip) {
     // The R/S label points away from the bonds.

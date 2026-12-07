@@ -648,11 +648,60 @@ function doubleBondSide(ctx: Ctx, bond: Bond): number {
   return side >= 0 ? 1 : -1;
 }
 
+/**
+ * Wedge-shaped dative arrow: the wedge (or hash) widens from the acceptor towards the donor in
+ * front of (behind) the plane, and a plain arrowhead at the acceptor end shows the direction.
+ */
+function drawDativeWedge(ctx: Ctx, bond: Bond): void {
+  const s = ctx.o.style;
+  const donor = ctx.mol.atom(bond.a);
+  const acc = ctx.mol.atom(bond.b);
+  const pd0 = ctx.pos(donor);
+  const pm0 = ctx.pos(acc);
+  const pd = clipAt(pd0, pm0, ctx.boxes.get(donor.id) ?? null);
+  const pm = clipAt(pm0, pd0, ctx.boxes.get(acc.id) ?? null);
+  const col = bondColor(ctx, donor, bond, acc);
+  const len = Math.hypot(pd.x - pm.x, pd.y - pm.y) || 1;
+  const ux = (pd.x - pm.x) / len;
+  const uy = (pd.y - pm.y) / len;
+  const nx = -uy;
+  const ny = ux;
+  const head = Math.max(3.2 * s.lineWidth, s.bondLength * 0.2);
+  const hw = head * (2.2 / 5.5);
+  const base = { x: pm.x + ux * head, y: pm.y + uy * head };
+  ctx.out.push(
+    `<path d="M${fmt(pm.x)} ${fmt(pm.y)} L${fmt(base.x + nx * hw)} ${fmt(base.y + ny * hw)} L${fmt(base.x - nx * hw)} ${fmt(base.y - ny * hw)} Z" fill="${col}"/>`,
+  );
+  // The body starts just inside the head and widens to the bold width at the donor.
+  const start = { x: base.x - ux * head * 0.27, y: base.y - uy * head * 0.27 };
+  const w0 = s.lineWidth / 2;
+  const w1 = Math.max(s.boldWidth, s.lineWidth) / 2;
+  if (bond.stereo === 'wedge') {
+    ctx.out.push(
+      `<path d="M${fmt(start.x + nx * w0)} ${fmt(start.y + ny * w0)} L${fmt(pd.x + nx * w1)} ${fmt(pd.y + ny * w1)} ` +
+        `L${fmt(pd.x - nx * w1)} ${fmt(pd.y - ny * w1)} L${fmt(start.x - nx * w0)} ${fmt(start.y - ny * w0)} Z" fill="${col}"/>`,
+    );
+    return;
+  }
+  const l = Math.hypot(pd.x - base.x, pd.y - base.y);
+  const n = Math.max(2, Math.round(l / s.hashSpacing));
+  for (let i = 1; i <= n; i++) {
+    const t = i / n;
+    const w = w0 + (w1 - w0) * t;
+    const cx = base.x + (pd.x - base.x) * t;
+    const cy = base.y + (pd.y - base.y) * t;
+    ctx.out.push(
+      `<line x1="${fmt(cx + nx * w)}" y1="${fmt(cy + ny * w)}" x2="${fmt(cx - nx * w)}" y2="${fmt(cy - ny * w)}" stroke="${col}" stroke-width="${fmt(s.lineWidth)}"/>`,
+    );
+  }
+}
+
 function drawBond(ctx: Ctx, bond: Bond): void {
-  // A dative bond drawn in perspective is shown as a wedge/hash starting at the acceptor
-  // (the metal, the stereocentre) instead of an arrow.
+  // A dative bond drawn in perspective: a wedge/hash starting at the acceptor (the metal, the
+  // stereocentre), with the arrowhead at its narrow end when arrows are shown.
   if (bond.kind === 'dative' && (bond.stereo === 'wedge' || bond.stereo === 'hash') && bond.order === 1) {
-    return drawBond(ctx, { ...bond, a: bond.b, b: bond.a, kind: 'covalent' });
+    if (!ctx.o.dativeArrows) return drawBond(ctx, { ...bond, a: bond.b, b: bond.a, kind: 'covalent' });
+    return drawDativeWedge(ctx, bond);
   }
   const { mol, o } = ctx;
   const s = o.style;

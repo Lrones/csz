@@ -7,7 +7,8 @@ import { Molecule } from '../model/molecule';
 import { fromMolfileV3000, toMolfileV3000 } from '../io/molfile';
 import { abbreviation, isParsed } from '../model/abbreviations';
 import { isMetal, isPlaceholder } from '../model/elements';
-import { clearMassNumbers, components, straightenCumulated, lineUpParts, rigidTransform, rotateAtoms, separateParts, straightenAngle, tidyMetalCentres } from '../model/layout';
+import { clearMassNumbers, components, straightenCumulated, lineUpParts, rigidTransform, rotateAtoms, separateParts, straightenAngle } from '../model/layout';
+import { layoutCoordinationCentres, metallacyclopropanesToEta2 } from '../model/coordination';
 
 let modulePromise: Promise<RDKitModule> | null = null;
 
@@ -153,11 +154,15 @@ export async function smilesToMolecule(smiles: string): Promise<Molecule | null>
   try {
     rd.set_new_coords(true);
     const mol = fromMolfileV3000(rd.get_v3Kmolblock());
-    tidyMetalCentres(mol);
+    metallacyclopropanesToEta2(mol);
+    straightenCumulated(mol);
+    const laidOut = layoutCoordinationCentres(mol);
     clearMassNumbers(mol);
     straightenCumulated(mol);
-    // Parts with a metal: nearly vertical or horizontal bonds become exactly so.
+    // Other parts with a metal: nearly vertical or horizontal bonds become exactly so (centres
+    // laid out on their template already are).
     for (const part of components(mol, mol.atoms.keys())) {
+      if (part.some((id) => laidOut.has(id))) continue;
       if (part.some((id) => isMetal(mol.atom(id).el))) rotateAtoms(mol, part, straightenAngle(mol, part));
     }
     // Salts and mixtures: CoordGen packs the parts tightly, so that ions touch; they are

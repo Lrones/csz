@@ -115,13 +115,37 @@ $('#scheme-new').addEventListener('click', () => {
   useScheme(s);
   statusEl.textContent = `New colour scheme "${s.name}": open the periodic table (…) and click an element's colour to change it.`;
 });
+// Rename in place (no browser dialog): the button turns into a name field until Enter or Esc.
 $('#scheme-rename').addEventListener('click', () => {
   const s = editableScheme();
-  const name = window.prompt('Name of the colour scheme', s.name)?.trim();
-  if (!name || name === s.name) return;
-  s.name = uniqueName(schemes.filter((x) => x !== s), name.slice(0, 60));
-  saveSchemes(storage, schemes);
-  useScheme({ ...s, colors: { ...s.colors } });
+  const btn = $<HTMLButtonElement>('#scheme-rename');
+  const input = document.createElement('input');
+  input.value = s.name;
+  input.maxLength = 60;
+  input.size = 14;
+  input.title = 'Name of the colour scheme · Enter: rename, Esc: cancel';
+  btn.hidden = true;
+  btn.after(input);
+  input.focus();
+  input.select();
+  let done = false;
+  const finish = (apply: boolean) => {
+    if (done) return;
+    done = true;
+    input.remove();
+    btn.hidden = false;
+    const name = input.value.trim();
+    if (!apply || !name || name === s.name) return;
+    s.name = uniqueName(schemes.filter((x) => x !== s), name);
+    saveSchemes(storage, schemes);
+    useScheme({ ...s, colors: { ...s.colors } });
+  };
+  input.addEventListener('keydown', (ev) => {
+    ev.stopPropagation(); // typing a name must not reach the editor's hotkeys
+    if (ev.key === 'Enter') finish(true);
+    else if (ev.key === 'Escape') finish(false);
+  });
+  input.addEventListener('blur', () => finish(true));
 });
 $('#scheme-export').addEventListener('click', () => {
   const s = editor.settings.colorScheme;

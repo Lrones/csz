@@ -40,6 +40,14 @@
             <option value="jmol">Element colours</option>
           </select>
         </label>
+        <span class="scheme-actions" title="Your own colour schemes: change a colour in the periodic table (…), then save, share or import schemes">
+          <button type="button" id="scheme-new" title="New colour scheme from the element colours (change colours in the periodic table)">New</button>
+          <button type="button" id="scheme-rename" title="Rename this colour scheme">Rename</button>
+          <button type="button" id="scheme-export" title="Download this colour scheme to share it">Export</button>
+          <button type="button" id="scheme-import" title="Add a colour scheme from a file">Import</button>
+          <button type="button" id="scheme-delete" title="Delete this colour scheme from this browser">Delete</button>
+          <input type="file" id="scheme-file" accept=".json,application/json" hidden />
+        </span>
         <label title="With element colours: how bonds take the colour of their atoms (an atom's menu can override it)">Bonds <select id="bond-coloring"><option value="no">black</option><option value="half">half coloured</option><option value="full">fully coloured</option></select></label>
         <label title="Half-coloured bonds blend with a short gradient instead of a hard cut"><input type="checkbox" id="bond-gradient" /> Gradient</label>
         <label><input type="checkbox" id="dative-arrows" checked /> Dative arrows</label>

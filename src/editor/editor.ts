@@ -4,8 +4,9 @@ import { parseCsz, serializeCsz } from '../io/csz';
 import { alignBond, snapToBondGrid, swingOnBondGrid } from './nudge';
 import { chargeKind, formula, formulaMarkup, implicitHydrogens, valenceMessage, valenceProblems } from '../model/chemistry';
 import { ABBREVIATIONS, abbreviation, attachmentElement, findAbbreviation } from '../model/abbreviations';
-import { defaultHighlight, elementColor, isElementSymbol } from '../model/elements';
-import { Molecule, bracketDistance, dist, distToSegment, type Atom, type BondColoring, type BondOrder, type Bracket, type BracketKind, type Point, type TextBox } from '../model/molecule';
+import { defaultHighlight, elementColor, isElementSymbol, setCustomElementColors } from '../model/elements';
+import type { ColorScheme } from '../io/color-schemes';
+import { Molecule, bracketDistance, dist, sameRing, distToSegment, type Atom, type BondColoring, type BondOrder, type Bracket, type BracketKind, type Point, type TextBox } from '../model/molecule';
 
 /** Escapes text for an HTML attribute or element. */
 function esc(s: string): string {
@@ -19,6 +20,8 @@ function esc(s: string): string {
 /** Black or nearly black: colouring a bond in it changes nothing. */
 /** Default highlighter colour of a bond (a light yellow marker). */
 const BOND_HIGHLIGHT = '#fff59d';
+/** Preset ring fills: light pastels that keep bonds and labels readable (black text on them has contrast > 10:1). */
+const RING_FILLS = ['#dbeafe', '#dcfce7', '#fef3c7', '#fde2e4', '#ede9fe', '#e5e7eb'];
 
 function isBlack(hex: string): boolean {
   const v = hex.replace('#', '');
@@ -92,6 +95,8 @@ export interface ViewSettings {
   customStyle?: DrawingStyle;
   /** Size of exported SVG documents in % (100 = the style's sizes in pt). */
   exportScale?: number;
+  /** The user's own element colour scheme in use (on top of the element colours), saved with the drawing. */
+  colorScheme?: ColorScheme;
 }
 
 export interface EditorCallbacks {
@@ -133,6 +138,8 @@ export class Editor {
   mol = new Molecule();
   tool: Tool = 'draw';
   bondTool: BondTool = 'single';
+  /** The fill colour chosen last, used when a ring fill is switched on. */
+  private lastRingFill?: string;
   /** Kind of new brackets: square (ions, complexes), round (repeating units) or curly. The last kind picked in a bracket menu is reused. */
   bracketKind: BracketKind = 'square';
   template: Template = { kind: 'bond' };
@@ -447,6 +454,8 @@ export class Editor {
 
   updateSettings(s: Partial<ViewSettings>): void {
     this.settings = { ...this.settings, ...s };
+    // Element colours are looked up globally (labels, bonds, menus): follow the scheme in use.
+    if ('colorScheme' in s) setCustomElementColors(s.colorScheme?.colors ?? {});
     this.render();
   }
 
@@ -804,7 +813,7 @@ export class Editor {
         start,
         timer: window.setTimeout(() => {
           this.longPress = null;
-          if (!this.hitTest(p) && !this.aromaticRingAt(p)) return;
+          if (!this.hitTest(p) && !this.ringAt(p)) return;
           this.gesture = null;
           this.preview = null;
           this.badge.hidden = true;
@@ -1956,7 +1965,7 @@ export class Editor {
 
   private openMenuAt(p: Point, clientX: number, clientY: number): void {
     const h = this.hitTest(p);
-    const ring = h ? null : this.aromaticRingAt(p);
+    const ring = h ? null : this.ringAt(p);
     if (!h && !ring) return this.closeMenu();
     const wrap = this.svg.parentElement!.getBoundingClientRect();
     this.menu.style.left = `${Math.min(clientX - wrap.left + 4, wrap.width - 260)}px`;
@@ -1970,10 +1979,10 @@ export class Editor {
     else this.hapticMenu(h.id);
   }
 
-  /** The smallest aromatic ring whose inside contains p (for the ring's context menu). */
-  private aromaticRingAt(p: Point): number[] | null {
+  /** The smallest ring whose inside contains p (for the ring's context menu). */
+  private ringAt(p: Point): number[] | null {
     let best: number[] | null = null;
-    for (const ring of aromaticRings(this.mol)) {
+    for (const ring of this.mol.rings()) {
       if (pointInPolygon(p, ring.map((id) => this.mol.atom(id))) && (!best || ring.length < best.length)) best = ring;
     }
     return best;
@@ -2001,10 +2010,48 @@ export class Editor {
     );
   }
 
-  /** Menu opened inside an aromatic ring. */
+  /** Menu opened inside a ring: fill colour, and for aromatic rings the circle. */
   private ringMenu(ring: number[]): void {
-    this.menu.innerHTML = this.ringCircleRow(ring);
-    this.bindRingCircle(ring);
+    const aromatic = aromaticRings(this.mol).some((r) => sameRing(r, ring));
+    this.menu.innerHTML = this.ringFillRow(ring) + (aromatic ? this.ringCircleRow(ring) : '');
+    this.bindRingFill(ring);
+    if (aromatic) this.bindRingCircle(ring);
+  }
+
+  /** Fill row of the ring menu: on/off, colour picker, preset pastels and colours already used. */
+  private ringFillRow(ring: number[]): string {
+    const fill = this.mol.ringFillOf(ring);
+    const used = [...this.mol.ringFills.values()].map((f) => f.color);
+    const swatches = [...new Set([...RING_FILLS, ...used])];
+    return `<div class="row ring-fill-row"><span>Fill</span><button data-rf-toggle class="${fill ? 'active' : ''}" title="Fill this ring">${fill ? 'on' : 'off'}</button><input type="color" data-rf-pick value="${fill?.color ?? RING_FILLS[0]}" title="Choose the fill colour"/>${swatches
+      .map((c) => `<button data-rf="${c}" class="swatch${fill?.color === c ? ' active' : ''}" style="background:${c}" title="Fill colour">&nbsp;</button>`)
+      .join('')}</div>`;
+  }
+
+  private bindRingFill(ring: number[]): void {
+    this.menu.querySelector('[data-rf-toggle]')?.addEventListener('click', () => {
+      this.mol.setRingFill(ring, this.mol.ringFillOf(ring) ? undefined : (this.lastRingFill ?? RING_FILLS[0]));
+      this.commit();
+      this.closeMenu();
+    });
+    const pick = this.menu.querySelector<HTMLInputElement>('[data-rf-pick]');
+    pick?.addEventListener('input', () => {
+      this.mol.setRingFill(ring, pick.value); // live preview while choosing
+      this.render();
+    });
+    pick?.addEventListener('change', () => {
+      this.lastRingFill = pick.value;
+      this.mol.setRingFill(ring, pick.value);
+      this.commit();
+    });
+    this.menu.querySelectorAll<HTMLButtonElement>('[data-rf]').forEach((btn) =>
+      btn.addEventListener('click', () => {
+        this.lastRingFill = btn.dataset.rf;
+        this.mol.setRingFill(ring, btn.dataset.rf);
+        this.commit();
+        this.closeMenu();
+      }),
+    );
   }
 
   /** Menu of an η^n bond: which atoms it binds, conversion to single bonds, delete. */

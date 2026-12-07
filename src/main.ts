@@ -11,7 +11,8 @@ import { FIXED_ELEMENTS, RecentElements } from './editor/recent-elements';
 import { parseCsz, serializeCsz } from './io/csz';
 import { hitLabel, resolveHit, searchStructures, type SearchHit } from './io/structure-search';
 import { toMolfileV3000 } from './io/molfile';
-import { customElementColors, defaultElementColor, elementColor, setCustomElementColors } from './model/elements';
+import { defaultElementColor, elementColor } from './model/elements';
+import { ACTIVE_SCHEME_KEY, adoptScheme, cleanScheme, exportScheme, importScheme, loadSchemes, saveSchemes, uniqueName, type ColorScheme } from './io/color-schemes';
 import { Molecule, type BondColoring } from './model/molecule';
 import { cszMetadata, extractCszFromSvg } from './io/svg-embed';
 import { renderSvgDocument } from './render/render';
@@ -61,9 +62,94 @@ editor.fit();
 const styleSelect = $<HTMLSelectElement>('#style-select');
 const styleUi = initStyleDialog(editor, styleSelect, () => undefined);
 const colorSelect = $<HTMLSelectElement>('#color-select');
-colorSelect.addEventListener('change', () => {
-  editor.updateSettings({ colors: colorSelect.value as 'mono' | 'jmol' });
+// The user's own colour schemes (browser only). The one in use travels in each saved .csz.
+const schemes: ColorScheme[] = loadSchemes(storage);
+{
+  const active = schemes.find((x) => x.name === storage?.getItem(ACTIVE_SCHEME_KEY));
+  if (active) editor.updateSettings({ colors: 'jmol', colorScheme: active });
+}
+function rememberActiveScheme(): void {
+  try {
+    const name = editor.settings.colorScheme?.name;
+    if (name) storage?.setItem(ACTIVE_SCHEME_KEY, name);
+    else storage?.removeItem(ACTIVE_SCHEME_KEY);
+  } catch {
+    /* not persisted */
+  }
+}
+function useScheme(s: ColorScheme | undefined): void {
+  editor.updateSettings({ colors: s || editor.settings.colors === 'jmol' ? 'jmol' : editor.settings.colors, colorScheme: s });
+  rememberActiveScheme();
   syncSettingsUi();
+}
+function fillColorSelect(): void {
+  const cur = editor.settings.colorScheme;
+  colorSelect.innerHTML =
+    `<option value="mono">Monochrome</option><option value="jmol">Element colours</option>` +
+    schemes.map((x, i) => `<option value="scheme:${i}">${x.name.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`)}</option>`).join('');
+  const idx = cur ? schemes.findIndex((x) => x.name === cur.name) : -1;
+  colorSelect.value = editor.settings.colors === 'mono' ? 'mono' : idx >= 0 ? `scheme:${idx}` : 'jmol';
+  const own = idx >= 0 && editor.settings.colors !== 'mono';
+  for (const id of ['#scheme-rename', '#scheme-export', '#scheme-delete']) $<HTMLButtonElement>(id).disabled = !own;
+}
+colorSelect.addEventListener('change', () => {
+  const v = colorSelect.value;
+  if (v.startsWith('scheme:')) return useScheme(schemes[Number(v.slice(7))]);
+  editor.updateSettings({ colors: v as 'mono' | 'jmol', ...(v === 'jmol' ? { colorScheme: undefined } : {}) });
+  rememberActiveScheme();
+  syncSettingsUi();
+});
+/** The scheme the periodic table edits: the one in use, or a new one. */
+function editableScheme(): ColorScheme {
+  const cur = editor.settings.colorScheme;
+  const stored = cur && schemes.find((x) => x.name === cur.name);
+  if (stored) return stored;
+  const s = { name: uniqueName(schemes, 'My colours'), colors: {} };
+  schemes.push(s);
+  return s;
+}
+$('#scheme-new').addEventListener('click', () => {
+  const s = { name: uniqueName(schemes, 'My colours'), colors: {} };
+  schemes.push(s);
+  saveSchemes(storage, schemes);
+  useScheme(s);
+  statusEl.textContent = `New colour scheme "${s.name}": open the periodic table (…) and click an element's colour to change it.`;
+});
+$('#scheme-rename').addEventListener('click', () => {
+  const s = editableScheme();
+  const name = window.prompt('Name of the colour scheme', s.name)?.trim();
+  if (!name || name === s.name) return;
+  s.name = uniqueName(schemes.filter((x) => x !== s), name.slice(0, 60));
+  saveSchemes(storage, schemes);
+  useScheme({ ...s, colors: { ...s.colors } });
+});
+$('#scheme-export').addEventListener('click', () => {
+  const s = editor.settings.colorScheme;
+  if (s) download(`${s.name.replace(/[^\w.-]+/g, '_')}.csz-colors.json`, exportScheme(s), 'application/json');
+});
+const schemeFile = $<HTMLInputElement>('#scheme-file');
+$('#scheme-import').addEventListener('click', () => schemeFile.click());
+schemeFile.addEventListener('change', async () => {
+  const file = schemeFile.files?.[0];
+  schemeFile.value = '';
+  if (!file) return;
+  try {
+    const s = adoptScheme(schemes, importScheme(await file.text()));
+    saveSchemes(storage, schemes);
+    useScheme({ ...s, colors: { ...s.colors } });
+    statusEl.textContent = `Colour scheme "${s.name}" added.`;
+  } catch (err) {
+    statusEl.textContent = `Could not import the colour scheme: ${(err as Error).message}`;
+  }
+});
+$('#scheme-delete').addEventListener('click', () => {
+  const cur = editor.settings.colorScheme;
+  const i = cur ? schemes.findIndex((x) => x.name === cur.name) : -1;
+  if (i < 0) return;
+  schemes.splice(i, 1);
+  saveSchemes(storage, schemes);
+  useScheme(undefined);
+  statusEl.textContent = `Colour scheme "${cur!.name}" deleted; element colours in use.`;
 });
 const bondColoringSel = $<HTMLSelectElement>('#bond-coloring');
 bondColoringSel.addEventListener('change', () => editor.updateSettings({ bondColoring: bondColoringSel.value as BondColoring }));
@@ -90,7 +176,7 @@ showToolbar.addEventListener('change', () => {
 
 function syncSettingsUi(): void {
   styleUi.fillSelect();
-  colorSelect.value = editor.settings.colors;
+  fillColorSelect();
   dative.checked = editor.settings.dativeArrows;
   gradient.checked = !!editor.settings.bondGradient;
   bondColoringSel.value = editor.settings.bondColoring ?? 'no';
@@ -353,30 +439,18 @@ const otherBtn = document.createElement('button');
 otherBtn.textContent = '…';
 otherBtn.title = 'All elements (periodic table)';
 otherBtn.classList.add('wide');
-// Custom element colours live in the browser only (localStorage), like the element usage.
-const COLOR_KEY = 'csz.elementColors.v1';
-try {
-  setCustomElementColors(JSON.parse(localStorage.getItem(COLOR_KEY) ?? '{}'));
-} catch {
-  /* storage unavailable or corrupt: keep the defaults */
-}
 // The periodic table can be moved by its grip and stays where it was put.
 makeDraggable($('#periodic'), { gripOnly: true });
 const periodic = new PeriodicPicker($('#periodic'), (el) => pickElement(el), {
   get: (el) => elementColor(el, 'jmol'),
   set: (el, hex) => {
-    const all = customElementColors();
-    if (hex === null || hex.toLowerCase() === defaultElementColor(el)) delete all[el];
-    else all[el] = hex;
-    setCustomElementColors(all);
-    try {
-      localStorage.setItem(COLOR_KEY, JSON.stringify(all));
-    } catch {
-      /* not persisted */
-    }
+    // A changed colour goes into the scheme in use (a new "My colours" scheme if none is).
+    const s = editableScheme();
+    if (hex === null || hex.toLowerCase() === defaultElementColor(el)) delete s.colors[el];
+    else s.colors[el] = hex.toLowerCase();
+    saveSchemes(storage, schemes);
     // A colour only shows with element colours, so switch them on.
-    colorSelect.value = 'jmol';
-    editor.updateSettings({ colors: 'jmol' });
+    useScheme({ ...s, colors: { ...s.colors } });
   },
 });
 periodic.togglers.add(otherBtn);
@@ -679,7 +753,16 @@ fileInput.addEventListener('change', async () => {
       text = embedded;
     }
     const { molecule, settings } = parseCsz(text);
-    if (settings) editor.updateSettings(settings);
+    if (settings) {
+      // A colour scheme saved with the drawing is used for it and kept in this browser.
+      const scheme = cleanScheme(settings.colorScheme);
+      if (scheme) {
+        settings.colorScheme = { ...adoptScheme(schemes, scheme) };
+        saveSchemes(storage, schemes);
+      } else delete settings.colorScheme;
+      editor.updateSettings(settings);
+      rememberActiveScheme();
+    }
     syncSettingsUi();
     editor.setMolecule(molecule);
   } catch (err) {

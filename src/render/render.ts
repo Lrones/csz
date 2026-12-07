@@ -1075,6 +1075,14 @@ export function renderBody(mol: Molecule, o: RenderOptions): string {
   ctx.ext = new Map();
   for (const a of mol.atoms.values()) if (boxes.get(a.id)) drawLabel(ctx, a);
   const labels = ctx.out.splice(0);
+  // Ring fills at the very bottom, under highlights and bonds. A fill whose ring was broken
+  // (a bond removed) is not drawn.
+  for (const f of mol.ringFills.values()) {
+    const closed = f.atoms.every((id, i) => mol.atoms.has(id) && mol.bondBetween(id, f.atoms[(i + 1) % f.atoms.length]));
+    if (!closed) continue;
+    const pts = f.atoms.map((id) => ctx.pos(mol.atom(id)));
+    ctx.out.push(`<path class="ring-fill" d="M${pts.map((q) => `${fmt(q.x)} ${fmt(q.y)}`).join(' L')} Z" fill="${f.color}" stroke="none"/>`);
+  }
   // Bond highlights first, under the atom highlights: broad bands with round ends, so the
   // highlights of neighbouring bonds join into one stroke.
   for (const b of mol.bonds.values()) {

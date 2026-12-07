@@ -1389,3 +1389,7 @@ section.collapsed > :not(h3) {
     display: none;
   }
 }
+
+/* Own colour schemes: small buttons next to the colour select. */
+.scheme-actions { display: inline-flex; gap: 2px; align-items: center; }
+.scheme-actions button { padding: 1px 6px; font-size: 0.85em; }

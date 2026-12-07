@@ -1,12 +1,14 @@
 import { hapticRing, isPerspective, setPerspective } from '../model/perspective';
+import { applyCollapse, expandLabel, planCollapse } from '../chem/collapse';
 import { analyse, cleanStructure, isRDKitLoaded, loadRDKit } from '../chem/rdkit';
 import { parseCsz, serializeCsz } from '../io/csz';
 import { alignBond, snapToBondGrid, swingOnBondGrid } from './nudge';
 import { chargeKind, formula, formulaMarkup, implicitHydrogens, valenceMessage, valenceProblems } from '../model/chemistry';
+import { bondsIn as chargeFormBondsIn, drawnForm, groupBonds, modelForm, setForm, type ChargeForm } from '../model/charge-form';
 import { ABBREVIATIONS, abbreviation, attachmentElement, findAbbreviation } from '../model/abbreviations';
 import { defaultHighlight, elementColor, isElementSymbol, setCustomElementColors } from '../model/elements';
 import type { ColorScheme } from '../io/color-schemes';
-import { Molecule, bracketDistance, dist, sameRing, distToSegment, type Atom, type BondColoring, type BondOrder, type Bracket, type BracketKind, type Point, type TextBox } from '../model/molecule';
+import { Molecule, bracketDistance, dist, sameRing, distToSegment, type Atom, type Bond, type BondColoring, type BondOrder, type Bracket, type BracketKind, type Point, type TextBox } from '../model/molecule';
 
 /** Escapes text for an HTML attribute or element. */
 function esc(s: string): string {
@@ -49,6 +51,7 @@ function coloringButtons(current: BondColoring, col: string, el: string): string
   ];
   return items.map(([k, icon, t]) => `<button data-col="${k}" class="icon-only${k === current ? ' active' : ''}" title="${esc(t)}" aria-label="${esc(t)}">${icon}</button>`).join('');
 }
+import { PART_ANGLE, hydrogenPosition, labelPartPositions, type LabelPart } from '../render/render';
 import { aromaticRings, bounds, cumulatedCarbon, bracketSvg, doubleBondPlacement, hasLabel, labelExtents, partialPosition, renderBody, ringCircleOverride, textBoxExtent } from '../render/render';
 import { normalizeStyle, styleById, type DrawingStyle } from '../render/style';
 import { makeDraggable } from './draggable';
@@ -76,6 +79,8 @@ type Hover =
   | { type: 'text'; id: number }
   /** The partial charge (δ+, δ−) of atom `id`. */
   | { type: 'partial'; id: number }
+  /** The H written in the label of atom `id`; it can be dragged to another side of the symbol. */
+  | { type: 'part'; id: number; part: LabelPart }
   | null;
 
 export interface ViewSettings {
@@ -176,6 +181,7 @@ export class Editor {
     | { mode: 'drag'; atoms: number[]; brackets?: number[]; texts?: number[]; editText?: number; start: Point; last: Point; moved: boolean; origin?: Point }
     | { mode: 'bracket'; start: Point; end: Point }
     | { mode: 'partial'; id: number; moved: boolean }
+    | { mode: 'part'; id: number; part: LabelPart; moved: boolean }
     | { mode: 'pan'; last: { x: number; y: number } }
     | { mode: 'select'; points: Point[]; add: boolean }
     | { mode: 'rotate'; pivot: Point; orig: Map<number, Point>; angle: number; fine: number }
@@ -393,6 +399,52 @@ export class Editor {
     this.fit();
   }
 
+  /**
+   * Label button: collapses the selected substituent into a text label (CO2Et, CH2CH2OH...),
+   * or expands the label under the pointer (or the selected label) back into its structure.
+   */
+  async toggleLabel(): Promise<void> {
+    const sel = [...this.selection].filter((id) => this.mol.atoms.has(id));
+    const target = sel.length === 1 ? sel[0] : !sel.length && this.hover?.type === 'atom' ? this.hover.id : null;
+    if (target !== null && this.mol.atom(target).abbr) return this.expandGroup(target);
+    if (sel.length < 2) {
+      this.cb.onStatus?.('Select a substituent to turn it into a label, or point at a label to expand it.');
+      return;
+    }
+    await this.collapseSelection();
+  }
+
+  async collapseSelection(): Promise<void> {
+    this.cb.onStatus?.('Finding a label…');
+    try {
+      const plan = await planCollapse(this.mol, this.selection);
+      if ('error' in plan) {
+        this.cb.onStatus?.(plan.error);
+        return;
+      }
+      applyCollapse(this.mol, plan);
+      this.selection = new Set([plan.head]);
+      this.hover = null;
+      this.commit();
+      this.cb.onStatus?.(`Collapsed into ${plan.label.replace(/[_^]\{?([^}]*)\}?/g, "$1")}. Select it and press Label again to expand it.`);
+    } catch (err) {
+      this.cb.onStatus?.(`Collapse failed: ${(err as Error).message}`);
+    }
+  }
+
+  async expandGroup(id: number): Promise<void> {
+    try {
+      const label = this.mol.atom(id).abbr;
+      const added = await expandLabel(this.mol, id);
+      this.selection = new Set([id, ...added]);
+      this.hover = null;
+      this.commit();
+      this.cb.onStatus?.(`Expanded ${label}.`);
+    } catch (err) {
+      this.cb.onStatus?.(`Expand failed: ${(err as Error).message}`);
+    }
+  }
+
   /** Clean structure: the selection, or everything when nothing is selected. */
   async clean(): Promise<void> {
     if (!this.mol.atoms.size) return;
@@ -402,7 +454,7 @@ export class Editor {
       const r = await cleanStructure(this.mol, ids);
       this.commit();
       this.cb.onStatus?.(
-        r.skipped ? `Cleaned ${r.cleaned} part${r.cleaned === 1 ? '' : 's'}; ${r.skipped} left as drawn (η bonds or placeholders)` : 'Structure cleaned',
+        r.skipped ? `Cleaned ${r.cleaned} part${r.cleaned === 1 ? '' : 's'}; ${r.skipped} left as drawn (placeholders, or nothing that may move)` : 'Structure cleaned',
       );
     } catch (err) {
       this.cb.onStatus?.(`Clean failed: ${(err as Error).message}`);
@@ -557,6 +609,16 @@ export class Editor {
       under = line(br.x1) + line(br.x2);
     } else if (h?.type === 'text' && this.mol.texts.has(h.id)) {
       under = this.textRect(this.mol.texts.get(h.id)!, '#dbe6fe');
+    } else if (h?.type === 'part' && this.mol.atoms.has(h.id)) {
+      const a = this.mol.atom(h.id);
+      const q = labelPartPositions(this.mol, a, this.style).find((x) => x.part === h.part);
+      // The path the part really takes round the symbol (not a circle: the symbol is wider than high).
+      const path = this.partPath(a, h.part);
+      if (q && path.length) {
+        const d = path.map((pt, i) => `${i ? 'L' : 'M'}${(pt.x * bl).toFixed(2)} ${(pt.y * bl).toFixed(2)}`).join(' ') + ' Z';
+        marksOver += `<path d="${d}" fill="none" stroke="#2563eb" stroke-opacity="0.35" stroke-width="${0.6}" stroke-dasharray="2 2"/>`;
+      }
+      if (q) marksOver += `<circle cx="${q.x * bl}" cy="${q.y * bl}" r="${this.style.fontSize * 0.6}" fill="#2563eb" fill-opacity="0.18"/>`;
     } else if (h?.type === 'partial' && this.mol.atoms.has(h.id)) {
       const a = this.mol.atom(h.id);
       const q = this.partialAt(a);
@@ -693,6 +755,20 @@ export class Editor {
     return { x: this.view.ox + (e.clientX - r.left) / this.view.s, y: this.view.oy + (e.clientY - r.top) / this.view.s };
   }
 
+  /**
+   * Where a movable label part (H, charge, mass number, first unit of a group label) would sit
+   * for every angle round its atom: the guide drawn while it is hovered or dragged.
+   */
+  private partPath(a: Atom, part: LabelPart): Point[] {
+    const out: Point[] = [];
+    for (let deg = -180; deg < 180; deg += 4) {
+      const probe = { ...a, [PART_ANGLE[part]]: deg };
+      const q = labelPartPositions(this.mol, probe, this.style).find((x) => x.part === part);
+      if (q) out.push(q);
+    }
+    return out;
+  }
+
   /** Position of an atom's partial charge, as drawn. */
   private partialAt(a: Atom): Point {
     return partialPosition(this.mol, a, this.style, !!(this.settings.showCip && this.atomCip?.get(a.id)));
@@ -711,6 +787,19 @@ export class Editor {
       }
     }
     if (pBest) return { type: 'partial', id: pBest.id };
+    // The H, charge and mass number of a label, which can be moved round the symbol.
+    let lBest: { id: number; part: LabelPart } | null = null;
+    let lD = (this.style.fontSize * 0.5) / this.style.bondLength;
+    for (const x of this.mol.atoms.values()) {
+      for (const q of labelPartPositions(this.mol, x, this.style)) {
+        const d = dist(p, q);
+        if (d < lD && d < dist(p, x)) {
+          lD = d;
+          lBest = { id: x.id, part: q.part };
+        }
+      }
+    }
+    if (lBest) return { type: 'part', ...lBest };
     const a = nearestAtom(this.mol, p, 0.32);
     if (a) return { type: 'atom', id: a.id };
     const t = this.textAt(p);
@@ -778,6 +867,10 @@ export class Editor {
   private describeHover(): string {
     const h = this.hover;
     if (!h) return '';
+    if (h.type === 'part') {
+      const what = { H: 'Hydrogen', charge: 'Charge', iso: 'Mass number', label: 'Rest of the group label' }[h.part];
+      return `${what} of the label · drag it round the symbol (snaps to the four sides, shift: 15° steps), Del puts it back where it goes automatically, right-click for the atom menu`;
+    }
     if (h.type === 'partial') return 'Partial charge · drag to move it around the atom (shift: 15° steps), Del to remove, right-click for the atom menu';
     if (h.type === 'atom') {
       const a = this.mol.atom(h.id);
@@ -828,6 +921,11 @@ export class Editor {
     }
     if (e.button === 1 || (e.button === 0 && e.altKey)) {
       this.gesture = { mode: 'pan', last: { x: e.clientX, y: e.clientY } };
+      return;
+    }
+    if (this.hover?.type === 'part') {
+      // H, charge or mass number moves round its symbol (any tool).
+      this.gesture = { mode: 'part', id: this.hover.id, part: this.hover.part, moved: false };
       return;
     }
     if (this.hover?.type === 'partial') {
@@ -984,6 +1082,17 @@ export class Editor {
       a.partialAngle = Math.round(deg * 10) / 10;
       g.moved = true;
       this.render();
+    } else if (g.mode === 'part') {
+      const a = this.mol.atoms.get(g.id);
+      if (!a) return;
+      let deg = (Math.atan2(p.y - a.y, p.x - a.x) * 180) / Math.PI;
+      if (e.shiftKey) deg = Math.round(deg / 15) * 15;
+      // Near one of the four sides the part snaps onto it (the usual typesetting there).
+      const side = Math.round(deg / 90) * 90;
+      if (Math.abs(deg - side) < 8) deg = side;
+      a[PART_ANGLE[g.part]] = Math.round(deg * 10) / 10;
+      g.moved = true;
+      this.render();
     } else if (g.mode === 'rotate') {
       this.updateRotate(p);
     } else if (g.mode === 'drag') {
@@ -1087,7 +1196,7 @@ export class Editor {
       this.cb.onStatus?.('');
       return;
     }
-    if (g.mode === 'partial') {
+    if (g.mode === 'partial' || g.mode === 'part') {
       if (g.moved) this.commit();
       return;
     }
@@ -1760,6 +1869,8 @@ export class Editor {
     const a = this.mol.atom(id);
     a.el = el;
     a.abbr = undefined;
+    a.collapsed = undefined;
+    a.expandedFrom = undefined;
     a.showLabel = undefined;
     a.hCount = undefined;
     if (a.isotope) a.isotope = undefined;
@@ -1802,7 +1913,10 @@ export class Editor {
     else if (h.type === 'bond') removeBondTidy(this.mol, h.id);
     else if (h.type === 'bracket') this.mol.brackets.delete(h.id);
     else if (h.type === 'text') this.mol.texts.delete(h.id);
-    else if (h.type === 'partial') {
+    else if (h.type === 'part') {
+      const a = this.mol.atoms.get(h.id);
+      if (a) a[PART_ANGLE[h.part]] = undefined;
+    } else if (h.type === 'partial') {
       const a = this.mol.atoms.get(h.id);
       if (a) [a.partial, a.partialAngle] = [undefined, undefined];
     } else this.mol.removeHaptic(h.id);
@@ -2003,7 +2117,7 @@ export class Editor {
     if (!h) this.ringMenu(ring!);
     else if (h.type === 'bracket') this.bracketMenu(h.id);
     else if (h.type === 'text') this.textMenu(h.id);
-    else if (h.type === 'atom' || h.type === 'partial') this.atomMenu(h.id);
+    else if (h.type === 'atom' || h.type === 'partial' || h.type === 'part') this.atomMenu(h.id);
     else if (h.type === 'bond') this.bondMenu(h.id);
     else this.hapticMenu(h.id);
   }
@@ -2138,12 +2252,54 @@ export class Editor {
   }
 
 
+  /**
+   * Bonds the charge-separated / double-bond switch acts on: every such group in the selection
+   * when the atom is part of a larger selection, else the atom's own group.
+   */
+  private chargeFormBonds(id: number): Bond[] {
+    if (this.selection.size > 1 && this.selection.has(id)) return chargeFormBondsIn(this.mol, this.selection);
+    return groupBonds(this.mol, id);
+  }
+
+  /** Switch between N⊕–O⊖ and N=O (sulfoxides, ylides, azides...) for the atom's group. */
+  private chargeFormRow(a: Atom): string {
+    const bonds = this.chargeFormBonds(a.id);
+    if (!bonds.length) return '';
+    const forms = new Set(bonds.map((b) => drawnForm(this.mol, b)));
+    const many = this.selection.size > 1 && this.selection.has(a.id);
+    // Example from the first bond, e.g. N⊕–O⊖ / N=O.
+    const m = modelForm(this.mol, bonds[0])!;
+    const p = this.mol.atom(m.pos).el;
+    const n = this.mol.atom(m.neg).el;
+    const order = bonds[0].order - (m.form === 'separated' ? 0 : 1);
+    const sep = `${p}<sup>+</sup>${order === 2 ? '=' : '–'}${n}<sup>−</sup>`;
+    const dbl = `${p}${order === 2 ? '≡' : '='}${n}`;
+    const btn = (f: ChargeForm, label: string, title: string) =>
+      `<button data-form="${f}" class="${forms.size === 1 && forms.has(f) ? 'active' : ''}" title="${title}">${label}</button>`;
+    return `<div class="row"><span>${many ? 'Groups' : 'Group'}</span>${btn('separated', sep, 'Charge-separated: formal charges drawn (IUPAC: required for N, e.g. nitro groups and N-oxides)')}${btn(
+      'double',
+      dbl,
+      'Double-bond form without charges (hypervalent notation, usual for S and P; for N only a drawing convention). The structure itself is unchanged.',
+    )}</div>`;
+  }
+
+  /** Side of the symbol for the label's H: automatic or one of the four sides (any angle by dragging). */
+  private hPosRow(a: Atom): string {
+    if (!hydrogenPosition(this.mol, a, this.style)) return '';
+    const cur = a.hAngle === undefined ? '' : String(a.hAngle);
+    const btn = (v: string, label: string, title: string) => `<button data-hpos="${v}" class="${cur === v ? 'active' : ''}" title="${title}">${label}</button>`;
+    return `<div class="row"><span>H side</span>${btn('', 'auto', 'Away from the bonds (default); drag the H for any other angle')}${btn('180', '←', 'H left of the symbol (HN)')}${btn('-90', '↑', 'H above the symbol')}${btn('90', '↓', 'H below the symbol')}${btn('0', '→', 'H right of the symbol (NH)')}</div>${
+      a.chargeAngle !== undefined || a.isoAngle !== undefined ? '<div class="row"><span></span><button data-parts-auto title="Charge and mass number back to their automatic places">charge / mass number: auto place</button></div>' : ''
+    }`;
+  }
+
   private atomMenu(id: number): void {
     const a = this.mol.atom(id);
     this.menu.innerHTML = `
       <div class="row"><span>Label</span><input data-f="el" value="${esc(a.abbr ?? a.el)}" maxlength="40" title="Element symbol, group abbreviation (OMe, Ph, Boc...) or any text (R, X, Nu...)"/></div>
       <div class="row"><span>Charge</span><button data-c="-1">−</button><b data-f="charge">${a.charge > 0 ? '+' : ''}${a.charge}</b><button data-c="1">+</button></div>
       ${a.charge ? this.chargeKindRow(a) : ''}
+      ${this.chargeFormRow(a)}
       <div class="row"><span>Partial</span><button data-p="δ+" class="${a.partial === 'δ+' ? 'active' : ''}">δ+</button><button data-p="δ−" class="${a.partial === 'δ−' ? 'active' : ''}">δ−</button><button data-p="">none</button>${a.partial && a.partialAngle !== undefined ? '<button data-p-auto title="Back to the freest spot around the atom">auto place</button>' : ''}</div>
       <div class="row"><span>Radical</span>${(
         [
@@ -2167,6 +2323,7 @@ export class Editor {
         })
         .join('')}</div>
       <div class="row"><span>Isotope</span><input data-f="iso" type="number" min="1" max="300" placeholder="natural" value="${a.isotope ?? ''}"/></div>
+      ${this.hPosRow(a)}
       <div class="row"><span>H count</span><input data-f="h" type="number" min="0" max="4" placeholder="auto" value="${a.hCount ?? ''}"/>${
         this.settings.colors === 'jmol'
           ? `<button data-colh class="${a.colorH ? 'active' : ''}" title="Draw the attached H in the element colour too">coloured</button>`
@@ -2174,6 +2331,21 @@ export class Editor {
       }</div>
       ${hasLabel(this.mol, a) ? this.highlightRow(a) : ''}
       ${this.settings.colors === 'jmol' && !isBlack(elementColor(a.el, 'jmol')) ? `<div class="row"><span>Colored bond</span>${coloringButtons(a.colorBonds ?? this.settings.bondColoring ?? 'no', elementColor(a.el, 'jmol'), esc(a.el))}</div>` : ''}
+      ${a.abbr && this.settings.colors === 'jmol' ? `<div class="row"><span>Label colours</span><button data-collab="" class="${a.colorLabel ? '' : 'active'}" title="Only the attachment atom in its element colour">head atom</button><button data-collab="1" class="${a.colorLabel ? 'active' : ''}" title="Every element in the label in its colour (O in CO2Et, Cl in CH2Cl)">all elements</button></div>` : ''}
+      ${a.abbr && labelPartPositions(this.mol, a, this.style).length ? `<div class="row"><span>Label layout</span>${(
+        [
+          ['', 'as written', 'Left to right, or reversed when the bond comes from the right'],
+          ['side', 'sideways', 'First part (e.g. O2 of CO2Et) anywhere round the head atom, the rest running on to the right or left. Drag the first part to turn it.'],
+          ['line', 'in a line', 'Every part on a straight line away from the head atom, letters upright. Drag the first part to turn it.'],
+        ] as const
+      )
+        .map(([k, l, t]) => {
+          const cur = a.labelAngle === undefined ? '' : a.labelMode === 'line' ? 'line' : 'side';
+          return `<button data-labmode="${k}" class="${cur === k ? 'active' : ''}" title="${t}">${l}</button>`;
+        })
+        .join('')}</div>` : ''}
+      ${a.abbr ? '<div class="row"><span>Group</span><button data-expand title="Draw the group as skeletal formula again">Expand to structure</button></div>' : ''}
+      ${this.selection.size > 1 && this.selection.has(a.id) ? '<div class="row"><span>Selection</span><button data-collapse title="Write the selected substituent as a text label at its attachment point (CO2Et, CH2CH2OH...)">Collapse to label</button></div>' : ''}
       <div class="row"><button data-del>Delete atom</button></div>`;
     const apply = () => {
       const el = (this.menu.querySelector('[data-f=el]') as HTMLInputElement).value.trim();
@@ -2196,6 +2368,56 @@ export class Editor {
       a.hCount = hc === '' ? undefined : Number(hc);
       this.commit();
     };
+    this.menu.querySelectorAll<HTMLButtonElement>('[data-collab]').forEach((btn) =>
+      btn.addEventListener('click', () => {
+        a.colorLabel = btn.dataset.collab ? true : undefined;
+        this.commit();
+        this.atomMenu(id);
+      }),
+    );
+    this.menu.querySelectorAll<HTMLButtonElement>('[data-labmode]').forEach((btn) =>
+      btn.addEventListener('click', () => {
+        const k = btn.dataset.labmode;
+        if (!k) [a.labelAngle, a.labelMode] = [undefined, undefined];
+        else {
+          // Start from where the label is written now: to the right, or to the left when reversed.
+          if (a.labelAngle === undefined) {
+            const q = labelPartPositions(this.mol, a, this.style)[0];
+            a.labelAngle = q && q.x < a.x ? 180 : 0;
+          }
+          a.labelMode = k === 'line' ? 'line' : undefined;
+        }
+        this.commit();
+        this.atomMenu(id);
+      }),
+    );
+    this.menu.querySelector('[data-expand]')?.addEventListener('click', () => {
+      this.closeMenu();
+      void this.expandGroup(id);
+    });
+    this.menu.querySelector('[data-collapse]')?.addEventListener('click', () => {
+      this.closeMenu();
+      void this.collapseSelection();
+    });
+    this.menu.querySelector('[data-parts-auto]')?.addEventListener('click', () => {
+      [a.chargeAngle, a.isoAngle] = [undefined, undefined];
+      this.commit();
+      this.atomMenu(id);
+    });
+    this.menu.querySelectorAll<HTMLButtonElement>('[data-hpos]').forEach((btn) =>
+      btn.addEventListener('click', () => {
+        a.hAngle = btn.dataset.hpos ? Number(btn.dataset.hpos) : undefined;
+        this.commit();
+        this.atomMenu(id);
+      }),
+    );
+    this.menu.querySelectorAll<HTMLButtonElement>('[data-form]').forEach((btn) =>
+      btn.addEventListener('click', () => {
+        setForm(this.mol, this.chargeFormBonds(id), btn.dataset.form as ChargeForm);
+        this.commit();
+        this.atomMenu(id);
+      }),
+    );
     this.menu.querySelectorAll<HTMLButtonElement>('[data-rad]').forEach((btn) =>
       btn.addEventListener('click', () => {
         const n = Number(btn.dataset.rad);

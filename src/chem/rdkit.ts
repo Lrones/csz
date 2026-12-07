@@ -200,11 +200,9 @@ export async function cleanStructure(mol: Molecule, ids?: Iterable<number>): Pro
     const straighten = () => {
       if (whole) rotateAtoms(mol, part, straightenAngle(mol, part));
     };
-    if ([...mol.haptics.values()].some((h) => set.has(h.metal) || h.atoms.some((x) => set.has(x)))) {
-      straighten(); // the shape stays, only small tilts are undone
-      skipped++;
-      continue;
-    }
+    // η-bound complexes: the metal and the bound π atoms (the ring) keep their drawn shape,
+    // substituents on the rings and other ligands are laid out normally.
+    const haptics = [...mol.haptics.values()].filter((h) => set.has(h.metal) || h.atoms.some((x) => set.has(x)));
     // Pinned atoms keep their place: everything outside the selection, selected atoms bonded
     // to unselected ones, and every metal centre with its directly bound atoms (the drawn
     // coordination geometry stays as it is).
@@ -217,6 +215,11 @@ export async function cleanStructure(mol: Molecule, ids?: Iterable<number>): Pro
         for (const n of nb) pinned.add(n);
       }
     }
+    for (const h of haptics) {
+      pinned.add(h.metal);
+      for (const x of h.atoms) pinned.add(x);
+      for (const n of mol.neighbors(h.metal)) pinned.add(n.id);
+    }
     const free = part.filter((id) => !pinned.has(id));
     if (!free.length) {
       straighten();
@@ -224,6 +227,8 @@ export async function cleanStructure(mol: Molecule, ids?: Iterable<number>): Pro
       continue;
     }
     const sub = mol.subset(part);
+    // RDKit has no η bonds: the rings are laid out on their own and only serve as anchors.
+    sub.haptics.clear();
     // Hydrogen bonds and other dashed/dotted bonds are not part of the structure.
     for (const b of [...sub.bonds.values()]) if (b.kind === 'dashed' || b.kind === 'dotted') sub.removeBond(b.id);
     const order = [...sub.atoms.keys()];
@@ -250,7 +255,12 @@ export async function cleanStructure(mol: Molecule, ids?: Iterable<number>): Pro
     // Each connected group of movable atoms is fitted onto the pinned atoms it is bound to.
     for (const group of components(mol, free)) {
       const anchors = [...new Set(group.flatMap((id) => mol.neighbors(id).map((a) => a.id)).filter((n) => pinned.has(n) && set.has(n)))];
-      const fitIds = anchors.length >= 2 ? anchors : [...group, ...anchors];
+      // A group hanging on one pinned atom (a ligand's phenyls on its P, bound to the metal) is
+      // turned so that the anchor's bonds to other pinned atoms keep their direction: the group
+      // then points away from the metal as in the fresh layout, instead of into it.
+      const outer = anchors.length === 1 ? mol.neighbors(anchors[0]).map((a) => a.id).filter((n) => pinned.has(n) && set.has(n) && !group.includes(n)) : [];
+      const fitIds = anchors.length >= 2 ? anchors : outer.length ? [...anchors, ...outer] : [...group, ...anchors];
+      const tryMirror = anchors.length >= 2 || outer.length > 0;
       let best: { pos: Map<number, { x: number; y: number }>; err: number; mirror: boolean } | null = null;
       for (const mirror of [false, true]) {
         const fp = (id: number) => {
@@ -271,11 +281,20 @@ export async function cleanStructure(mol: Molecule, ids?: Iterable<number>): Pro
           const q = f(fp(id));
           return [id, { x: q.x + shift.x, y: q.y + shift.y }] as const;
         }));
-        // Prefer the orientation (or its mirror image) closest to the drawing.
+        // Prefer the orientation (or its mirror image) that does not run into the fixed atoms
+        // (the metal of a complex, the rest of a ring), then the one closest to the drawing.
         let err = 0;
         for (const id of group) err += (pos.get(id)!.x - mol.atom(id).x) ** 2 + (pos.get(id)!.y - mol.atom(id).y) ** 2;
+        for (const id of group) {
+          const q = pos.get(id)!;
+          for (const o of part) {
+            if (!pinned.has(o) || anchors.includes(o)) continue;
+            const dd = Math.hypot(q.x - mol.atom(o).x, q.y - mol.atom(o).y);
+            if (dd < 1) err += 100 * (1 - dd) ** 2;
+          }
+        }
         if (!best || err < best.err - 1e-9) best = { pos, err, mirror };
-        if (anchors.length < 2) break; // mirroring only matters when the group hangs between anchors
+        if (!tryMirror) break; // mirroring only matters when the group's orientation is fixed by two or more atoms
       }
       for (const [id, q] of best!.pos) {
         const a = mol.atom(id);

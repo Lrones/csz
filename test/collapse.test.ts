@@ -1,0 +1,144 @@
+import { describe, expect, it } from 'vitest';
+import { applyCollapse, compressRepeats, expandLabel, planCollapse } from '../src/chem/collapse';
+import { smilesToMolecule } from '../src/chem/rdkit';
+import { formula } from '../src/model/chemistry';
+import type { Molecule } from '../src/model/molecule';
+import { parseCsz, serializeCsz } from '../src/io/csz';
+
+/** The atoms of a molecule from SMILES that are not in the first `keep` atoms (SMILES order). */
+async function load(smiles: string): Promise<Molecule> {
+  return (await smilesToMolecule(smiles))!;
+}
+const tail = (m: Molecule, from: number) => [...m.atoms.keys()].slice(from);
+
+describe('collapse a substituent into a label', () => {
+  it('uses a known abbreviation when the group is one (ethyl ester → CO2Et)', async () => {
+    const m = await load('c1ccccc1C(=O)OCC');
+    const plan = await planCollapse(m, tail(m, 6));
+    expect(plan).toMatchObject({ label: 'CO2Et' });
+  });
+
+  it('finds the nitro group', async () => {
+    const m = await load('c1ccccc1[N+](=O)[O-]');
+    expect(await planCollapse(m, tail(m, 6))).toMatchObject({ label: 'NO2' });
+  });
+
+  it('writes a condensed label for other chains and checks it', async () => {
+    const m = await load('c1ccccc1CCO');
+    expect(await planCollapse(m, tail(m, 6))).toMatchObject({ label: 'CH2CH2OH' });
+    const iso = await load('c1ccccc1CC(C)C');
+    expect(await planCollapse(iso, tail(iso, 6))).toMatchObject({ label: 'iBu' });
+    const br = await load('c1ccccc1CC(C)CO');
+    expect(await planCollapse(br, tail(br, 6))).toMatchObject({ label: 'CH2CHMeCH2OH' });
+    const ket = await load('c1ccccc1CC(=O)C');
+    expect(await planCollapse(ket, tail(ket, 6))).toMatchObject({ label: 'CH2Ac' });
+    const dec = await load('c1ccccc1CCCCCCCCCC');
+    expect(await planCollapse(dec, tail(dec, 6))).toMatchObject({ label: 'CH2(CH2)_8CH3' });
+  });
+
+  it('refuses a selection that is not a substituent', async () => {
+    const m = await load('c1ccccc1CCO');
+    expect(await planCollapse(m, m.atoms.keys())).toHaveProperty('error');
+    expect(await planCollapse(m, [0, 1, 3].map((i) => [...m.atoms.keys()][i]))).toHaveProperty('error');
+  });
+
+  it('keeps the formula and expands back to the drawing', async () => {
+    const m = await load('c1ccccc1CCO');
+    const before = formula(m).formula;
+    const xy = tail(m, 6).map((id) => [m.atom(id).x, m.atom(id).y]);
+    const plan = await planCollapse(m, tail(m, 6));
+    if ('error' in plan) throw new Error(plan.error);
+    applyCollapse(m, plan);
+    expect(m.atoms.size).toBe(7);
+    expect(formula(m).formula).toBe(before);
+    // Survives saving.
+    const back = parseCsz(serializeCsz(m)).molecule;
+    const added = await expandLabel(back, plan.head);
+    expect(added).toHaveLength(2);
+    expect(formula(back).formula).toBe(before);
+    const now = [plan.head, ...added].map((id) => [back.atom(id).x, back.atom(id).y]);
+    for (let i = 0; i < 3; i++) {
+      expect(now[i][0]).toBeCloseTo(xy[i][0], 3);
+      expect(now[i][1]).toBeCloseTo(xy[i][1], 3);
+    }
+  });
+
+  it('expands a typed abbreviation with its structure', async () => {
+    const m = await load('c1ccccc1C');
+    const me = [...m.atoms.values()].at(-1)!;
+    Object.assign(me, { el: 'C', abbr: 'CO2Et' });
+    const before = formula(m).formula;
+    const added = await expandLabel(m, me.id);
+    expect(added).toHaveLength(4);
+    expect(m.atom(me.id).abbr).toBeUndefined();
+    expect(formula(m).formula).toBe(before);
+  });
+
+  it('counts runs of CH2', () => {
+    expect(compressRepeats('CH2CH2CH2CH2CH3')).toBe('CH2(CH2)_3CH3');
+    expect(compressRepeats('CH2CH2OH')).toBe('CH2CH2OH');
+  });
+});
+
+describe('expanding labels in metal complexes', () => {
+  it('points the phenyls of an expanded PPh3 away from the metal', async () => {
+    const { Molecule } = await import('../src/model/molecule');
+    const m = new Molecule();
+    const pt = m.addAtom('Pt', 0, 0);
+    const p = m.addAtom('P', 1, 0, { abbr: 'PPh3' });
+    const cl = m.addAtom('Cl', 0, -1);
+    m.addBond(p.id, pt.id, 1, { kind: 'dative' });
+    m.addBond(pt.id, cl.id);
+    const added = await expandLabel(m, p.id);
+    expect(added).toHaveLength(18);
+    // The metal and its ligand atoms stay; no phenyl carbon ends up on the metal.
+    expect([m.atom(pt.id).x, m.atom(p.id).x]).toEqual([0, 1]);
+    for (const id of added) expect(Math.hypot(m.atom(id).x, m.atom(id).y)).toBeGreaterThan(1.0);
+  });
+});
+
+describe('element colours inside labels', () => {
+  it('colours O in CO2Et but not the group name', async () => {
+    const { Molecule } = await import('../src/model/molecule');
+    const { renderBody } = await import('../src/render/render');
+    const { STYLES } = await import('../src/render/style');
+    const m = new Molecule();
+    const c = m.addAtom('C', 0, 0);
+    const g = m.addAtom('C', 1, 0, { abbr: 'CO2Et' });
+    m.addBond(c.id, g.id);
+    const svg = (colorLabel?: boolean) => {
+      g.colorLabel = colorLabel;
+      return renderBody(m, { style: STYLES[0], colors: 'jmol', dativeArrows: true });
+    };
+    expect(svg()).not.toMatch(/<tspan[^>]*fill="#[^0][^"]*">O</);
+    const coloured = svg(true);
+    expect(coloured).toMatch(/<tspan[^>]*fill="#[^"]+">O</);
+    expect(coloured).not.toMatch(/fill="#[^0][^"]*">Et</);
+  });
+});
+
+describe('group names in collapsed labels', () => {
+  it('uses names and counts equal groups (CMe2Ph)', async () => {
+    const m = await load('c1ccccc1OC(C)(C)c1ccccc1');
+    expect(await planCollapse(m, tail(m, 7))).toMatchObject({ label: 'CMe_2Ph' });
+  });
+
+  it('keeps the label through expanding and collapsing again', async () => {
+    const m = await load('c1ccccc1O');
+    const o = [...m.atoms.values()].at(-1)!;
+    const c = m.addAtom('C', o.x + 1, o.y, { abbr: 'CMe2Ph' });
+    m.addBond(o.id, c.id);
+    for (let i = 0; i < 2; i++) {
+      const added = await expandLabel(m, c.id);
+      const plan = await planCollapse(m, [c.id, ...added]);
+      expect(plan).toMatchObject({ label: 'CMe2Ph' });
+      applyCollapse(m, plan as Exclude<typeof plan, { error: string }>);
+    }
+  });
+
+  it('puts tBu in parentheses so that P stays P', async () => {
+    const m = await load('c1ccccc1CP(C(C)(C)C)C(C)(C)C');
+    const plan = await planCollapse(m, tail(m, 7));
+    expect(plan, JSON.stringify(plan)).toMatchObject({ label: 'P(tBu)_2' });
+  });
+});

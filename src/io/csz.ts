@@ -34,6 +34,14 @@ function coloring(v: unknown): BondColoring | undefined {
 
 const round = (v: number) => Math.round(v * 1e4) / 1e4;
 
+function validCollapsed(c: unknown): c is NonNullable<Atom['collapsed']> {
+  if (!c || typeof c !== 'object') return false;
+  const g = c as NonNullable<Atom['collapsed']>;
+  if (typeof g.head !== 'number' || typeof g.angle !== 'number' || !Array.isArray(g.atoms) || !Array.isArray(g.bonds)) return false;
+  const ids = new Set(g.atoms.map((a) => (a && typeof a.id === 'number' && typeof a.el === 'string' ? a.id : NaN)));
+  return ids.has(g.head) && g.bonds.every((b) => b && ids.has(b.a) && ids.has(b.b));
+}
+
 /** Canonical key order so that saved files diff cleanly. Optional fields are omitted when unset. */
 function atomOut(a: Atom): Atom {
   const out: Atom = { id: a.id, el: a.el, x: round(a.x), y: round(a.y), charge: a.charge ?? 0 };
@@ -46,7 +54,21 @@ function atomOut(a: Atom): Atom {
   if (a.lonePairs !== undefined) out.lonePairs = a.lonePairs;
   if (typeof a.showLabel === 'boolean' && a.el === 'C') out.showLabel = a.showLabel;
   if (a.hCount !== undefined) out.hCount = a.hCount;
+  for (const k of ['hAngle', 'chargeAngle', 'isoAngle'] as const) {
+    const v = a[k];
+    if (typeof v === 'number' && Number.isFinite(v)) out[k] = Math.round(v * 10) / 10;
+  }
   if (a.colorH) out.colorH = true;
+  if (a.colorLabel && a.abbr !== undefined) out.colorLabel = true;
+  if (a.abbr !== undefined && typeof a.labelAngle === 'number' && Number.isFinite(a.labelAngle)) {
+    out.labelAngle = Math.round(a.labelAngle * 10) / 10;
+    if (a.labelMode === 'line') out.labelMode = 'line';
+  }
+  if (typeof a.expandedFrom === 'string' && a.abbr === undefined) out.expandedFrom = a.expandedFrom;
+  if (a.abbr !== undefined && validCollapsed(a.collapsed)) {
+    const c = a.collapsed;
+    out.collapsed = { head: c.head, angle: Math.round(c.angle * 1e4) / 1e4, atoms: c.atoms.map(atomOut), bonds: c.bonds.map(bondOut) };
+  }
   if (typeof a.highlight === 'string' && /^#[0-9a-f]{6}$/i.test(a.highlight)) out.highlight = a.highlight.toLowerCase();
   if (a.highlightPart === 'head') out.highlightPart = 'head';
   const cb = coloring(a.colorBonds);
@@ -63,6 +85,7 @@ function bondOut(b: Bond): Bond {
   if (typeof b.aroCircle === 'boolean') out.aroCircle = b.aroCircle;
   if (typeof b.color === 'string' && /^#[0-9a-f]{6}$/i.test(b.color)) out.color = b.color.toLowerCase();
   if (typeof b.highlight === 'string' && /^#[0-9a-f]{6}$/i.test(b.highlight)) out.highlight = b.highlight.toLowerCase();
+  if (b.altForm === true) out.altForm = true;
   return out;
 }
 

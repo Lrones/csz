@@ -91,7 +91,29 @@ describe('clean structure', () => {
     // The moved atom sits on the inside-facing ring arc: its two bonds are about one bond long.
     for (const n of [picked[0], picked[2]]) expect(Math.hypot(mid.x - m.atom(n).x, mid.y - m.atom(n).y)).toBeGreaterThan(0.6);
   });
-  it('leaves parts with η bonds as drawn', async () => {
+  it('lays out substituents on η-bound rings, keeping metal and rings as drawn', async () => {
+    const { ferrocene } = await import('../src/examples');
+    const m = ferrocene();
+    const ringAtom = m.haptics.values().next().value!.atoms[0];
+    const r = m.atom(ringAtom);
+    // A badly drawn acetyl group: C(=O)CH3 squeezed onto the ring carbon.
+    const c = m.addAtom('C', r.x + 0.3, r.y + 0.1);
+    const o = m.addAtom('O', r.x + 0.35, r.y + 0.5);
+    const me = m.addAtom('C', r.x + 0.8, r.y + 0.05);
+    m.addBond(ringAtom, c.id);
+    m.addBond(c.id, o.id, 2);
+    m.addBond(c.id, me.id);
+    const fixed = [...m.atoms.values()].filter((a) => ![c.id, o.id, me.id].includes(a.id)).map((a) => ({ id: a.id, x: a.x, y: a.y }));
+    expect(await cleanStructure(m)).toEqual({ cleaned: 1, skipped: 0 });
+    // Only the acetyl moved (the whole part may be turned slightly, so compare shapes).
+    const d = (p: number, q: number) => Math.hypot(m.atom(p).x - m.atom(q).x, m.atom(p).y - m.atom(q).y);
+    for (let i = 1; i < fixed.length; i++) {
+      expect(d(fixed[0].id, fixed[i].id)).toBeCloseTo(Math.hypot(fixed[0].x - fixed[i].x, fixed[0].y - fixed[i].y), 3);
+    }
+    expect(d(ringAtom, c.id)).toBeGreaterThan(0.9);
+    expect(d(c.id, me.id)).toBeGreaterThan(0.9);
+  });
+  it('leaves a bare η complex as drawn', async () => {
     const { ferrocene } = await import('../src/examples');
     const m = ferrocene();
     const xs = [...m.atoms.values()].map((a) => a.x);

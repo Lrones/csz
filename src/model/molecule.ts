@@ -53,6 +53,8 @@ export interface Atom {
    * the group's attachment atom; the rest of the group is implicit until expanded.
    */
   abbr?: string;
+  /** The drawn group this label was collapsed from, restored when the label is expanded again. */
+  collapsed?: CollapsedGroup;
   /** With element colours: draw the attached H of the label in the element colour too (default: black). */
   colorH?: boolean;
   /** With element colours: colour this atom's half of its bonds (default: bonds stay black). */
@@ -61,6 +63,18 @@ export interface Atom {
   highlight?: string;
   /** What the highlight covers: the whole label (default) or only the head atom, the one the bonds go to. */
   highlightPart?: 'head';
+}
+
+/**
+ * A substituent collapsed into a label (see chem/collapse.ts): its atoms and bonds as drawn,
+ * coordinates relative to the head atom, and the direction of the attachment bond at the time.
+ */
+export interface CollapsedGroup {
+  head: number;
+  /** Direction (radians) from the outside neighbour to the head when collapsed. */
+  angle: number;
+  atoms: Atom[];
+  bonds: Bond[];
 }
 
 export interface Bond {

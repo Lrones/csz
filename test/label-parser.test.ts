@@ -86,3 +86,15 @@ describe('composite labels', () => {
     expect(formula(mol).formula).toBe(formula(m).formula);
   });
 });
+
+describe('repeated chain units', () => {
+  it('reads (CH2)_n inside a chain as n chain atoms', async () => {
+    const { parsedLabel } = await import('../src/model/abbreviations');
+    const p = parsedLabel('CH2(CH2)_8CH3')!;
+    expect(p.formula).toEqual({ C: 10, H: 21 });
+    expect(p.forward.map((s) => s.text).join('')).toBe('CH2(CH2)8CH3');
+    expect(p.backward.map((s) => s.text).join('')).toBe('H3C(H2C)8H2C');
+    // A one-bond branch with a count is still a branch.
+    expect(parsedLabel('CH(CH3)_2')!.formula).toEqual({ C: 3, H: 7 });
+  });
+});

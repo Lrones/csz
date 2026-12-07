@@ -1,4 +1,5 @@
 import { hapticRing, isPerspective, setPerspective } from '../model/perspective';
+import { applyCollapse, expandLabel, planCollapse } from '../chem/collapse';
 import { analyse, cleanStructure, isRDKitLoaded, loadRDKit } from '../chem/rdkit';
 import { parseCsz, serializeCsz } from '../io/csz';
 import { alignBond, snapToBondGrid, swingOnBondGrid } from './nudge';
@@ -396,6 +397,52 @@ export class Editor {
     this.hover = null;
     this.commit();
     this.fit();
+  }
+
+  /**
+   * Label button: collapses the selected substituent into a text label (CO2Et, CH2CH2OH...),
+   * or expands the label under the pointer (or the selected label) back into its structure.
+   */
+  async toggleLabel(): Promise<void> {
+    const sel = [...this.selection].filter((id) => this.mol.atoms.has(id));
+    const target = sel.length === 1 ? sel[0] : !sel.length && this.hover?.type === 'atom' ? this.hover.id : null;
+    if (target !== null && this.mol.atom(target).abbr) return this.expandGroup(target);
+    if (sel.length < 2) {
+      this.cb.onStatus?.('Select a substituent to turn it into a label, or point at a label to expand it.');
+      return;
+    }
+    await this.collapseSelection();
+  }
+
+  async collapseSelection(): Promise<void> {
+    this.cb.onStatus?.('Finding a label…');
+    try {
+      const plan = await planCollapse(this.mol, this.selection);
+      if ('error' in plan) {
+        this.cb.onStatus?.(plan.error);
+        return;
+      }
+      applyCollapse(this.mol, plan);
+      this.selection = new Set([plan.head]);
+      this.hover = null;
+      this.commit();
+      this.cb.onStatus?.(`Collapsed into ${plan.label.replace(/[_^]\{?([^}]*)\}?/g, "$1")}. Select it and press Label again to expand it.`);
+    } catch (err) {
+      this.cb.onStatus?.(`Collapse failed: ${(err as Error).message}`);
+    }
+  }
+
+  async expandGroup(id: number): Promise<void> {
+    try {
+      const label = this.mol.atom(id).abbr;
+      const added = await expandLabel(this.mol, id);
+      this.selection = new Set([id, ...added]);
+      this.hover = null;
+      this.commit();
+      this.cb.onStatus?.(`Expanded ${label}.`);
+    } catch (err) {
+      this.cb.onStatus?.(`Expand failed: ${(err as Error).message}`);
+    }
   }
 
   /** Clean structure: the selection, or everything when nothing is selected. */
@@ -1798,6 +1845,7 @@ export class Editor {
     const a = this.mol.atom(id);
     a.el = el;
     a.abbr = undefined;
+    a.collapsed = undefined;
     a.showLabel = undefined;
     a.hCount = undefined;
     if (a.isotope) a.isotope = undefined;
@@ -2256,6 +2304,8 @@ export class Editor {
       }</div>
       ${hasLabel(this.mol, a) ? this.highlightRow(a) : ''}
       ${this.settings.colors === 'jmol' && !isBlack(elementColor(a.el, 'jmol')) ? `<div class="row"><span>Colored bond</span>${coloringButtons(a.colorBonds ?? this.settings.bondColoring ?? 'no', elementColor(a.el, 'jmol'), esc(a.el))}</div>` : ''}
+      ${a.abbr ? '<div class="row"><span>Group</span><button data-expand title="Draw the group as skeletal formula again">Expand to structure</button></div>' : ''}
+      ${this.selection.size > 1 && this.selection.has(a.id) ? '<div class="row"><span>Selection</span><button data-collapse title="Write the selected substituent as a text label at its attachment point (CO2Et, CH2CH2OH...)">Collapse to label</button></div>' : ''}
       <div class="row"><button data-del>Delete atom</button></div>`;
     const apply = () => {
       const el = (this.menu.querySelector('[data-f=el]') as HTMLInputElement).value.trim();
@@ -2278,6 +2328,14 @@ export class Editor {
       a.hCount = hc === '' ? undefined : Number(hc);
       this.commit();
     };
+    this.menu.querySelector('[data-expand]')?.addEventListener('click', () => {
+      this.closeMenu();
+      void this.expandGroup(id);
+    });
+    this.menu.querySelector('[data-collapse]')?.addEventListener('click', () => {
+      this.closeMenu();
+      void this.collapseSelection();
+    });
     this.menu.querySelectorAll<HTMLButtonElement>('[data-hpos]').forEach((btn) =>
       btn.addEventListener('click', () => {
         a.hPos = (btn.dataset.hpos || undefined) as Atom['hPos'];

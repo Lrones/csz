@@ -181,7 +181,7 @@ export function labelPartPositions(mol: Molecule, atom: Atom, style: DrawingStyl
     const turned = placedGroupUnits(mol, atom, style);
     const placed = turned ?? placedGroupUnits(mol, { ...atom, labelAngle: bondsFromRight(mol, atom) ? 180 : 0 }, style);
     const u = placed?.[1];
-    return u ? [{ part: 'label', x: atom.x + (u.x1 + u.x2) / 2 / k, y: atom.y + (u.y1 + u.y2) / 2 / k }] : [];
+    return u ? [{ part: 'label', x: atom.x + (u.x1 + u.x2) / 2 / k, y: atom.y + u.cy / k }] : [];
   }
   if (!hasLabel(mol, atom)) return [];
   const out: { part: LabelPart; x: number; y: number }[] = [];
@@ -208,23 +208,71 @@ function freeHAngle(atom: Atom): number | null {
   return atom.hAngle !== undefined && !cardinal(atom.hAngle) ? (atom.hAngle * Math.PI) / 180 : null;
 }
 
+/** Shortest distance between two rectangles (0 when they overlap). */
+function rectGap(p: Rect, q: Rect): number {
+  const dx = Math.max(0, q.x1 - p.x2, p.x1 - q.x2);
+  const dy = Math.max(0, q.y1 - p.y2, p.y1 - q.y2);
+  return Math.hypot(dx, dy);
+}
+
 /**
- * Distance from the symbol's centre to the centre of a box of half size (w2, h2) placed in
- * direction `a` so that it just clears the symbol's box (half size hw, hh) with a small gap.
+ * Moves a box (given relative to its reference point) out from `from` along direction a until
+ * it is exactly `gap` away from `fixed` at its nearest point: the same clearance in every
+ * direction, as bonds keep from labels. Returns the shift of the reference point.
  */
-function rayOut(hw: number, hh: number, w2: number, h2: number, a: number, gap: number): number {
-  const c = Math.abs(Math.cos(a));
-  const s = Math.abs(Math.sin(a));
-  const t = (w: number, h: number) => Math.min(c > 1e-9 ? w / c : Infinity, s > 1e-9 ? h / s : Infinity);
-  return t(hw, hh) + t(w2, h2) + gap;
+function clearAlong(fixed: Rect, box: Rect, from: Point, a: number, gap: number): Point {
+  const d = { x: Math.cos(a), y: Math.sin(a) };
+  const at = (r: number): Rect => ({ x1: from.x + d.x * r + box.x1, y1: from.y + d.y * r + box.y1, x2: from.x + d.x * r + box.x2, y2: from.y + d.y * r + box.y2 });
+  let lo = 0;
+  let hi = 1;
+  while (rectGap(fixed, at(hi)) < gap && hi < 1e4) hi *= 2;
+  for (let i = 0; i < 40; i++) {
+    const mid = (lo + hi) / 2;
+    if (rectGap(fixed, at(mid)) < gap) lo = mid;
+    else hi = mid;
+  }
+  return { x: from.x + d.x * hi, y: from.y + d.y * hi };
+}
+
+/** Clearance between a symbol and the parts set round it (H, charge, mass number, label units). */
+const partGap = (fs: number) => fs * 0.16;
+
+/**
+ * Ink box of laid-out runs (from the glyph outlines, without side bearings), relative to the
+ * left end of the text and the middle of the capitals. Spacing parts by their ink keeps the
+ * visible gap the same horizontally and vertically.
+ */
+function inkBox(runs: Run[], fs: number): Rect {
+  const base = capHalf(fs);
+  let x = 0;
+  let x1 = Infinity;
+  let x2 = -Infinity;
+  let y1 = Infinity;
+  let y2 = -Infinity;
+  for (const r of runs) {
+    const small = r.kind === 'sub' || r.kind === 'sup';
+    const size = small ? subOf(fs) : fs;
+    const dy = r.kind === 'sub' ? fs * 0.22 : r.kind === 'sup' ? -fs * 0.38 : 0;
+    for (const q of textHull(cur.fontFamily, r.text, r.kind === 'italic')) {
+      const px = x + q.x * size;
+      const py = base + dy + q.y * size;
+      x1 = Math.min(x1, px);
+      x2 = Math.max(x2, px);
+      y1 = Math.min(y1, py);
+      y2 = Math.max(y2, py);
+    }
+    x += r.width;
+  }
+  return Number.isFinite(x1) ? { x1, y1, x2, y2 } : { x1: 0, y1: -base, x2: x, y2: base };
 }
 
 /** Box of a piece of text of width w and height h set at angle a (radians) round the symbol. */
 function boxAround(atom: Atom, fs: number, w: number, h: number, a: number): Rect {
-  const r = rayOut(textWidth(atom.el, fs) / 2, capHalf(fs), w / 2, h / 2, a, fs * 0.06);
-  const cx = Math.cos(a) * r;
-  const cy = Math.sin(a) * r;
-  return { x1: cx - w / 2, y1: cy - h / 2, x2: cx + w / 2, y2: cy + h / 2 };
+  const w0 = textWidth(atom.el, fs);
+  const ink = inkBox([{ text: atom.el, kind: 'normal', width: w0 }], fs);
+  const sym = { x1: ink.x1 - w0 / 2, y1: ink.y1, x2: ink.x2 - w0 / 2, y2: ink.y2 };
+  const c = clearAlong(sym, { x1: -w / 2, y1: -h / 2, x2: w / 2, y2: h / 2 }, { x: 0, y: 0 }, a, partGap(fs));
+  return { x1: c.x - w / 2, y1: c.y - h / 2, x2: c.x + w / 2, y2: c.y + h / 2 };
 }
 
 /** Width the mass number takes in front of the symbol, with its small gap. */
@@ -503,6 +551,11 @@ function bondsFromRight(mol: Molecule, atom: Atom): boolean {
 /** One unit of a turned group label (head symbol, O2, Et, (tBu)2...) placed round the head, in pt relative to the atom. */
 export interface PlacedUnit {
   runs: Run[];
+  /** Middle of the capital letters (the baseline is capHalf below). x1..y2: the ink box, with subscripts. */
+  cy: number;
+  /** Where the text starts (left end of its advance box) and its advance width. */
+  tx: number;
+  tw: number;
   x1: number;
   y1: number;
   x2: number;
@@ -560,35 +613,35 @@ export function placedGroupUnits(_mol: Molecule, atom: Atom, style: DrawingStyle
   }
   const units = labelUnits(segs);
   if (units.length < 2) return null;
-  // Half the height a unit takes: a line of text with room for subscripts.
-  const hh = fs * 0.55;
   const a = (atom.labelAngle * Math.PI) / 180;
-  const dir = { x: Math.cos(a), y: Math.sin(a) };
-  const gap = fs * 0.04;
+  const gap = partGap(fs);
   const out: PlacedUnit[] = [];
   const lay = (u: Seg[]) => layoutSegs(u, fs);
+  // Ink box of a unit, its text starting at x1, round the middle of its capitals.
+  const ink = (g: GroupLabel, x1: number): Rect => {
+    const b = inkBox(g.runs, fs);
+    return { x1: x1 + b.x1, x2: x1 + b.x2, y1: b.y1, y2: b.y2 };
+  };
   // Head: its anchor symbol centred on the atom, the rest of the head unit (Ph's h) after it.
   const head = lay(units[0]);
-  out.push({ runs: head.runs, x1: head.startX, x2: head.startX + head.width, y1: -hh, y2: hh, head: true });
+  const hb = ink(head, head.startX);
+  out.push({ runs: head.runs, cy: 0, tx: head.startX, tw: head.width, ...hb, head: true });
   const right = Math.cos(a) >= -1e-9;
   for (let i = 1; i < units.length; i++) {
     const g = lay(units[i]);
     const prev = out[i - 1];
-    let cx: number;
-    let cy: number;
+    const box = ink(g, -g.width / 2);
+    let c: Point;
     if (atom.labelMode === 'line' || i === 1) {
-      // Next unit along the ray, just clear of the one before.
-      const pcx = (prev.x1 + prev.x2) / 2;
-      const pcy = (prev.y1 + prev.y2) / 2;
-      const r = rayOut((prev.x2 - prev.x1) / 2, hh, g.width / 2, hh, a, gap);
-      cx = pcx + dir.x * r;
-      cy = pcy + dir.y * r;
+      // Next unit along the ray from the head, the same clearance from the one before in
+      // every direction.
+      const from = { x: (prev.x1 + prev.x2) / 2, y: prev.cy };
+      c = clearAlong(prev, box, from, a, gap);
     } else {
-      // Sideways: on the same line as the first unit, running right or left.
-      cy = (prev.y1 + prev.y2) / 2;
-      cx = right ? prev.x2 + g.width / 2 : prev.x1 - g.width / 2;
+      // Sideways: on the same line as the first unit, running right or left (normal spacing).
+      c = { x: right ? prev.tx + prev.tw + g.width / 2 : prev.tx - g.width / 2, y: prev.cy };
     }
-    out.push({ runs: g.runs, x1: cx - g.width / 2, x2: cx + g.width / 2, y1: cy - hh, y2: cy + hh });
+    out.push({ runs: g.runs, cy: c.y, tx: c.x - g.width / 2, tw: g.width, x1: c.x + box.x1, x2: c.x + box.x2, y1: c.y + box.y1, y2: c.y + box.y2 });
   }
   return out;
 }
@@ -1192,9 +1245,9 @@ function drawGroupLabel(ctx: Ctx, atom: Atom, g: GroupLabel): void {
       head: { x1: p.x + head.x1, x2: p.x + head.x2, y1: p.y - fs * 0.5, y2: p.y + fs * 0.5 },
     });
     for (const u of placed) {
-      const cy = (u.y1 + u.y2) / 2;
+      const cy = u.cy;
       ctx.out.push(
-        `<text x="${fmt(p.x + u.x1)}" y="${fmt(p.y + cy + capHalf(fs))}" font-size="${fmt(fs)}" font-family="${s.fontFamily}" fill="#000"${u.head ? ` data-abbr="${esc(atom.abbr!)}"` : ''}>${segTspans(colorize(u.runs), fs, u.head && !/^#0+$/.test(col) ? col : undefined)}</text>`,
+        `<text x="${fmt(p.x + u.tx)}" y="${fmt(p.y + cy + capHalf(fs))}" font-size="${fmt(fs)}" font-family="${s.fontFamily}" fill="#000"${u.head ? ` data-abbr="${esc(atom.abbr!)}"` : ''}>${segTspans(colorize(u.runs), fs, u.head && !/^#0+$/.test(col) ? col : undefined)}</text>`,
       );
     }
     return;

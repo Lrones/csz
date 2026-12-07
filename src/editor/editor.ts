@@ -612,8 +612,12 @@ export class Editor {
     } else if (h?.type === 'part' && this.mol.atoms.has(h.id)) {
       const a = this.mol.atom(h.id);
       const q = labelPartPositions(this.mol, a, this.style).find((x) => x.part === h.part);
-      const r = dist(a, q ?? a);
-      if (q) marksOver += `<circle cx="${a.x * bl}" cy="${a.y * bl}" r="${r * bl}" fill="none" stroke="#2563eb" stroke-opacity="0.35" stroke-width="${0.6}" stroke-dasharray="2 2"/>`;
+      // The path the part really takes round the symbol (not a circle: the symbol is wider than high).
+      const path = this.partPath(a, h.part);
+      if (q && path.length) {
+        const d = path.map((pt, i) => `${i ? 'L' : 'M'}${(pt.x * bl).toFixed(2)} ${(pt.y * bl).toFixed(2)}`).join(' ') + ' Z';
+        marksOver += `<path d="${d}" fill="none" stroke="#2563eb" stroke-opacity="0.35" stroke-width="${0.6}" stroke-dasharray="2 2"/>`;
+      }
       if (q) marksOver += `<circle cx="${q.x * bl}" cy="${q.y * bl}" r="${this.style.fontSize * 0.6}" fill="#2563eb" fill-opacity="0.18"/>`;
     } else if (h?.type === 'partial' && this.mol.atoms.has(h.id)) {
       const a = this.mol.atom(h.id);
@@ -749,6 +753,20 @@ export class Editor {
   private toModel(e: { clientX: number; clientY: number }): Point {
     const r = this.svg.getBoundingClientRect();
     return { x: this.view.ox + (e.clientX - r.left) / this.view.s, y: this.view.oy + (e.clientY - r.top) / this.view.s };
+  }
+
+  /**
+   * Where a movable label part (H, charge, mass number, first unit of a group label) would sit
+   * for every angle round its atom: the guide drawn while it is hovered or dragged.
+   */
+  private partPath(a: Atom, part: LabelPart): Point[] {
+    const out: Point[] = [];
+    for (let deg = -180; deg < 180; deg += 4) {
+      const probe = { ...a, [PART_ANGLE[part]]: deg };
+      const q = labelPartPositions(this.mol, probe, this.style).find((x) => x.part === part);
+      if (q) out.push(q);
+    }
+    return out;
   }
 
   /** Position of an atom's partial charge, as drawn. */

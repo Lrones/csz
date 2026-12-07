@@ -110,8 +110,8 @@ describe('group labels turned round the head atom', () => {
     const { m, g } = ester(-60);
     const [head, o2, et] = placedGroupUnits(m, g, style)!;
     expect(o2.y2).toBeLessThan(head.y2);
-    expect(et.y1).toBeCloseTo(o2.y1, 6);
-    expect(et.x1).toBeCloseTo(o2.x2, 6);
+    expect(et.cy).toBeCloseTo(o2.cy, 6);
+    expect(et.tx).toBeCloseTo(o2.tx + o2.tw, 6);
     expect(renderBody(m, { style, colors: 'mono', dativeArrows: true })).toContain('data-abbr="CO2Et"');
   });
 
@@ -119,5 +119,20 @@ describe('group labels turned round the head atom', () => {
     const { m, g } = ester(45, 'line');
     const back = parseCsz(serializeCsz(m)).molecule.atom(g.id);
     expect([back.labelAngle, back.labelMode]).toEqual([45, 'line']);
+  });
+
+  it('keeps the same clearance between units at every angle', async () => {
+    const { placedGroupUnits } = await import('../src/render/render');
+    const gaps: number[] = [];
+    for (const deg of [0, 30, 60, 90, 150, -120]) {
+      const { m, g } = ester(deg, 'line');
+      const u = placedGroupUnits(m, g, style)!;
+      for (let i = 1; i < u.length; i++) {
+        const dx = Math.max(0, u[i].x1 - u[i - 1].x2, u[i - 1].x1 - u[i].x2);
+        const dy = Math.max(0, u[i].y1 - u[i - 1].y2, u[i - 1].y1 - u[i].y2);
+        gaps.push(Math.hypot(dx, dy));
+      }
+    }
+    for (const gp of gaps) expect(gp).toBeCloseTo(gaps[0], 2);
   });
 });

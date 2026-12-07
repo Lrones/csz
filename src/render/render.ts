@@ -927,6 +927,14 @@ function drawBond(ctx: Ctx, bond: Bond): void {
       poly([a1, mid(a1, b1), mid(a2, b2), a2, ...extra(am)], ca);
       poly([mid(a1, b1), b1, ...extra(bm), b2, mid(a2, b2)], cb);
     }
+    // Round joins with another wide band or a perspective wedge (as wide as this band there):
+    // a disc at the vertex, so that even an acute corner is round instead of bevelled.
+    if (sh) {
+      const wide = (at: Atom) => ctx.mol.bondsOf(at.id).some((x) => x.id !== bond.id && ((x.stereo === 'bold' && x.order === 1) || perspectiveSide(ctx, x)));
+      const r = w + sh;
+      if (!ba && wide(a)) ctx.out.push(`<circle cx="${fmt(pa.x)}" cy="${fmt(pa.y)}" r="${fmt(r)}" fill="${ca}"/>`);
+      if (!bb && wide(b)) ctx.out.push(`<circle cx="${fmt(pb.x)}" cy="${fmt(pb.y)}" r="${fmt(r)}" fill="${cb}"/>`);
+    }
     return;
   }
 
@@ -1476,7 +1484,12 @@ function boldEnd(ctx: Ctx, at: Atom, to: Atom, p: Point, bondId: number | null, 
       const o = ctx.pos(ctx.mol.atom(nb.a === at.id ? nb.b : nb.a));
       const ld = Math.hypot(o.x - p0.x, o.y - p0.y) || 1;
       const d = { x: (o.x - p0.x) / ld, y: (o.y - p0.y) / ld };
-      const half = nb.stereo === 'bold' && nb.order === 1 ? w : ctx.o.style.lineWidth / 2 - shrink;
+      // A side edge of a perspective ring is a wedge, as wide as the band where they meet.
+      const wide = (nb.stereo === 'bold' && nb.order === 1) || perspectiveSide(ctx, nb);
+      // Round line ends: a wide neighbour joins with a disc at the vertex (round join), so the
+      // band ends square at the atom there instead of mitring.
+      if (wide && shrink > 0) continue;
+      const half = wide ? w : ctx.o.style.lineWidth / 2 - shrink;
       if (Math.abs(cross(u, d)) > 0.05) dirs.push({ ...d, half });
     }
   }

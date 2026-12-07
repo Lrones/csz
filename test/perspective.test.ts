@@ -89,9 +89,10 @@ describe('perspective η rings', () => {
     const m = ferrocene();
     const svg = renderBody(m, { style: STYLES[0], colors: 'mono', dativeArrows: true });
     expect(svg).toContain('<ellipse');
-    // Three bold bands: one front edge above, two below.
-    expect(svg.match(/<path d="M[^"]*Z" fill="#000000"\/>/g)!.length).toBe(3);
-    // Seven plain ring bonds, and the η lines: the upper one split in two by the front edge.
-    expect((svg.match(/<line /g) ?? []).length).toBe(7 + 3);
+    // Three bold bands (one front edge above, two below) and the four side edges running back
+    // from them as wedges.
+    expect(svg.match(/<path d="M[^"]*Z" fill="#000000"\/>/g)!.length).toBe(3 + 4);
+    // Three plain ring bonds at the back, and the η lines: the upper one split in two by the front edge.
+    expect((svg.match(/<line /g) ?? []).length).toBe(3 + 3);
   });
 });

@@ -9,6 +9,7 @@ import { abbreviation, isParsed } from '../model/abbreviations';
 import { isMetal, isPlaceholder } from '../model/elements';
 import { clearMassNumbers, components, straightenCumulated, lineUpParts, rigidTransform, rotateAtoms, separateParts, straightenAngle } from '../model/layout';
 import { layoutCoordinationCentres, metallacyclopropanesToEta2 } from '../model/coordination';
+import { layoutCages } from '../model/cages';
 
 let modulePromise: Promise<RDKitModule> | null = null;
 
@@ -154,6 +155,7 @@ export async function smilesToMolecule(smiles: string): Promise<Molecule | null>
   try {
     rd.set_new_coords(true);
     const mol = fromMolfileV3000(rd.get_v3Kmolblock());
+    layoutCages(mol);
     metallacyclopropanesToEta2(mol);
     straightenCumulated(mol);
     const laidOut = layoutCoordinationCentres(mol);

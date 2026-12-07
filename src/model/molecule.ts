@@ -87,6 +87,12 @@ export interface Bond {
   aroCircle?: boolean;
   /** Highlighter colour (#rrggbb) behind the bond, a broad band along it. */
   highlight?: string;
+  /**
+   * Layer where bonds cross: 'front' lies on top (the other bond gets a gap), 'back' lies below
+   * and is drawn dashed as a hidden edge (cages in perspective). Unset = automatic: the bond
+   * drawn later lies on top.
+   */
+  depth?: 'front' | 'back';
 }
 
 /** Multicentre η^n bond from a metal to a π system (e.g. Cp in ferrocene). */

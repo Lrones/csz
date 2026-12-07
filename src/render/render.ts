@@ -779,42 +779,14 @@ function perspectiveSide(ctx: Ctx, bond: Bond): boolean {
 }
 
 /**
- * With round line ends (style lineCap 'round'): a sharp outer corner of a bold band where it
- * meets a normal line (mitre point `corner`) becomes a rounded one, as a round line join would
- * draw it. Returns the points replacing the corner, from the line's side to the band's side
- * (reversed with `rev`); the corner itself when nothing is rounded.
+ * A filled outline; with `grow` > 0 also stroked in its own colour with round joins, which
+ * widens it by `grow` on every side and rounds all its corners (round line-end style).
  */
-function roundCorner(ctx: Ctx, at: Atom, boldId: number, p: Point, corner: Point, along: Point, w: number, rev: boolean): Point[] {
-  const s = ctx.o.style;
-  if ((s.lineCap ?? 'round') !== 'round') return [corner];
-  const dist = Math.hypot(corner.x - p.x, corner.y - p.y);
-  if (dist < w * 1.1) return [corner];
-  const h = s.lineWidth / 2;
-  // The normal line whose outer edge runs through the corner.
-  let d: Point | null = null;
-  for (const nb of ctx.mol.bondsOf(at.id)) {
-    if (nb.id === boldId || nb.stereo === 'bold' || nb.order !== 1) continue;
-    const q = ctx.pos(ctx.mol.atom(nb.a === at.id ? nb.b : nb.a));
-    const l = Math.hypot(q.x - p.x, q.y - p.y) || 1;
-    const u = { x: (q.x - p.x) / l, y: (q.y - p.y) / l };
-    const off = Math.abs((corner.x - p.x) * u.y - (corner.y - p.y) * u.x);
-    if (Math.abs(off - h) < Math.max(0.05 * w, 0.02)) d = u;
-  }
-  if (!d) return [corner];
-  const al = Math.hypot(along.x, along.y) || 1;
-  const u = { x: along.x / al, y: along.y / al };
-  const r = Math.min(w * 1.2, dist * 0.9);
-  const A = { x: corner.x + d.x * r, y: corner.y + d.y * r };
-  const B = { x: corner.x + u.x * r, y: corner.y + u.y * r };
-  const pts: Point[] = [];
-  for (let i = 0; i <= 6; i++) {
-    const t = i / 6;
-    const k = (1 - t) * (1 - t);
-    const m = 2 * t * (1 - t);
-    const n = t * t;
-    pts.push({ x: k * A.x + m * corner.x + n * B.x, y: k * A.y + m * corner.y + n * B.y });
-  }
-  return rev ? pts.reverse() : pts;
+function filledOutline(pts: Point[], fill: string, grow: number): string {
+  const d = `M${pts.map((q) => `${fmt(q.x)} ${fmt(q.y)}`).join(' L')} Z`;
+  return grow > 0
+    ? `<path d="${d}" fill="${fill}" stroke="${fill}" stroke-width="${fmt(2 * grow)}" stroke-linejoin="round"/>`
+    : `<path d="${d}" fill="${fill}"/>`;
 }
 
 /**
@@ -940,26 +912,20 @@ function drawBond(ctx: Ctx, bond: Bond): void {
 
   if (bond.stereo === 'bold' && bond.order === 1) {
     // Bold bond: a filled band whose ends are cut along the adjacent bonds, so nothing sticks out.
-    const w = Math.max(s.boldWidth, s.lineWidth) / 2;
-    const [a1, a2, am] = boldEnd(ctx, a, b, pa, ba ? null : bond.id, w);
-    const [b2, b1, bm] = boldEnd(ctx, b, a, pb, bb ? null : bond.id, w);
+    // With round line ends the band is drawn half a line width narrower and stroked with round
+    // joins: every corner (free ends and where it meets other lines) is rounded like a line cap.
+    const sh = (s.lineCap ?? 'round') === 'round' ? s.lineWidth / 2 : 0;
+    const w = Math.max(s.boldWidth, s.lineWidth) / 2 - sh;
+    const [a1, a2, am] = boldEnd(ctx, a, b, pa, ba ? null : bond.id, w, sh);
+    const [b2, b1, bm] = boldEnd(ctx, b, a, pb, bb ? null : bond.id, w, sh);
     const extra = (q: Point | null) => (q ? [q] : []);
-    const poly = (pts: Point[], fill: string) =>
-      ctx.out.push(`<path d="M${pts.map((q) => `${fmt(q.x)} ${fmt(q.y)}`).join(' L')} Z" fill="${fill}"/>`);
-    // With round line ends, the outer corner where the band meets a normal line is rounded
-    // (ordered from the line's side to the band's side, or reversed where the outline runs the other way).
-    const ra = (q: Point, rev: boolean) => (ba ? [q] : roundCorner(ctx, a, bond.id, pa, q, { x: pb.x - pa.x, y: pb.y - pa.y }, w, rev));
-    const rb = (q: Point, rev: boolean) => (bb ? [q] : roundCorner(ctx, b, bond.id, pb, q, { x: pa.x - pb.x, y: pa.y - pb.y }, w, rev));
-    const A1 = ra(a1, false);
-    const A2 = ra(a2, true);
-    const B1 = rb(b1, true);
-    const B2 = rb(b2, false);
-    if (ca === cb) poly([...A1, ...B1, ...extra(bm), ...B2, ...A2, ...extra(am)], ca);
-    else if (o.bondGradient) poly([...A1, ...B1, ...extra(bm), ...B2, ...A2, ...extra(am)], gradientPaint(ctx, pa, pb, ca, cb));
+    const poly = (pts: Point[], fill: string) => ctx.out.push(filledOutline(pts, fill, sh));
+    if (ca === cb) poly([a1, b1, ...extra(bm), b2, a2, ...extra(am)], ca);
+    else if (o.bondGradient) poly([a1, b1, ...extra(bm), b2, a2, ...extra(am)], gradientPaint(ctx, pa, pb, ca, cb));
     else {
       const mid = (p: Point, q: Point) => ({ x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 });
-      poly([...A1, mid(a1, b1), mid(a2, b2), ...A2, ...extra(am)], ca);
-      poly([mid(a1, b1), ...B1, ...extra(bm), ...B2, mid(a2, b2)], cb);
+      poly([a1, mid(a1, b1), mid(a2, b2), a2, ...extra(am)], ca);
+      poly([mid(a1, b1), b1, ...extra(bm), b2, mid(a2, b2)], cb);
     }
     return;
   }
@@ -1030,35 +996,32 @@ function drawBond(ctx: Ctx, bond: Bond): void {
     const jointA = !ba && meetsBold(ctx, a.id, bond.id);
     const jointB = !bb && meetsBold(ctx, b.id, bond.id);
     if (!jointA && !jointB) return line(ctx, pa, pb, ca, cb);
-    const round = (s.lineCap ?? 'round') === 'round';
+    const sh = (s.lineCap ?? 'round') === 'round' ? s.lineWidth / 2 : 0;
     if (ca !== cb) {
       line(ctx, pa, pb, ca, cb, s.lineWidth, '', 'butt');
+      if (sh && !jointA) ctx.out.push(`<circle cx="${fmt(pa.x)}" cy="${fmt(pa.y)}" r="${fmt(sh)}" fill="${ca}"/>`);
+      if (sh && !jointB) ctx.out.push(`<circle cx="${fmt(pb.x)}" cy="${fmt(pb.y)}" r="${fmt(sh)}" fill="${cb}"/>`);
     } else {
       // The line as a filled outline: at a joint end it reaches the bold band's outer corner
       // (mitre, or bevel at an acute joint), so line and band form one corner on each side.
       // In a ring drawn in perspective, the side edges running back from the bold front edge
-      // are wedges: as wide as the band at the front, a normal line at the back.
+      // are wedges: as wide as the band at the front, a normal line at the back. With round line
+      // ends the outline is drawn narrower and stroked with round joins (rounded corners and ends).
       const taper = perspectiveSide(ctx, bond);
-      const w = Math.max(s.boldWidth, s.lineWidth) / 2;
+      const w = Math.max(s.boldWidth, s.lineWidth) / 2 - sh;
       const end = (p: Point, q: Point, joint: boolean, at: Atom): Point[] => {
-        const h = joint && taper ? w : s.lineWidth / 2;
+        const h = joint && taper ? w : s.lineWidth / 2 - sh;
         const l = Math.hypot(q.x - p.x, q.y - p.y) || 1;
         const m = { x: -(q.y - p.y) / l, y: (q.x - p.x) / l };
         const side = [{ x: p.x + m.x * h, y: p.y + m.y * h }, { x: p.x - m.x * h, y: p.y - m.y * h }];
         if (!joint) return side;
         const bold = ctx.mol.bondsOf(at.id).find((x) => x.id !== bond.id && x.stereo === 'bold' && x.order === 1)!;
         const other = ctx.mol.atom(bold.a === at.id ? bold.b : bold.a);
-        const [c1, c2] = boldEnd(ctx, at, other, p, bold.id, w);
-        const toOther = ctx.pos(other);
-        const along = { x: toOther.x - p.x, y: toOther.y - p.y };
-        return [...side, ...roundCorner(ctx, at, bold.id, p, c1, along, w, false), ...roundCorner(ctx, at, bold.id, p, c2, along, w, false)];
+        const [c1, c2] = boldEnd(ctx, at, other, p, bold.id, w, sh);
+        return [...side, c1, c2];
       };
-      const pts = [...end(pa, pb, jointA, a), ...end(pb, pa, jointB, b)];
-      const hull = convexHull(pts);
-      ctx.out.push(`<path d="M${hull.map((q) => `${fmt(q.x)} ${fmt(q.y)}`).join(' L')} Z" fill="${ca}"/>`);
+      ctx.out.push(filledOutline(convexHull([...end(pa, pb, jointA, a), ...end(pb, pa, jointB, b)]), ca, sh));
     }
-    if (round && !jointA) ctx.out.push(`<circle cx="${fmt(pa.x)}" cy="${fmt(pa.y)}" r="${fmt(s.lineWidth / 2)}" fill="${ca}"/>`);
-    if (round && !jointB) ctx.out.push(`<circle cx="${fmt(pb.x)}" cy="${fmt(pb.y)}" r="${fmt(s.lineWidth / 2)}" fill="${cb}"/>`);
     return;
   }
 
@@ -1498,7 +1461,7 @@ function drawAnnotations(ctx: Ctx): void {
  * The two corners of a bold bond at atom `at` (end point p, other atom `to`): [left, right] of
  * the direction into the bond, mitred with the adjacent bond; plain square end without one.
  */
-function boldEnd(ctx: Ctx, at: Atom, to: Atom, p: Point, bondId: number | null, w: number): [Point, Point, Point | null] {
+function boldEnd(ctx: Ctx, at: Atom, to: Atom, p: Point, bondId: number | null, w: number, shrink = 0): [Point, Point, Point | null] {
   const p0 = ctx.pos(at);
   const q0 = ctx.pos(to);
   const l = Math.hypot(q0.x - p0.x, q0.y - p0.y) || 1;
@@ -1513,7 +1476,7 @@ function boldEnd(ctx: Ctx, at: Atom, to: Atom, p: Point, bondId: number | null, 
       const o = ctx.pos(ctx.mol.atom(nb.a === at.id ? nb.b : nb.a));
       const ld = Math.hypot(o.x - p0.x, o.y - p0.y) || 1;
       const d = { x: (o.x - p0.x) / ld, y: (o.y - p0.y) / ld };
-      const half = nb.stereo === 'bold' && nb.order === 1 ? w : ctx.o.style.lineWidth / 2;
+      const half = nb.stereo === 'bold' && nb.order === 1 ? w : ctx.o.style.lineWidth / 2 - shrink;
       if (Math.abs(cross(u, d)) > 0.05) dirs.push({ ...d, half });
     }
   }

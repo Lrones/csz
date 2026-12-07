@@ -176,7 +176,8 @@ import { defaultElementColor, elementColor, setCustomElementColors } from '../sr
 
 describe('bold bonds and custom element colours', () => {
   it('draws a bold bond with the bold width and keeps it in .csz', () => {
-    const style = STYLES[0];
+    // Square line ends: the outline is the exact band (round ends stroke a narrower one).
+    const style = { ...STYLES[0], lineCap: 'butt' as const };
     const m = new Molecule();
     const a = m.addAtom('C', 0, 0);
     const b = m.addAtom('C', 1, 0);

@@ -115,6 +115,23 @@ export function cycleDoubleBondPosition(bond: Bond, current: number): void {
   bond.position = next[current];
 }
 
+/** The double or triple bond whose middle is near `p` (not one bonded to `metal`). */
+function piBondAt(mol: Molecule, p: Point, metal: number): Bond | undefined {
+  let best: Bond | undefined;
+  let bestD = 0.35;
+  for (const b of mol.bonds.values()) {
+    if (b.order < 2 || b.a === metal || b.b === metal) continue;
+    const a = mol.atom(b.a);
+    const c = mol.atom(b.b);
+    const d = dist({ x: (a.x + c.x) / 2, y: (a.y + c.y) / 2 }, p);
+    if (d < bestD) {
+      bestD = d;
+      best = b;
+    }
+  }
+  return best;
+}
+
 function ringContaining(mol: Molecule, p: Point): number[] | undefined {
   let best: number[] | undefined;
   let bestD = Infinity;
@@ -287,6 +304,12 @@ export function applyStroke(mol: Molecule, raw: Point[], tool: BondTool = 'singl
       if (ring && !ring.includes(metal.id)) {
         mol.addHaptic(metal.id, ring);
         return { kind: 'haptic', atoms: [metal.id, ...ring] };
+      }
+      // η2: metal <-> middle of a double or triple bond (alkene, alkyne complexes).
+      const pi = piBondAt(mol, other, metal.id);
+      if (!ring && pi) {
+        mol.addHaptic(metal.id, [pi.a, pi.b]);
+        return { kind: 'haptic', atoms: [metal.id, pi.a, pi.b] };
       }
     }
     // Over-stroke of an existing bond raises its order.

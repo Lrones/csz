@@ -44,7 +44,7 @@ function atomOut(a: Atom): Atom {
   if (a.partial !== undefined && typeof a.partialAngle === 'number' && Number.isFinite(a.partialAngle)) out.partialAngle = Math.round(a.partialAngle * 10) / 10;
   if (a.radical) out.radical = a.radical;
   if (a.lonePairs !== undefined) out.lonePairs = a.lonePairs;
-  if (a.showLabel && a.el === 'C') out.showLabel = true;
+  if (typeof a.showLabel === 'boolean' && a.el === 'C') out.showLabel = a.showLabel;
   if (a.hCount !== undefined) out.hCount = a.hCount;
   if (a.colorH) out.colorH = true;
   if (typeof a.highlight === 'string' && /^#[0-9a-f]{6}$/i.test(a.highlight)) out.highlight = a.highlight.toLowerCase();

@@ -27,11 +27,12 @@ export interface RenderOptions {
   /** Bond colouring of atoms that set none themselves (default 'no'). */
   bondColoring?: BondColoring;
   /**
-   * η-bound rings when aromatic circles are off: charge-separated (default; cyclopentadienide
-   * rings with localised double bonds and "−", the metal carrying the matching positive
-   * charge, no metal–ring lines), or dashed lines from the metal to every ring atom.
+   * η-bound rings, independent of aromaticCircles: a circle in the ring, charge-separated
+   * (cyclopentadienide rings with localised double bonds and "−", the metal carrying the
+   * matching positive charge, no metal–ring lines), or dashed lines from the metal to every
+   * ring atom. Unset (older files): a circle when aromatic circles are on, else charge-separated.
    */
-  hapticStyle?: 'dashed' | 'ionic';
+  hapticStyle?: 'circle' | 'dashed' | 'ionic';
   /** Lone pairs: not shown, as two dots (:) or as a bar (Lewis notation). Atoms can override. */
   lonePairs?: 'off' | 'dots' | 'bar';
   /** Padding around the drawing in pt for exports. */
@@ -77,8 +78,14 @@ function labelHydrogens(mol: Molecule, atom: Atom): number {
   return implicitHydrogens(mol, atom);
 }
 
+/** Carbon with two double bonds (C=C=C, O=C=N, CO2): its label is shown by default, so the linear centre is not overlooked. */
+export function cumulatedCarbon(mol: Molecule, atom: Atom): boolean {
+  return atom.el === 'C' && mol.bondsOf(atom.id).filter((b) => b.order === 2 && b.kind === 'covalent').length >= 2;
+}
+
 export function hasLabel(mol: Molecule, atom: Atom): boolean {
   if (atom.el !== 'C' || atom.abbr || atom.showLabel) return true;
+  if (atom.showLabel === undefined && cumulatedCarbon(mol, atom)) return true;
   if (cur.carbons === 'all' && !mol.hapticsOf(atom.id).length) return true;
   if (cur.carbons === 'terminal' && mol.bondsOf(atom.id).length === 1 && !mol.hapticsOf(atom.id).length) return true;
   if (atom.charge || atom.isotope || atom.hCount !== undefined) return true;
@@ -815,7 +822,7 @@ function drawHaptic(ctx: Ctx, h: { metal: number; atoms: number[] }): void {
   const ring = ctx.rings.find((r) => r.length === h.atoms.length && r.every((x) => h.atoms.includes(x)));
   const delocalised = !!ring && ring.every((id, i) => mol.bondBetween(id, ring[(i + 1) % ring.length])?.order === 1);
   const ellipse = delocalised ? ringEllipse(ring.map((id) => ctx.pos(mol.atom(id)))) : null;
-  if (delocalised && (o.aromaticCircles === false || !ellipse)) {
+  if (delocalised && (hapticMode(o) !== 'circle' || !ellipse)) {
     // Without the circle, a line to the ring centre would read as a bond to nothing:
     // dashed lines to every ring atom instead.
     const col = bondColor(ctx, metal);
@@ -837,7 +844,7 @@ function drawHaptic(ctx: Ctx, h: { metal: number; atoms: number[] }): void {
     if (front - gap > 0) line(ctx, pm, at(front - gap), col, col);
     if (front + gap < 1) line(ctx, at(front + gap), pc, col, col);
   } else line(ctx, pm, pc, col, col);
-  if (o.aromaticCircles !== false && delocalised) {
+  if (hapticMode(o) === 'circle' && delocalised) {
     ctx.out.push(ellipseSvg(ellipse!, o.style.lineWidth));
   }
 }
@@ -1264,10 +1271,13 @@ function boldEnd(ctx: Ctx, at: Atom, to: Atom, p: Point, bondId: number | null, 
   return [left, right, extraPoint];
 }
 
+/** How η-bound rings are drawn (see RenderOptions.hapticStyle). */
+const hapticMode = (o: RenderOptions) => o.hapticStyle ?? (o.aromaticCircles === false ? 'ionic' : 'circle');
+
 /** Renders the molecule body (no <svg> wrapper) in pt coordinates: model (x, y) -> (x, y) * bondLength. */
 export function renderBody(mol: Molecule, o: RenderOptions): string {
   cur = o.style;
-  if (o.aromaticCircles === false && o.hapticStyle !== 'dashed') {
+  if (hapticMode(o) === 'ionic') {
     const ionic = chargeSeparated(mol);
     if (ionic) {
       const k = o.style.bondLength;

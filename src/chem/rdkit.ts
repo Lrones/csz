@@ -7,7 +7,7 @@ import { Molecule } from '../model/molecule';
 import { fromMolfileV3000, toMolfileV3000 } from '../io/molfile';
 import { abbreviation, isParsed } from '../model/abbreviations';
 import { isMetal, isPlaceholder } from '../model/elements';
-import { components, lineUpParts, rigidTransform, rotateAtoms, separateParts, straightenAngle, tidyMetalCentres } from '../model/layout';
+import { clearMassNumbers, components, straightenCumulated, lineUpParts, rigidTransform, rotateAtoms, separateParts, straightenAngle, tidyMetalCentres } from '../model/layout';
 
 let modulePromise: Promise<RDKitModule> | null = null;
 
@@ -154,6 +154,12 @@ export async function smilesToMolecule(smiles: string): Promise<Molecule | null>
     rd.set_new_coords(true);
     const mol = fromMolfileV3000(rd.get_v3Kmolblock());
     tidyMetalCentres(mol);
+    clearMassNumbers(mol);
+    straightenCumulated(mol);
+    // Parts with a metal: nearly vertical or horizontal bonds become exactly so.
+    for (const part of components(mol, mol.atoms.keys())) {
+      if (part.some((id) => isMetal(mol.atom(id).el))) rotateAtoms(mol, part, straightenAngle(mol, part));
+    }
     // Salts and mixtures: CoordGen packs the parts tightly, so that ions touch; they are
     // set side by side in the order written.
     const parts = components(mol, mol.atoms.keys()).sort((a, b) => Math.min(...a) - Math.min(...b));

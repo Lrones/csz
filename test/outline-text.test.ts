@@ -76,3 +76,15 @@ describe('extended characters', () => {
     expect(missingGlyphs(outlineText('<svg><text x="0" y="0" font-size="10" font-family="Arimo" fill="#000">a 中 b</text></svg>'))).toBe('中');
   });
 });
+
+describe('path data of outlined glyphs', () => {
+  it('keeps a coordinate 0 apart from the number before it', async () => {
+    const { pathData } = await import('../src/render/outline');
+    const d = pathData([
+      { type: 'M', x: 1, y: 7.13 },
+      { type: 'Q', x1: -0.75, y1: 7.13, x: 0, y: 6.71 },
+      { type: 'Z' },
+    ]);
+    expect(d).toBe('M1 7.13Q-0.75 7.13 0 6.71Z');
+  });
+});

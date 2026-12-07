@@ -51,7 +51,17 @@ export function tidyMetalCentres(mol: Molecule): void {
       if (all.has(id)) chelate = true;
       all.add(id);
     }
-    if (chelate) continue;
+    if (chelate) {
+      // The chelate ring keeps its shape; the other ligands still get longer bonds to the metal.
+      const shared = new Set<number>();
+      const seen = new Set<number>();
+      for (const t of trees) for (const id of t) (seen.has(id) ? shared : seen).add(id);
+      ligands.forEach((lig, i) => {
+        if ([...trees[i]].some((id) => shared.has(id))) return;
+        stretchLigand(mol, metal, lig, trees[i]);
+      });
+      continue;
+    }
     const current = ligands.map((l) => Math.atan2(l.y - metal.y, l.x - metal.x));
     const order = ligands.map((_, i) => i).sort((p, q) => current[p] - current[q]);
     // Rotate the ideal set (cyclic shift + offset) to minimise total angular movement.
@@ -83,18 +93,23 @@ export function tidyMetalCentres(mol: Molecule): void {
         a.x = metal.x + dx * cos - dy * sin;
         a.y = metal.y + dx * sin + dy * cos;
       }
-      const r = Math.hypot(lig.x - metal.x, lig.y - metal.y) || 1;
-      const move = (lig.el === 'C' ? 1.1 : 1.45) - r;
-      const ux = (lig.x - metal.x) / r;
-      const uy = (lig.y - metal.y) / r;
-      for (const id of trees[li]) {
-        const a = mol.atom(id);
-        a.x += ux * move;
-        a.y += uy * move;
-      }
+      stretchLigand(mol, metal, lig, trees[li]);
     });
     // Undo if ligands now clash (bulky ligands such as PPh3 keep the original layout).
     if (clashes(mol, trees)) for (const [id, p] of backup) Object.assign(mol.atom(id), p);
+  }
+}
+
+/** Slides a ligand fragment along its bond so that the metal–ligand bond gets its drawn length (longer to labelled atoms). */
+function stretchLigand(mol: Molecule, metal: { x: number; y: number }, lig: { x: number; y: number; el: string }, tree: Set<number>): void {
+  const r = Math.hypot(lig.x - metal.x, lig.y - metal.y) || 1;
+  const move = (lig.el === 'C' ? 1.1 : 1.45) - r;
+  const ux = (lig.x - metal.x) / r;
+  const uy = (lig.y - metal.y) / r;
+  for (const id of tree) {
+    const a = mol.atom(id);
+    a.x += ux * move;
+    a.y += uy * move;
   }
 }
 
@@ -307,5 +322,58 @@ export function rotateAtoms(mol: Molecule, ids: Iterable<number>, angle: number)
     const y = a.y - cy;
     a.x = cx + x * c - y * s;
     a.y = cy + x * s + y * c;
+  }
+}
+
+/**
+ * The mass number is written upper left of its symbol (IUPAC). A terminal atom bonded into
+ * that corner (the methyl of CH3–35S) is turned to the nearest free direction on the 30° grid,
+ * so that the bond does not run through the mass number.
+ */
+export function clearMassNumbers(mol: Molecule): void {
+  // Upper left, including straight left (the bond would pass just under the mass number).
+  const blocked = (deg: number) => (deg <= -100 && deg >= -180) || deg >= 165;
+  for (const a of mol.atoms.values()) {
+    if (!a.isotope) continue;
+    for (const n of mol.neighbors(a.id)) {
+      if (mol.neighbors(n.id).length !== 1 || mol.hapticsOf(n.id).length) continue;
+      const r = Math.hypot(n.x - a.x, n.y - a.y);
+      const deg = (Math.atan2(n.y - a.y, n.x - a.x) * 180) / Math.PI;
+      if (!blocked(deg)) continue;
+      let best: { x: number; y: number; score: number } | null = null;
+      for (const k of [1, -1, 2, -2, 3, -3, 4, -4, 5, -5, 6]) {
+        const d = deg + k * 30;
+        const nd = ((d + 540) % 360) - 180;
+        if (blocked(nd)) continue;
+        const x = a.x + r * Math.cos((nd * Math.PI) / 180);
+        const y = a.y + r * Math.sin((nd * Math.PI) / 180);
+        let min = Infinity;
+        for (const o of mol.atoms.values()) if (o.id !== n.id && o.id !== a.id) min = Math.min(min, Math.hypot(o.x - x, o.y - y));
+        const score = Math.min(min, 1) - Math.abs(k) * 0.01;
+        if (!best || score > best.score) best = { x, y, score };
+      }
+      if (best && best.score > 0.75) Object.assign(n, { x: best.x, y: best.y });
+    }
+  }
+}
+
+/**
+ * Cumulated double bonds (C=C=C, O=C=N, O=C=O) are linear: a terminal neighbour of such a
+ * carbon that is off the line is put back on it, opposite the other neighbour.
+ */
+export function straightenCumulated(mol: Molecule): void {
+  for (const c of mol.atoms.values()) {
+    if (c.el !== 'C') continue;
+    const doubles = mol.bondsOf(c.id).filter((b) => b.order === 2 && b.kind === 'covalent');
+    if (doubles.length !== 2 || mol.bondsOf(c.id).length !== 2) continue;
+    const [p, q] = mol.neighbors(c.id);
+    const angle = Math.abs(Math.atan2((p.x - c.x) * (q.y - c.y) - (p.y - c.y) * (q.x - c.x), (p.x - c.x) * (q.x - c.x) + (p.y - c.y) * (q.y - c.y)));
+    if (angle > (175 * Math.PI) / 180) continue;
+    const [move, keep] = mol.neighbors(q.id).length === 1 ? [q, p] : mol.neighbors(p.id).length === 1 ? [p, q] : [null, null];
+    if (!move || !keep) continue;
+    const r = Math.hypot(move.x - c.x, move.y - c.y);
+    const l = Math.hypot(c.x - keep.x, c.y - keep.y) || 1;
+    move.x = c.x + ((c.x - keep.x) / l) * r;
+    move.y = c.y + ((c.y - keep.y) / l) * r;
   }
 }

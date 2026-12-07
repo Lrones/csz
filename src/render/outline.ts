@@ -117,6 +117,25 @@ function drawnSign(ch: string, x: number, y: number, size: number): string {
   }
 }
 
+/**
+ * SVG path data with a separator before every number. (opentype.js's toPathData joins a
+ * coordinate 0 to the number before it, e.g. "7.13" + "0" → "7.130", which garbles the glyph.)
+ */
+export function pathData(cmds: readonly { type: string; x?: number; y?: number; x1?: number; y1?: number; x2?: number; y2?: number }[]): string {
+  const n = (v: number | undefined) => {
+    const r = Math.round((v ?? 0) * 100) / 100;
+    return (Object.is(r, -0) ? 0 : r).toString();
+  };
+  let d = '';
+  for (const c of cmds) {
+    if (c.type === 'M' || c.type === 'L') d += `${c.type}${n(c.x)} ${n(c.y)}`;
+    else if (c.type === 'Q') d += `Q${n(c.x1)} ${n(c.y1)} ${n(c.x)} ${n(c.y)}`;
+    else if (c.type === 'C') d += `C${n(c.x1)} ${n(c.y1)} ${n(c.x2)} ${n(c.y2)} ${n(c.x)} ${n(c.y)}`;
+    else if (c.type === 'Z') d += 'Z';
+  }
+  return d;
+}
+
 /** Width and outline of one text run starting at (x, y). */
 function layoutRun(family: string, r: Run, x: number, y: number, draw: boolean): { width: number; d: string; missing: string } {
   const fonts = fontFaces(family, r.italic);
@@ -139,7 +158,7 @@ function layoutRun(family: string, r: Run, x: number, y: number, draw: boolean):
       continue;
     }
     if (prev && prev.font === g.font) w += (g.font.getKerningValue(prev.glyph, g.glyph) / g.font.unitsPerEm) * r.size;
-    if (draw && ch.trim()) d += g.glyph.getPath(x + w, y, r.size).toPathData(2);
+    if (draw && ch.trim()) d += pathData(g.glyph.getPath(x + w, y, r.size).commands);
     w += ((g.glyph.advanceWidth ?? 0) / g.font.unitsPerEm) * r.size;
     prev = g;
   }

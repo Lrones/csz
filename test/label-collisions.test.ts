@@ -83,3 +83,18 @@ describe('mass numbers and hydrogens', () => {
     expect(Math.cos(chargeSpot(m, m.atom(ids[0]), style).angle)).toBeGreaterThan(0);
   });
 });
+
+describe('layout around mass numbers', () => {
+  it('turns a terminal atom out of the mass number corner', async () => {
+    const { clearMassNumbers } = await import('../src/model/layout');
+    const m = new Molecule();
+    const s = m.addAtom('S', 0, 0, { isotope: 35 });
+    const me = m.addAtom('C', -0.87, -0.5);
+    m.addBond(s.id, me.id, 1);
+    m.addBond(s.id, m.addAtom('C', 0, 1).id, 1);
+    clearMassNumbers(m);
+    const deg = (Math.atan2(m.atom(me.id).y, m.atom(me.id).x) * 180) / Math.PI;
+    expect(deg > -100 || deg < -180).toBe(true);
+    expect(Math.hypot(m.atom(me.id).x, m.atom(me.id).y)).toBeCloseTo(1, 2);
+  });
+});

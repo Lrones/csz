@@ -927,14 +927,6 @@ function drawBond(ctx: Ctx, bond: Bond): void {
       poly([a1, mid(a1, b1), mid(a2, b2), a2, ...extra(am)], ca);
       poly([mid(a1, b1), b1, ...extra(bm), b2, mid(a2, b2)], cb);
     }
-    // Round joins with another wide band or a perspective wedge (as wide as this band there):
-    // a disc at the vertex, so that even an acute corner is round instead of bevelled.
-    if (sh) {
-      const wide = (at: Atom) => ctx.mol.bondsOf(at.id).some((x) => x.id !== bond.id && ((x.stereo === 'bold' && x.order === 1) || perspectiveSide(ctx, x)));
-      const r = w + sh;
-      if (!ba && wide(a)) ctx.out.push(`<circle cx="${fmt(pa.x)}" cy="${fmt(pa.y)}" r="${fmt(r)}" fill="${ca}"/>`);
-      if (!bb && wide(b)) ctx.out.push(`<circle cx="${fmt(pb.x)}" cy="${fmt(pb.y)}" r="${fmt(r)}" fill="${cb}"/>`);
-    }
     return;
   }
 
@@ -1477,7 +1469,7 @@ function boldEnd(ctx: Ctx, at: Atom, to: Atom, p: Point, bondId: number | null, 
   const n = { x: -u.y, y: u.x };
   const cross = (v: Point, d: Point) => v.x * d.y - v.y * d.x;
   // Neighbour directions with the half width of their line (bold neighbours are as wide as this band).
-  const dirs: (Point & { half: number })[] = [];
+  const dirs: (Point & { half: number; wide: boolean; far: Point | null })[] = [];
   if (bondId !== null) {
     for (const nb of ctx.mol.bondsOf(at.id)) {
       if (nb.id === bondId) continue;
@@ -1486,15 +1478,12 @@ function boldEnd(ctx: Ctx, at: Atom, to: Atom, p: Point, bondId: number | null, 
       const d = { x: (o.x - p0.x) / ld, y: (o.y - p0.y) / ld };
       // A side edge of a perspective ring is a wedge, as wide as the band where they meet.
       const wide = (nb.stereo === 'bold' && nb.order === 1) || perspectiveSide(ctx, nb);
-      // Round line ends: a wide neighbour joins with a disc at the vertex (round join), so the
-      // band ends square at the atom there instead of mitring.
-      if (wide && shrink > 0) continue;
       const half = wide ? w : ctx.o.style.lineWidth / 2 - shrink;
-      if (Math.abs(cross(u, d)) > 0.05) dirs.push({ ...d, half });
+      if (Math.abs(cross(u, d)) > 0.05) dirs.push({ ...d, half, wide, far: perspectiveSide(ctx, nb) ? o : null });
     }
   }
   // Most acute neighbour on a side (largest u·d).
-  type Dir = Point & { half: number };
+  type Dir = Point & { half: number; wide: boolean; far: Point | null };
   const closest = (list: Dir[]) => list.reduce<Dir | null>((best, d) => (!best || d.x * u.x + d.y * u.y > best.x * u.x + best.y * u.y ? d : best), null);
   // Mitre joint with the neighbouring line (half width h): the band's edge on a side meets the
   // facing edge of the neighbour on that side, or the far edge of the neighbour on the other
@@ -1515,8 +1504,23 @@ function boldEnd(ctx: Ctx, at: Atom, to: Atom, p: Point, bondId: number | null, 
       const tau = own ? facing : -facing;
       // Mitre limit on the outer corner: at an acute joint (a perspective ring seen from a
       // vertex) the mitre would stick out as a spike, so it is bevelled instead.
-      t = Math.max(-4 * w, Math.min(4 * w, (-tau * h - side * w * cross(n, d)) / cross(u, d)));
-      if (!own && d.x * u.x + d.y * u.y > 0.1) {
+      // Against a wide neighbour (another band, a perspective wedge) the corner stays a mitre,
+      // so it shows the same small rounding (or sharp corner) as every other joint.
+      const wideNb = d.wide;
+      const lim = (wideNb ? 6 : 4) * w;
+      if (d.far) {
+        // A perspective wedge narrows away from the joint: its edge runs from half the band's
+        // width at the atom to half a line width at its far end.
+        const hf = ctx.o.style.lineWidth / 2 - shrink;
+        const e0 = { x: p.x + tau * m.x * h, y: p.y + tau * m.y * h };
+        const fp = d.far;
+        const E = { x: fp.x + tau * m.x * hf - e0.x, y: fp.y + tau * m.y * hf - e0.y };
+        const b0 = { x: p.x + side * n.x * w, y: p.y + side * n.y * w };
+        const den = cross(u, E);
+        t = Math.abs(den) < 1e-9 ? 0 : cross({ x: e0.x - b0.x, y: e0.y - b0.y }, E) / den;
+        t = Math.max(-lim, Math.min(lim, t));
+      } else t = Math.max(-lim, Math.min(lim, (-tau * h - side * w * cross(n, d)) / cross(u, d)));
+      if (!own && !wideNb && d.x * u.x + d.y * u.y > 0.1) {
         const sg = Math.sign((m.x * n.x + m.y * n.y) * side) || 1;
         extraPoint = { x: p.x + sg * m.x * h, y: p.y + sg * m.y * h };
         t = 0;

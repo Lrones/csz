@@ -60,6 +60,17 @@ export interface Atom {
    * the group's attachment atom; the rest of the group is implicit until expanded.
    */
   abbr?: string;
+  /**
+   * Group label turned round its head atom (degrees, 0 = right, 90 = down); unset = written
+   * left to right or reversed as usual. See labelMode.
+   */
+  labelAngle?: number;
+  /**
+   * How a turned group label is set: 'line' = every unit (O2, Et...) on a straight line away from
+   * the head atom; 'side' (default) = the first unit at the angle, the rest running on
+   * horizontally to the right or left. The text itself always stays upright.
+   */
+  labelMode?: 'line' | 'side';
   /** The label this atom's group was expanded from; collapsing it again gives the same label. */
   expandedFrom?: string;
   /** The drawn group this label was collapsed from, restored when the label is expanded again. */

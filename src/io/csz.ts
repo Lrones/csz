@@ -60,6 +60,10 @@ function atomOut(a: Atom): Atom {
   }
   if (a.colorH) out.colorH = true;
   if (a.colorLabel && a.abbr !== undefined) out.colorLabel = true;
+  if (a.abbr !== undefined && typeof a.labelAngle === 'number' && Number.isFinite(a.labelAngle)) {
+    out.labelAngle = Math.round(a.labelAngle * 10) / 10;
+    if (a.labelMode === 'line') out.labelMode = 'line';
+  }
   if (typeof a.expandedFrom === 'string' && a.abbr === undefined) out.expandedFrom = a.expandedFrom;
   if (a.abbr !== undefined && validCollapsed(a.collapsed)) {
     const c = a.collapsed;

@@ -71,7 +71,7 @@ describe('H of a label placed by hand', () => {
     for (const deg of [45, 135, -30, -150]) {
       Object.assign(a, { hAngle: deg, chargeAngle: deg + 90, isoAngle: deg - 90 });
       for (const q of labelPartPositions(m, a, style)) {
-        const want = ({ H: deg, charge: deg + 90, iso: deg - 90 } as const)[q.part];
+        const want = ({ H: deg, charge: deg + 90, iso: deg - 90, label: 0 } as const)[q.part];
         const got = (Math.atan2(q.y - a.y, q.x - a.x) * 180) / Math.PI;
         expect(Math.abs(((got - want + 540) % 360) - 180)).toBeLessThan(1);
         // Outside the symbol: farther than half a font size.
@@ -79,5 +79,45 @@ describe('H of a label placed by hand', () => {
       }
     }
     expect(renderBody(m, { style, colors: 'mono', dativeArrows: true })).toContain('>15<');
+  });
+});
+
+describe('group labels turned round the head atom', () => {
+  const ester = (labelAngle?: number, labelMode?: 'line' | 'side') => {
+    const m = new Molecule();
+    const c = m.addAtom('C', 0, 0);
+    const g = m.addAtom('C', 1, 0, { abbr: 'CO2Et', labelAngle, labelMode });
+    m.addBond(c.id, g.id);
+    return { m, g };
+  };
+
+  it('splits the label into units and keeps H with its atom', async () => {
+    const { placedGroupUnits } = await import('../src/render/render');
+    const { m, g } = ester(90, 'line');
+    const units = placedGroupUnits(m, g, style)!;
+    expect(units.map((u) => u.runs.map((r) => r.text).join(''))).toEqual(['C', 'O2', 'Et']);
+    // In a line downwards: each unit below the one before, without overlap.
+    for (let i = 1; i < units.length; i++) expect(units[i].y1).toBeGreaterThanOrEqual(units[i - 1].y2 - 1e-6);
+    const h = new Molecule();
+    const c = h.addAtom('C', 0, 0);
+    const x = h.addAtom('C', 1, 0, { abbr: 'CH2CH2OH', labelAngle: 0 });
+    h.addBond(c.id, x.id);
+    expect(placedGroupUnits(h, x, style)!.map((u) => u.runs.map((r) => r.text).join(''))).toEqual(['CH2', 'CH2', 'OH']);
+  });
+
+  it('sideways: the first unit at the angle, the rest on its line', async () => {
+    const { placedGroupUnits } = await import('../src/render/render');
+    const { m, g } = ester(-60);
+    const [head, o2, et] = placedGroupUnits(m, g, style)!;
+    expect(o2.y2).toBeLessThan(head.y2);
+    expect(et.y1).toBeCloseTo(o2.y1, 6);
+    expect(et.x1).toBeCloseTo(o2.x2, 6);
+    expect(renderBody(m, { style, colors: 'mono', dativeArrows: true })).toContain('data-abbr="CO2Et"');
+  });
+
+  it('keeps the layout in .csz files', () => {
+    const { m, g } = ester(45, 'line');
+    const back = parseCsz(serializeCsz(m)).molecule.atom(g.id);
+    expect([back.labelAngle, back.labelMode]).toEqual([45, 'line']);
   });
 });

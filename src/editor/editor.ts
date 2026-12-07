@@ -850,7 +850,7 @@ export class Editor {
     const h = this.hover;
     if (!h) return '';
     if (h.type === 'part') {
-      const what = { H: 'Hydrogen', charge: 'Charge', iso: 'Mass number' }[h.part];
+      const what = { H: 'Hydrogen', charge: 'Charge', iso: 'Mass number', label: 'Rest of the group label' }[h.part];
       return `${what} of the label · drag it round the symbol (snaps to the four sides, shift: 15° steps), Del puts it back where it goes automatically, right-click for the atom menu`;
     }
     if (h.type === 'partial') return 'Partial charge · drag to move it around the atom (shift: 15° steps), Del to remove, right-click for the atom menu';
@@ -2314,6 +2314,18 @@ export class Editor {
       ${hasLabel(this.mol, a) ? this.highlightRow(a) : ''}
       ${this.settings.colors === 'jmol' && !isBlack(elementColor(a.el, 'jmol')) ? `<div class="row"><span>Colored bond</span>${coloringButtons(a.colorBonds ?? this.settings.bondColoring ?? 'no', elementColor(a.el, 'jmol'), esc(a.el))}</div>` : ''}
       ${a.abbr && this.settings.colors === 'jmol' ? `<div class="row"><span>Label colours</span><button data-collab="" class="${a.colorLabel ? '' : 'active'}" title="Only the attachment atom in its element colour">head atom</button><button data-collab="1" class="${a.colorLabel ? 'active' : ''}" title="Every element in the label in its colour (O in CO2Et, Cl in CH2Cl)">all elements</button></div>` : ''}
+      ${a.abbr && labelPartPositions(this.mol, a, this.style).length ? `<div class="row"><span>Label layout</span>${(
+        [
+          ['', 'as written', 'Left to right, or reversed when the bond comes from the right'],
+          ['side', 'sideways', 'First part (e.g. O2 of CO2Et) anywhere round the head atom, the rest running on to the right or left. Drag the first part to turn it.'],
+          ['line', 'in a line', 'Every part on a straight line away from the head atom, letters upright. Drag the first part to turn it.'],
+        ] as const
+      )
+        .map(([k, l, t]) => {
+          const cur = a.labelAngle === undefined ? '' : a.labelMode === 'line' ? 'line' : 'side';
+          return `<button data-labmode="${k}" class="${cur === k ? 'active' : ''}" title="${t}">${l}</button>`;
+        })
+        .join('')}</div>` : ''}
       ${a.abbr ? '<div class="row"><span>Group</span><button data-expand title="Draw the group as skeletal formula again">Expand to structure</button></div>' : ''}
       ${this.selection.size > 1 && this.selection.has(a.id) ? '<div class="row"><span>Selection</span><button data-collapse title="Write the selected substituent as a text label at its attachment point (CO2Et, CH2CH2OH...)">Collapse to label</button></div>' : ''}
       <div class="row"><button data-del>Delete atom</button></div>`;
@@ -2341,6 +2353,22 @@ export class Editor {
     this.menu.querySelectorAll<HTMLButtonElement>('[data-collab]').forEach((btn) =>
       btn.addEventListener('click', () => {
         a.colorLabel = btn.dataset.collab ? true : undefined;
+        this.commit();
+        this.atomMenu(id);
+      }),
+    );
+    this.menu.querySelectorAll<HTMLButtonElement>('[data-labmode]').forEach((btn) =>
+      btn.addEventListener('click', () => {
+        const k = btn.dataset.labmode;
+        if (!k) [a.labelAngle, a.labelMode] = [undefined, undefined];
+        else {
+          // Start from where the label is written now: to the right, or to the left when reversed.
+          if (a.labelAngle === undefined) {
+            const q = labelPartPositions(this.mol, a, this.style)[0];
+            a.labelAngle = q && q.x < a.x ? 180 : 0;
+          }
+          a.labelMode = k === 'line' ? 'line' : undefined;
+        }
         this.commit();
         this.atomMenu(id);
       }),

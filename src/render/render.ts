@@ -100,7 +100,17 @@ export function labelBox(mol: Molecule, atom: Atom, style: DrawingStyle): LabelB
   const fs = style.fontSize;
   const group = groupLabel(mol, atom, style);
   // Bonds end at the character of the attachment atom.
-  if (group) return { hw: group.anchorW / 2 + style.margin, hh: capHalf(fs) + style.margin };
+  if (group) {
+    const placed = placedGroupUnits(mol, atom, style);
+    const m = style.margin;
+    const head = placed?.[0];
+    return {
+      hw: (head ? Math.min(group.anchorW, head.x2 - head.x1) : group.anchorW) / 2 + m,
+      hh: capHalf(fs) + m,
+      // Turned labels: bonds also stop short of the units set round the head.
+      extras: placed ? placed.slice(1).map((r) => ({ x1: r.x1 - m, y1: r.y1 - m, x2: r.x2 + m, y2: r.y2 + m })) : undefined,
+    };
+  }
   if (/[_^]/.test(atom.el)) return { hw: layoutSegs(markupSegs(atom.el), fs).width / 2 + style.margin, hh: capHalf(fs) + style.margin };
   const w = textWidth(atom.el, fs);
   // The symbol is centred on the atom, its cap height centred vertically (see drawLabel).
@@ -154,10 +164,10 @@ function labelSpan(mol: Molecule, atom: Atom, style: DrawingStyle): { left: numb
 
 /** Box of the mass number (upper left of the symbol, IUPAC), in pt relative to the atom. */
 /** Parts of an atom label that can be moved round the symbol by hand. */
-export type LabelPart = 'H' | 'charge' | 'iso';
+export type LabelPart = 'H' | 'charge' | 'iso' | 'label';
 
 /** The atom field that stores a part's hand-set angle. */
-export const PART_ANGLE = { H: 'hAngle', charge: 'chargeAngle', iso: 'isoAngle' } as const;
+export const PART_ANGLE = { H: 'hAngle', charge: 'chargeAngle', iso: 'isoAngle', label: 'labelAngle' } as const;
 
 /**
  * Centres (model units) of the movable parts of an atom's label: its H, charge and mass number.
@@ -165,8 +175,15 @@ export const PART_ANGLE = { H: 'hAngle', charge: 'chargeAngle', iso: 'isoAngle' 
  */
 export function labelPartPositions(mol: Molecule, atom: Atom, style: DrawingStyle): { part: LabelPart; x: number; y: number }[] {
   cur = style;
-  if (!hasLabel(mol, atom) || groupLabel(mol, atom, style)) return [];
   const k = style.bondLength;
+  if (atom.abbr && groupLabel(mol, atom, style)) {
+    // The first unit after the head (O2 of CO2Et, Ph3 of PPh3), where it is drawn.
+    const turned = placedGroupUnits(mol, atom, style);
+    const placed = turned ?? placedGroupUnits(mol, { ...atom, labelAngle: bondsFromRight(mol, atom) ? 180 : 0 }, style);
+    const u = placed?.[1];
+    return u ? [{ part: 'label', x: atom.x + (u.x1 + u.x2) / 2 / k, y: atom.y + (u.y1 + u.y2) / 2 / k }] : [];
+  }
+  if (!hasLabel(mol, atom)) return [];
   const out: { part: LabelPart; x: number; y: number }[] = [];
   const h = hydrogenPosition(mol, atom, style);
   if (h) out.push({ part: 'H', ...h });
@@ -481,6 +498,99 @@ function labelRuns(text: string, fs: number): Run[] {
 function bondsFromRight(mol: Molecule, atom: Atom): boolean {
   const neighbors = mol.neighbors(atom.id);
   return neighbors.length > 0 && neighbors.reduce((acc, n) => acc + (n.x - atom.x), 0) > 0.01;
+}
+
+/** One unit of a turned group label (head symbol, O2, Et, (tBu)2...) placed round the head, in pt relative to the atom. */
+export interface PlacedUnit {
+  runs: Run[];
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  head?: boolean;
+}
+
+/**
+ * Units of a group label read from the head: a new unit starts at a capital letter, an italic
+ * prefix (tBu) or an opening parenthesis; counts and small letters stay with their unit. A name
+ * that the head belongs to (Ph, Me) stays one unit.
+ */
+function labelUnits(segs: Seg[]): Seg[][] {
+  const units: Seg[][] = [];
+  let depth = 0;
+  let headDone = false;
+  for (const sg of segs) {
+    for (const ch of sg.text) {
+      const start =
+        depth === 0 &&
+        headDone &&
+        sg.kind !== 'sub' &&
+        sg.kind !== 'sup' &&
+        // H stays with its atom (CH2, OH).
+        (/[A-GI-Z(]/.test(ch) || (sg.kind === 'italic' && units.at(-1)?.at(-1)?.kind !== 'italic'));
+      if (ch === '(') depth++;
+      if (ch === ')') depth--;
+      if (!units.length || start) units.push([]);
+      const u = units[units.length - 1];
+      const last = u[u.length - 1];
+      if (last && last.kind === sg.kind && !!last.anchor === !!sg.anchor) last.text += ch;
+      else u.push({ text: ch, kind: sg.kind, anchor: sg.anchor });
+      if (sg.anchor) headDone = true;
+    }
+  }
+  return units;
+}
+
+/**
+ * Units of a turned group label laid out round the head (see Atom.labelAngle / labelMode), or
+ * null when the label is written as usual.
+ */
+export function placedGroupUnits(_mol: Molecule, atom: Atom, style: DrawingStyle): PlacedUnit[] | null {
+  if (atom.labelAngle === undefined || !atom.abbr) return null;
+  const group = abbreviation(atom.abbr);
+  if (!group) return null;
+  cur = style;
+  const fs = style.fontSize;
+  let segs: Seg[];
+  if (isParsed(group)) segs = group.forward;
+  else {
+    const runs = labelRuns(group.label, fs).map((r) => ({ text: r.text, kind: r.kind }) as Seg);
+    const t = runs[0].text;
+    segs = [{ text: t[0], kind: runs[0].kind, anchor: true }, ...(t.length > 1 ? [{ text: t.slice(1), kind: runs[0].kind }] : []), ...runs.slice(1)];
+  }
+  const units = labelUnits(segs);
+  if (units.length < 2) return null;
+  // Half the height a unit takes: a line of text with room for subscripts.
+  const hh = fs * 0.55;
+  const a = (atom.labelAngle * Math.PI) / 180;
+  const dir = { x: Math.cos(a), y: Math.sin(a) };
+  const gap = fs * 0.04;
+  const out: PlacedUnit[] = [];
+  const lay = (u: Seg[]) => layoutSegs(u, fs);
+  // Head: its anchor symbol centred on the atom, the rest of the head unit (Ph's h) after it.
+  const head = lay(units[0]);
+  out.push({ runs: head.runs, x1: head.startX, x2: head.startX + head.width, y1: -hh, y2: hh, head: true });
+  const right = Math.cos(a) >= -1e-9;
+  for (let i = 1; i < units.length; i++) {
+    const g = lay(units[i]);
+    const prev = out[i - 1];
+    let cx: number;
+    let cy: number;
+    if (atom.labelMode === 'line' || i === 1) {
+      // Next unit along the ray, just clear of the one before.
+      const pcx = (prev.x1 + prev.x2) / 2;
+      const pcy = (prev.y1 + prev.y2) / 2;
+      const r = rayOut((prev.x2 - prev.x1) / 2, hh, g.width / 2, hh, a, gap);
+      cx = pcx + dir.x * r;
+      cy = pcy + dir.y * r;
+    } else {
+      // Sideways: on the same line as the first unit, running right or left.
+      cy = (prev.y1 + prev.y2) / 2;
+      cx = right ? prev.x2 + g.width / 2 : prev.x1 - g.width / 2;
+    }
+    out.push({ runs: g.runs, x1: cx - g.width / 2, x2: cx + g.width / 2, y1: cy - hh, y2: cy + hh });
+  }
+  return out;
 }
 
 export function groupLabel(mol: Molecule, atom: Atom, style: DrawingStyle): GroupLabel | null {
@@ -1069,7 +1179,27 @@ function drawGroupLabel(ctx: Ctx, atom: Atom, g: GroupLabel): void {
   const p = ctx.pos(atom);
   const col = color(ctx, atom);
   // Only the attachment atom carries the element colour (like the H of NH2); the rest is black.
-  const runs = atom.colorLabel && ctx.o.colors === 'jmol' ? colorRuns(g.runs, ctx.o.colors, !!atom.colorH) : g.runs;
+  const colorize = (r: Run[]) => (atom.colorLabel && ctx.o.colors === 'jmol' ? colorRuns(r, ctx.o.colors, !!atom.colorH) : r);
+  const placed = placedGroupUnits(ctx.mol, atom, s);
+  if (placed) {
+    // Turned label: each unit upright, set round the head.
+    const head = placed[0];
+    ctx.ext?.set(atom.id, {
+      x1: p.x + Math.min(...placed.map((u) => u.x1)),
+      x2: p.x + Math.max(...placed.map((u) => u.x2)),
+      y1: p.y + Math.min(...placed.map((u) => u.y1)) - fs * 0.1,
+      y2: p.y + Math.max(...placed.map((u) => u.y2)) + fs * 0.1,
+      head: { x1: p.x + head.x1, x2: p.x + head.x2, y1: p.y - fs * 0.5, y2: p.y + fs * 0.5 },
+    });
+    for (const u of placed) {
+      const cy = (u.y1 + u.y2) / 2;
+      ctx.out.push(
+        `<text x="${fmt(p.x + u.x1)}" y="${fmt(p.y + cy + capHalf(fs))}" font-size="${fmt(fs)}" font-family="${s.fontFamily}" fill="#000"${u.head ? ` data-abbr="${esc(atom.abbr!)}"` : ''}>${segTspans(colorize(u.runs), fs, u.head && !/^#0+$/.test(col) ? col : undefined)}</text>`,
+      );
+    }
+    return;
+  }
+  const runs = colorize(g.runs);
   const spans = [segTspans(runs, fs, /^#0+$/.test(col) ? undefined : col)];
   const y1 = p.y - fs * 0.5;
   const y2 = p.y + fs * 0.5;
@@ -1738,6 +1868,16 @@ export function bounds(mol: Molecule, style: DrawingStyle): { x: number; y: numb
     const banded = mol.bondsOf(a.id).some((b) => b.highlight);
     const pad = hasLabel(mol, a) ? style.fontSize * 1.6 : banded ? (style.bondHighlight ?? style.bondLength * 0.286) / 2 : style.lineWidth * 2;
     const g = groupLabel(mol, a, style);
+    const placed = g ? placedGroupUnits(mol, a, style) : null;
+    if (placed) {
+      for (const u of placed) {
+        minX = Math.min(minX, x + u.x1 - pad / 2);
+        maxX = Math.max(maxX, x + u.x2 + pad / 2);
+        minY = Math.min(minY, y + u.y1 - pad / 2);
+        maxY = Math.max(maxY, y + u.y2 + pad / 2);
+      }
+      continue;
+    }
     minX = Math.min(minX, x - pad + (g ? Math.min(0, g.startX) : 0));
     maxX = Math.max(maxX, x + pad + (g ? Math.max(0, g.startX + g.width) : 0));
     minY = Math.min(minY, y - pad);

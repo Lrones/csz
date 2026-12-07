@@ -1852,6 +1852,7 @@ export class Editor {
     a.el = el;
     a.abbr = undefined;
     a.collapsed = undefined;
+    a.expandedFrom = undefined;
     a.showLabel = undefined;
     a.hCount = undefined;
     if (a.isotope) a.isotope = undefined;

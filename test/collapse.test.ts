@@ -29,9 +29,9 @@ describe('collapse a substituent into a label', () => {
     const iso = await load('c1ccccc1CC(C)C');
     expect(await planCollapse(iso, tail(iso, 6))).toMatchObject({ label: 'iBu' });
     const br = await load('c1ccccc1CC(C)CO');
-    expect(await planCollapse(br, tail(br, 6))).toMatchObject({ label: 'CH2CH(CH3)CH2OH' });
+    expect(await planCollapse(br, tail(br, 6))).toMatchObject({ label: 'CH2CHMeCH2OH' });
     const ket = await load('c1ccccc1CC(=O)C');
-    expect(await planCollapse(ket, tail(ket, 6))).toMatchObject({ label: 'CH2C(=O)CH3' });
+    expect(await planCollapse(ket, tail(ket, 6))).toMatchObject({ label: 'CH2Ac' });
     const dec = await load('c1ccccc1CCCCCCCCCC');
     expect(await planCollapse(dec, tail(dec, 6))).toMatchObject({ label: 'CH2(CH2)_8CH3' });
   });
@@ -114,5 +114,31 @@ describe('element colours inside labels', () => {
     const coloured = svg(true);
     expect(coloured).toMatch(/<tspan[^>]*fill="#[^"]+">O</);
     expect(coloured).not.toMatch(/fill="#[^0][^"]*">Et</);
+  });
+});
+
+describe('group names in collapsed labels', () => {
+  it('uses names and counts equal groups (CMe2Ph)', async () => {
+    const m = await load('c1ccccc1OC(C)(C)c1ccccc1');
+    expect(await planCollapse(m, tail(m, 7))).toMatchObject({ label: 'CMe_2Ph' });
+  });
+
+  it('keeps the label through expanding and collapsing again', async () => {
+    const m = await load('c1ccccc1O');
+    const o = [...m.atoms.values()].at(-1)!;
+    const c = m.addAtom('C', o.x + 1, o.y, { abbr: 'CMe2Ph' });
+    m.addBond(o.id, c.id);
+    for (let i = 0; i < 2; i++) {
+      const added = await expandLabel(m, c.id);
+      const plan = await planCollapse(m, [c.id, ...added]);
+      expect(plan).toMatchObject({ label: 'CMe2Ph' });
+      applyCollapse(m, plan as Exclude<typeof plan, { error: string }>);
+    }
+  });
+
+  it('puts tBu in parentheses so that P stays P', async () => {
+    const m = await load('c1ccccc1CP(C(C)(C)C)C(C)(C)C');
+    const plan = await planCollapse(m, tail(m, 7));
+    expect(plan, JSON.stringify(plan)).toMatchObject({ label: 'P(tBu)_2' });
   });
 });

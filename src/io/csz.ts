@@ -60,6 +60,7 @@ function atomOut(a: Atom): Atom {
   }
   if (a.colorH) out.colorH = true;
   if (a.colorLabel && a.abbr !== undefined) out.colorLabel = true;
+  if (typeof a.expandedFrom === 'string' && a.abbr === undefined) out.expandedFrom = a.expandedFrom;
   if (a.abbr !== undefined && validCollapsed(a.collapsed)) {
     const c = a.collapsed;
     out.collapsed = { head: c.head, angle: Math.round(c.angle * 1e4) / 1e4, atoms: c.atoms.map(atomOut), bonds: c.bonds.map(bondOut) };

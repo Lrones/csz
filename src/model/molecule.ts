@@ -60,6 +60,8 @@ export interface Atom {
    * the group's attachment atom; the rest of the group is implicit until expanded.
    */
   abbr?: string;
+  /** The label this atom's group was expanded from; collapsing it again gives the same label. */
+  expandedFrom?: string;
   /** The drawn group this label was collapsed from, restored when the label is expanded again. */
   collapsed?: CollapsedGroup;
   /** With element colours: draw the attached H of the label in the element colour too (default: black). */

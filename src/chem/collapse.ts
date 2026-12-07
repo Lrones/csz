@@ -16,7 +16,9 @@ import { cleanStructure, expandAbbreviations, loadRDKit } from './rdkit';
 
 const HALOGENS = new Set(['F', 'Cl', 'Br', 'I']);
 /** Group names used inside a condensed label (alkyl groups are written out instead). */
-const INNER_GROUPS = ['Ph', 'CO2Me', 'CO2Et', 'CO2H', 'CN', 'CF3', 'OMe', 'OEt', 'OAc', 'NO2', 'Ts', 'Ms', 'Tf', 'Boc', 'TMS', 'TBS'];
+const INNER_GROUPS = ABBREVIATIONS.map((a) => a.label).filter((l) => l !== 'CO' && l !== 'COOH');
+/** Alkyl names: used for side branches (CMe2Ph), never for the chain itself. */
+const ALKYL = new Set(['Me', 'Et', 'Pr', 'iPr', 'Bu', 'iBu', 'sBu', 'tBu']);
 
 export interface CollapsePlan {
   /** The selected atom bonded to the rest of the drawing; it keeps its id and gets the label. */
@@ -102,10 +104,17 @@ export async function planCollapse(mol: Molecule, selected: Iterable<number>): P
   if (!target) return { error: 'RDKit could not read the selected group.' };
   const remove = [...ids].filter((id) => id !== head);
   for (const a of ABBREVIATIONS) if ((await groupCanon(a.label, a.smiles, fromSmiles)) === target) return { head, label: a.label, remove };
-  const label = await condensedLabel(mol, ids, head, fromMolfile, fromSmiles);
-  if (label) {
-    const p = parsedLabel(label);
-    if (p && (await fromSmiles(`*${p.smiles}`)) === target) return { head, label, remove };
+  // The label the group was expanded from, when it still says what is drawn.
+  const before = mol.atom(head).expandedFrom;
+  if (before) {
+    const g = abbreviation(before);
+    if (g && (await fromSmiles(`*${g.smiles}`)) === target) return { head, label: before, remove };
+  }
+  // Group names (Me, Ph, Ac...) where they fit, else written out as formulas.
+  for (const names of [true, false]) {
+    const label = await condensedLabel(mol, ids, head, fromMolfile, fromSmiles, names);
+    const p = label ? parsedLabel(label) : null;
+    if (p && (await fromSmiles(`*${p.smiles}`)) === target) return { head, label: label!, remove };
   }
   return { error: 'No text label says exactly what this group is (rings and some branches cannot be written); it stays drawn.' };
 }
@@ -115,7 +124,14 @@ export async function planCollapse(mol: Molecule, selected: Iterable<number>): P
  * (CH2)_9CH3. Known groups inside (Ph, CO2Et...) are used by name. Returns null for rings that
  * are not a named group.
  */
-async function condensedLabel(mol: Molecule, ids: Set<number>, head: number, fromMolfile: Canon, fromSmiles: (s: string) => Promise<string | null>): Promise<string | null> {
+async function condensedLabel(
+  mol: Molecule,
+  ids: Set<number>,
+  head: number,
+  fromMolfile: Canon,
+  fromSmiles: (s: string) => Promise<string | null>,
+  useNames = true,
+): Promise<string | null> {
   const subtree = (root: number, from: number): Set<number> => {
     const out = new Set([root]);
     const todo = [root];
@@ -126,8 +142,8 @@ async function condensedLabel(mol: Molecule, ids: Set<number>, head: number, fro
     return out;
   };
   const named = async (root: number, from: number): Promise<string | null> => {
+    if (!useNames) return null;
     const part = subtree(root, from);
-    if (part.size < 2) return null;
     const c = await fromMolfile(toMolfileV3000(fragment(mol, part, root, from)));
     for (const label of INNER_GROUPS) {
       const a = abbreviation(label);
@@ -154,29 +170,47 @@ async function condensedLabel(mol: Molecule, ids: Set<number>, head: number, fro
     for (const [el, n] of halCount) s += `${el}${n > 1 ? n : ''}`;
     hal.forEach((n) => visited.add(n.id));
     const rest = children.filter((n) => !hal.includes(n));
-    // Each remaining branch: by name when it is a known group, else written out.
-    const parts: { text: string; size: number }[] = [];
-    for (const n of rest) {
-      const name = bondTo(n).order === 1 ? await named(n.id, id) : null;
-      if (name) {
-        subtree(n.id, id).forEach((x) => visited.add(x));
-        parts.push({ text: name, size: subtree(n.id, id).size });
-        continue;
+    // Each remaining branch, with the group name it has (Me, Ph, CO2Et...), if any.
+    const info: { n: Atom; size: number; name: string | null }[] = [];
+    for (const n of rest) info.push({ n, size: subtree(n.id, id).size, name: bondTo(n).order === 1 ? await named(n.id, id) : null });
+    if (!info.length) return s;
+    // The largest branch continues the chain; on a tie a terminal =O stays a side branch
+    // (CH2C(=O)CH3) and a named group is preferred as the end (CMe2Ph).
+    const rank = (x: (typeof info)[number]) => x.size * 4 + (x.name ? 2 : 0) + (bondTo(x.n).order > 1 && isLeaf(x.n) ? 0 : 1);
+    const main = info.reduce((x, y) => (rank(y) > rank(x) ? y : x));
+    const text = async (x: (typeof info)[number], isMain: boolean): Promise<{ t: string; named: boolean } | null> => {
+      // Group names are used wherever they fit; alkyl names not for the chain itself, which is
+      // written out (CH2CH2CH3 stays a chain, not CH2Et).
+      if (x.name && !(isMain && ALKYL.has(x.name))) {
+        subtree(x.n.id, id).forEach((v) => visited.add(v));
+        return { t: x.name, named: true };
       }
-      const t = await write(n.id, id);
-      if (t === null) return null;
-      parts.push({ text: sign(n) + t, size: subtree(n.id, id).size });
+      const t = await write(x.n.id, id);
+      return t === null ? null : { t: sign(x.n) + t, named: false };
+    };
+    // Side branches: names with a count directly (CMe2, NBn2), others in parentheses ((CH2OH)_2).
+    const sides = new Map<string, { named: boolean; n: number }>();
+    for (const x of info) {
+      if (x === main) continue;
+      const r = await text(x, false);
+      if (!r) return null;
+      const e = sides.get(r.t);
+      if (e) e.n++;
+      else sides.set(r.t, { named: r.named, n: 1 });
     }
-    if (!parts.length) return s;
-    // The largest branch continues the chain; the others go in parentheses, equal ones counted.
-    // On a tie a terminal =O stays a side branch: CH2C(=O)CH3.
-    const rank = (p: { text: string; size: number }) => p.size * 2 + (/^[=≡][A-Z][a-z]?$/.test(p.text) ? 0 : 1);
-    const main = parts.reduce((x, y) => (rank(y) > rank(x) ? y : x));
-    const side = parts.filter((p) => p !== main).map((p) => p.text);
-    const counts = new Map<string, number>();
-    for (const t of side) counts.set(t, (counts.get(t) ?? 0) + 1);
-    for (const [t, n] of counts) s += `(${t})${n > 1 ? `_${n}` : ''}`;
-    return s + main.text;
+    // A name starting in lower case (tBu, iPr) goes in parentheses: P(tBu)_2, not PtBu2 (= Pt).
+    const sideText = () =>
+      [...sides].map(([t, e]) => (e.named && /^[A-Z]/.test(t) ? t : `(${t})`) + (e.n > 1 ? `_${e.n}` : '')).join('');
+    // The chain ends in the same group as a side branch: counted together (P(tBu)_2, CMe_3).
+    if (main.name && sides.get(main.name)?.named) {
+      subtree(main.n.id, id).forEach((v) => visited.add(v));
+      sides.get(main.name)!.n++;
+      return s + sideText();
+    }
+    s += sideText();
+    const m = await text(main, true);
+    if (!m) return null;
+    return s + m.t;
   };
   const raw = await write(head, null);
   if (raw === null || visited.size !== ids.size) return null;
@@ -220,6 +254,7 @@ export function applyCollapse(mol: Molecule, plan: CollapsePlan): void {
   head.chargeAngle = undefined;
   head.isoAngle = undefined;
   head.collapsed = stored;
+  head.expandedFrom = undefined;
 }
 
 /**
@@ -230,6 +265,7 @@ export function applyCollapse(mol: Molecule, plan: CollapsePlan): void {
 export async function expandLabel(mol: Molecule, atomId: number): Promise<number[]> {
   const atom = mol.atom(atomId);
   if (!atom.abbr) return [];
+  const label = atom.abbr;
   const outside = mol.neighbors(atomId)[0];
   const stored = atom.collapsed;
   if (stored) {
@@ -240,7 +276,7 @@ export async function expandLabel(mol: Molecule, atomId: number): Promise<number
     for (const a of stored.atoms) {
       if (a.id === stored.head) {
         const { id: _id, x: _x, y: _y, collapsed: _c, ...props } = a;
-        Object.assign(atom, { ...props, abbr: undefined, collapsed: undefined });
+        Object.assign(atom, { ...props, abbr: undefined, collapsed: undefined, expandedFrom: label });
         map.set(a.id, atomId);
         continue;
       }
@@ -266,7 +302,7 @@ export async function expandLabel(mol: Molecule, atomId: number): Promise<number
     for (const n of expanded.neighbors(id)) if (!before.has(n.id) && !keep.has(n.id)) (keep.add(n.id), todo.push(n.id), fresh.push(n.id));
   }
   const ea = expanded.atom(atomId);
-  Object.assign(atom, { el: ea.el, charge: ea.charge, abbr: undefined, hCount: ea.hCount, collapsed: undefined });
+  Object.assign(atom, { el: ea.el, charge: ea.charge, abbr: undefined, hCount: ea.hCount, collapsed: undefined, expandedFrom: label });
   const map = new Map<number, number>([[atomId, atomId]]);
   for (const id of fresh) {
     const a = expanded.atom(id);

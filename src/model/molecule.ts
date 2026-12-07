@@ -46,6 +46,8 @@ export interface Atom {
   showLabel?: boolean;
   /** Explicit hydrogen count overriding the automatic one. */
   hCount?: number;
+  /** Side of the symbol the attached H is written on; unset = automatic (away from the bonds). */
+  hPos?: 'left' | 'right' | 'up' | 'down';
   /**
    * Group abbreviation (superatom) such as 'OMe' or 'Ph', see model/abbreviations.ts. `el` is then
    * the group's attachment atom; the rest of the group is implicit until expanded.

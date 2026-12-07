@@ -46,6 +46,7 @@ function atomOut(a: Atom): Atom {
   if (a.lonePairs !== undefined) out.lonePairs = a.lonePairs;
   if (typeof a.showLabel === 'boolean' && a.el === 'C') out.showLabel = a.showLabel;
   if (a.hCount !== undefined) out.hCount = a.hCount;
+  if (a.hPos === 'left' || a.hPos === 'right' || a.hPos === 'up' || a.hPos === 'down') out.hPos = a.hPos;
   if (a.colorH) out.colorH = true;
   if (typeof a.highlight === 'string' && /^#[0-9a-f]{6}$/i.test(a.highlight)) out.highlight = a.highlight.toLowerCase();
   if (a.highlightPart === 'head') out.highlightPart = 'head';

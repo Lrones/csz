@@ -109,6 +109,15 @@ export function labelBox(mol: Molecule, atom: Atom, style: DrawingStyle): LabelB
   const extras: Rect[] = [];
   if (atom.charge && !chargeAtBracket(mol, atom)) extras.push(chargeSpot(mol, atom, style).box);
   if (atom.isotope) extras.push(isotopeBox(atom, style));
+  // An H put on a side by hand may sit where a bond comes in: the bond stops short of it.
+  const hp = atom.hPos ? hydrogenPosition(mol, atom, style) : null;
+  if (hp) {
+    const h = labelHydrogens(mol, atom);
+    const hW = textWidth('H', fs) + (h > 1 ? textWidth(String(h), subOf(fs)) : 0);
+    const cx = (hp.x - atom.x) * style.bondLength;
+    const cy = (hp.y - atom.y) * style.bondLength;
+    extras.push({ x1: cx - hW / 2, y1: cy - capHalf(fs), x2: cx + hW / 2, y2: cy + capHalf(fs) + (h > 1 ? fs * 0.22 : 0) });
+  }
   const m = style.margin;
   return {
     hw: w / 2 + m,
@@ -139,10 +148,36 @@ function labelSpan(mol: Molecule, atom: Atom, style: DrawingStyle): { left: numb
   const h = labelHydrogens(mol, atom);
   const side = hSide(mol, atom);
   const hW = h > 0 ? textWidth('H', fs) + (h > 1 ? textWidth(String(h), subOf(fs)) : 0) : 0;
-  return { left: -elW / 2 - (side === 'left' ? hW : 0), right: elW / 2 + (side === 'right' ? hW : 0), elW, side };
+  const isoW = side === 'left' && h > 0 && atom.isotope ? isotopeWidth(atom, fs) : 0;
+  return { left: -elW / 2 - (side === 'left' ? hW + isoW : 0), right: elW / 2 + (side === 'right' ? hW : 0), elW, side };
 }
 
 /** Box of the mass number (upper left of the symbol, IUPAC), in pt relative to the atom. */
+/** Width the mass number takes in front of the symbol, with its small gap. */
+function isotopeWidth(atom: Atom, fs: number): number {
+  return textWidth(String(atom.isotope), subOf(fs)) + fs * 0.03;
+}
+
+/**
+ * Centre of the attached H (with its count) in model units, or null when the atom's label
+ * writes no H. The editor uses it to let the H be dragged round the symbol.
+ */
+export function hydrogenPosition(mol: Molecule, atom: Atom, style: DrawingStyle): Point | null {
+  cur = style;
+  if (!hasLabel(mol, atom) || groupLabel(mol, atom, style)) return null;
+  const h = labelHydrogens(mol, atom);
+  if (h <= 0) return null;
+  const fs = style.fontSize;
+  const k = style.bondLength;
+  const elW = textWidth(atom.el, fs);
+  const hW = textWidth('H', fs) + (h > 1 ? textWidth(String(h), subOf(fs)) : 0);
+  const side = hSide(mol, atom);
+  const isoW = side === 'left' && atom.isotope ? isotopeWidth(atom, fs) : 0;
+  const dx = side === 'left' ? -(elW / 2 + isoW + hW / 2) : side === 'right' ? elW / 2 + hW / 2 : 0;
+  const dy = side === 'up' ? -fs * 0.95 : side === 'down' ? fs * 0.95 : 0;
+  return { x: atom.x + dx / k, y: atom.y + dy / k };
+}
+
 function isotopeBox(atom: Atom, style: DrawingStyle): Rect {
   const fs = style.fontSize;
   const sub = subOf(fs);
@@ -934,6 +969,7 @@ function drawValenceWarning(ctx: Ctx, atom: Atom): void {
  * the bonds point right); when bonds leave on both sides, above or below, whichever is freer.
  */
 export function hSide(mol: Molecule, atom: Atom): 'left' | 'right' | 'up' | 'down' {
+  if (atom.hPos) return atom.hPos;
   const neighbors = mol.neighbors(atom.id);
   if (neighbors.length === 0 && mol.hapticsOf(atom.id).length === 0) {
     return ['O', 'S', 'Se', 'Te', 'F', 'Cl', 'Br', 'I'].includes(atom.el) ? 'left' : 'right';
@@ -993,8 +1029,10 @@ function drawLabel(ctx: Ctx, atom: Atom): void {
       const y = base + (side === 'up' ? -1 : 1) * fs * 0.95;
       parts.push(`<text x="${fmt(p.x - textWidth('H', fs) / 2)}" y="${fmt(y)}" font-size="${fmt(fs)}" ${font} fill="${hCol}">${hText}</text>`);
     } else if (hLeft) {
-      parts.push(`<text x="${fmt(left - hW)}" y="${fmt(base)}" font-size="${fmt(fs)}" ${font} fill="${hCol}">${hText}</text>`);
-      left -= hW;
+      // A mass number stays at its symbol, so the H goes in front of it: H¹⁵N.
+      const isoW = atom.isotope ? isotopeWidth(atom, fs) : 0;
+      parts.push(`<text x="${fmt(left - isoW - hW)}" y="${fmt(base)}" font-size="${fmt(fs)}" ${font} fill="${hCol}">${hText}</text>`);
+      left -= hW + isoW;
     } else {
       parts.push(`<text x="${fmt(right)}" y="${fmt(base)}" font-size="${fmt(fs)}" ${font} fill="${hCol}">${hText}</text>`);
       right += hW;

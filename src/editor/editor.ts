@@ -50,6 +50,7 @@ function coloringButtons(current: BondColoring, col: string, el: string): string
   ];
   return items.map(([k, icon, t]) => `<button data-col="${k}" class="icon-only${k === current ? ' active' : ''}" title="${esc(t)}" aria-label="${esc(t)}">${icon}</button>`).join('');
 }
+import { hSide, hydrogenPosition } from '../render/render';
 import { aromaticRings, bounds, cumulatedCarbon, bracketSvg, doubleBondPlacement, hasLabel, labelExtents, partialPosition, renderBody, ringCircleOverride, textBoxExtent } from '../render/render';
 import { normalizeStyle, styleById, type DrawingStyle } from '../render/style';
 import { makeDraggable } from './draggable';
@@ -77,6 +78,8 @@ type Hover =
   | { type: 'text'; id: number }
   /** The partial charge (δ+, δ−) of atom `id`. */
   | { type: 'partial'; id: number }
+  /** The H written in the label of atom `id`; it can be dragged to another side of the symbol. */
+  | { type: 'hydrogen'; id: number }
   | null;
 
 export interface ViewSettings {
@@ -177,6 +180,7 @@ export class Editor {
     | { mode: 'drag'; atoms: number[]; brackets?: number[]; texts?: number[]; editText?: number; start: Point; last: Point; moved: boolean; origin?: Point }
     | { mode: 'bracket'; start: Point; end: Point }
     | { mode: 'partial'; id: number; moved: boolean }
+    | { mode: 'hydrogen'; id: number; moved: boolean }
     | { mode: 'pan'; last: { x: number; y: number } }
     | { mode: 'select'; points: Point[]; add: boolean }
     | { mode: 'rotate'; pivot: Point; orig: Map<number, Point>; angle: number; fine: number }
@@ -558,6 +562,9 @@ export class Editor {
       under = line(br.x1) + line(br.x2);
     } else if (h?.type === 'text' && this.mol.texts.has(h.id)) {
       under = this.textRect(this.mol.texts.get(h.id)!, '#dbe6fe');
+    } else if (h?.type === 'hydrogen' && this.mol.atoms.has(h.id)) {
+      const q = hydrogenPosition(this.mol, this.mol.atom(h.id), this.style);
+      if (q) marksOver += `<circle cx="${q.x * bl}" cy="${q.y * bl}" r="${this.style.fontSize * 0.6}" fill="#2563eb" fill-opacity="0.18"/>`;
     } else if (h?.type === 'partial' && this.mol.atoms.has(h.id)) {
       const a = this.mol.atom(h.id);
       const q = this.partialAt(a);
@@ -712,6 +719,19 @@ export class Editor {
       }
     }
     if (pBest) return { type: 'partial', id: pBest.id };
+    // The H of a label (NH, OH, CH3...), which can be moved round its symbol.
+    let hBest: Atom | null = null;
+    let hD = (this.style.fontSize * 0.6) / this.style.bondLength;
+    for (const x of this.mol.atoms.values()) {
+      const q = hydrogenPosition(this.mol, x, this.style);
+      if (!q) continue;
+      const d = dist(p, q);
+      if (d < hD && d < dist(p, x)) {
+        hD = d;
+        hBest = x;
+      }
+    }
+    if (hBest) return { type: 'hydrogen', id: hBest.id };
     const a = nearestAtom(this.mol, p, 0.32);
     if (a) return { type: 'atom', id: a.id };
     const t = this.textAt(p);
@@ -779,6 +799,7 @@ export class Editor {
   private describeHover(): string {
     const h = this.hover;
     if (!h) return '';
+    if (h.type === 'hydrogen') return 'Hydrogen of the label · drag it to another side of the symbol, Del puts it back where it goes automatically, right-click for the atom menu';
     if (h.type === 'partial') return 'Partial charge · drag to move it around the atom (shift: 15° steps), Del to remove, right-click for the atom menu';
     if (h.type === 'atom') {
       const a = this.mol.atom(h.id);
@@ -829,6 +850,11 @@ export class Editor {
     }
     if (e.button === 1 || (e.button === 0 && e.altKey)) {
       this.gesture = { mode: 'pan', last: { x: e.clientX, y: e.clientY } };
+      return;
+    }
+    if (this.hover?.type === 'hydrogen') {
+      // The H of a label snaps to the side of the symbol the pointer is on (any tool).
+      this.gesture = { mode: 'hydrogen', id: this.hover.id, moved: false };
       return;
     }
     if (this.hover?.type === 'partial') {
@@ -985,6 +1011,17 @@ export class Editor {
       a.partialAngle = Math.round(deg * 10) / 10;
       g.moved = true;
       this.render();
+    } else if (g.mode === 'hydrogen') {
+      const a = this.mol.atoms.get(g.id);
+      if (!a) return;
+      const dx = p.x - a.x;
+      const dy = p.y - a.y;
+      const side = Math.abs(dx) >= Math.abs(dy) ? (dx > 0 ? 'right' : 'left') : dy > 0 ? 'down' : 'up';
+      if (side !== hSide(this.mol, a)) {
+        a.hPos = side;
+        g.moved = true;
+        this.render();
+      }
     } else if (g.mode === 'rotate') {
       this.updateRotate(p);
     } else if (g.mode === 'drag') {
@@ -1088,7 +1125,7 @@ export class Editor {
       this.cb.onStatus?.('');
       return;
     }
-    if (g.mode === 'partial') {
+    if (g.mode === 'partial' || g.mode === 'hydrogen') {
       if (g.moved) this.commit();
       return;
     }
@@ -1803,7 +1840,10 @@ export class Editor {
     else if (h.type === 'bond') removeBondTidy(this.mol, h.id);
     else if (h.type === 'bracket') this.mol.brackets.delete(h.id);
     else if (h.type === 'text') this.mol.texts.delete(h.id);
-    else if (h.type === 'partial') {
+    else if (h.type === 'hydrogen') {
+      const a = this.mol.atoms.get(h.id);
+      if (a) a.hPos = undefined;
+    } else if (h.type === 'partial') {
       const a = this.mol.atoms.get(h.id);
       if (a) [a.partial, a.partialAngle] = [undefined, undefined];
     } else this.mol.removeHaptic(h.id);
@@ -2004,7 +2044,7 @@ export class Editor {
     if (!h) this.ringMenu(ring!);
     else if (h.type === 'bracket') this.bracketMenu(h.id);
     else if (h.type === 'text') this.textMenu(h.id);
-    else if (h.type === 'atom' || h.type === 'partial') this.atomMenu(h.id);
+    else if (h.type === 'atom' || h.type === 'partial' || h.type === 'hydrogen') this.atomMenu(h.id);
     else if (h.type === 'bond') this.bondMenu(h.id);
     else this.hapticMenu(h.id);
   }
@@ -2170,6 +2210,14 @@ export class Editor {
     )}</div>`;
   }
 
+  /** Side of the symbol for the label's H: automatic or one of the four sides. */
+  private hPosRow(a: Atom): string {
+    if (!hydrogenPosition(this.mol, a, this.style)) return '';
+    const btn = (v: string, label: string, title: string) =>
+      `<button data-hpos="${v}" class="${(a.hPos ?? '') === v ? 'active' : ''}" title="${title}">${label}</button>`;
+    return `<div class="row"><span>H side</span>${btn('', 'auto', 'Away from the bonds (default)')}${btn('left', '←', 'H left of the symbol (HN)')}${btn('up', '↑', 'H above the symbol')}${btn('down', '↓', 'H below the symbol')}${btn('right', '→', 'H right of the symbol (NH)')}</div>`;
+  }
+
   private atomMenu(id: number): void {
     const a = this.mol.atom(id);
     this.menu.innerHTML = `
@@ -2200,6 +2248,7 @@ export class Editor {
         })
         .join('')}</div>
       <div class="row"><span>Isotope</span><input data-f="iso" type="number" min="1" max="300" placeholder="natural" value="${a.isotope ?? ''}"/></div>
+      ${this.hPosRow(a)}
       <div class="row"><span>H count</span><input data-f="h" type="number" min="0" max="4" placeholder="auto" value="${a.hCount ?? ''}"/>${
         this.settings.colors === 'jmol'
           ? `<button data-colh class="${a.colorH ? 'active' : ''}" title="Draw the attached H in the element colour too">coloured</button>`
@@ -2229,6 +2278,13 @@ export class Editor {
       a.hCount = hc === '' ? undefined : Number(hc);
       this.commit();
     };
+    this.menu.querySelectorAll<HTMLButtonElement>('[data-hpos]').forEach((btn) =>
+      btn.addEventListener('click', () => {
+        a.hPos = (btn.dataset.hpos || undefined) as Atom['hPos'];
+        this.commit();
+        this.atomMenu(id);
+      }),
+    );
     this.menu.querySelectorAll<HTMLButtonElement>('[data-form]').forEach((btn) =>
       btn.addEventListener('click', () => {
         setForm(this.mol, this.chargeFormBonds(id), btn.dataset.form as ChargeForm);

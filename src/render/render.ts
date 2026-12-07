@@ -1,8 +1,8 @@
 import { drawnMolecule } from '../model/charge-form';
 import { chargeKind, implicitHydrogens, isOverValent, lonePairCount } from '../model/chemistry';
-import { abbreviation, isParsed } from '../model/abbreviations';
+import { ABBREVIATIONS, abbreviation, isParsed } from '../model/abbreviations';
 import { markupSegs, textSegs, type Seg } from '../model/label-parser';
-import { elementColor, isMetal } from '../model/elements';
+import { elementColor, isElementSymbol, isMetal } from '../model/elements';
 import type { Atom, Bond, BondColoring, Bracket, Molecule, Point, TextBox } from '../model/molecule';
 import { capHeight, measureText, textHull } from './fonts';
 import { HAS_DRAWN_SIGN, outlineText } from './outline';
@@ -314,6 +314,62 @@ interface Run {
   /** The symbol of the atom the bonds attach to. */
   anchor?: boolean;
   width: number;
+  /** Own colour of this piece (element colours of the other atoms in a label). */
+  fill?: string;
+}
+
+/** Group names inside labels (Ph, Et, tBu...): written in black, never read as elements. */
+const GROUP_NAMES = [...new Set(ABBREVIATIONS.map((a) => a.label).filter((l) => !/\d/.test(l)))].sort((a, b) => b.length - a.length);
+
+/**
+ * Splits the label runs so that every element symbol after the head gets its element colour
+ * (O and the count in CO2Et, Cl in CH2Cl); group names (Et, Ph, tBu) and H stay black.
+ */
+function colorRuns(runs: Run[], colors: 'mono' | 'jmol', colorH: boolean): Run[] {
+  const out: Run[] = [];
+  let last = '#000';
+  for (const r of runs) {
+    if (r.anchor) {
+      out.push(r);
+      last = '#000';
+      continue;
+    }
+    if (r.kind === 'sub') {
+      out.push({ ...r, fill: last !== '#000' ? last : undefined });
+      continue;
+    }
+    if (r.kind !== 'normal') {
+      out.push(r);
+      last = '#000';
+      continue;
+    }
+    let i = 0;
+    while (i < r.text.length) {
+      const rest = r.text.slice(i);
+      const grp = GROUP_NAMES.find((g) => rest.startsWith(g) && !/^[a-z]/.test(rest.slice(g.length)));
+      const two = rest.slice(0, 2);
+      const el = /^[A-Z][a-z]$/.test(two) && isElementSymbol(two) ? two : /^[A-Z]/.test(rest) && isElementSymbol(rest[0]) ? rest[0] : null;
+      let piece: string;
+      let fill: string | undefined;
+      if (grp && (!el || grp.length > el.length)) {
+        piece = grp;
+        last = '#000';
+      } else if (el) {
+        piece = el;
+        const c = el === 'H' && !colorH ? '#000000' : elementColor(el, colors);
+        fill = /^#0+$/.test(c) ? undefined : c;
+        last = fill ?? '#000';
+      } else {
+        piece = rest[0];
+        last = '#000';
+      }
+      const prev = out[out.length - 1];
+      if (prev && prev.kind === 'normal' && !prev.anchor && !prev.fill && !fill) prev.text += piece;
+      else out.push({ text: piece, kind: 'normal', width: 0, fill });
+      i += piece.length;
+    }
+  }
+  return out;
 }
 
 /** Layout of a group abbreviation label (OMe, MeO2C, tBu...) in pt, relative to the atom. */
@@ -927,7 +983,7 @@ function segTspans(runs: Run[], fs: number, anchorFill?: string): string {
         shift ? `dy="${fmt(shift)}"` : '',
         r.kind === 'sub' || r.kind === 'sup' ? `font-size="${fmt(subOf(fs))}"` : '',
         r.kind === 'italic' ? 'font-style="italic"' : '',
-        anchorFill && r.anchor ? `fill="${anchorFill}"` : '',
+        anchorFill && r.anchor ? `fill="${anchorFill}"` : r.fill ? `fill="${r.fill}"` : '',
       ].filter(Boolean);
       return `<tspan${attrs.length ? ' ' + attrs.join(' ') : ''}>${esc(r.text)}</tspan>`;
     })
@@ -940,7 +996,8 @@ function drawGroupLabel(ctx: Ctx, atom: Atom, g: GroupLabel): void {
   const p = ctx.pos(atom);
   const col = color(ctx, atom);
   // Only the attachment atom carries the element colour (like the H of NH2); the rest is black.
-  const spans = [segTspans(g.runs, fs, /^#0+$/.test(col) ? undefined : col)];
+  const runs = atom.colorLabel && ctx.o.colors === 'jmol' ? colorRuns(g.runs, ctx.o.colors, !!atom.colorH) : g.runs;
+  const spans = [segTspans(runs, fs, /^#0+$/.test(col) ? undefined : col)];
   const y1 = p.y - fs * 0.5;
   const y2 = p.y + fs * 0.5;
   ctx.ext?.set(atom.id, { x1: p.x + g.startX, x2: p.x + g.startX + g.width, y1, y2, head: { x1: p.x - g.anchorW / 2, x2: p.x + g.anchorW / 2, y1, y2 } });

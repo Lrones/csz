@@ -79,3 +79,40 @@ describe('collapse a substituent into a label', () => {
     expect(compressRepeats('CH2CH2OH')).toBe('CH2CH2OH');
   });
 });
+
+describe('expanding labels in metal complexes', () => {
+  it('points the phenyls of an expanded PPh3 away from the metal', async () => {
+    const { Molecule } = await import('../src/model/molecule');
+    const m = new Molecule();
+    const pt = m.addAtom('Pt', 0, 0);
+    const p = m.addAtom('P', 1, 0, { abbr: 'PPh3' });
+    const cl = m.addAtom('Cl', 0, -1);
+    m.addBond(p.id, pt.id, 1, { kind: 'dative' });
+    m.addBond(pt.id, cl.id);
+    const added = await expandLabel(m, p.id);
+    expect(added).toHaveLength(18);
+    // The metal and its ligand atoms stay; no phenyl carbon ends up on the metal.
+    expect([m.atom(pt.id).x, m.atom(p.id).x]).toEqual([0, 1]);
+    for (const id of added) expect(Math.hypot(m.atom(id).x, m.atom(id).y)).toBeGreaterThan(1.0);
+  });
+});
+
+describe('element colours inside labels', () => {
+  it('colours O in CO2Et but not the group name', async () => {
+    const { Molecule } = await import('../src/model/molecule');
+    const { renderBody } = await import('../src/render/render');
+    const { STYLES } = await import('../src/render/style');
+    const m = new Molecule();
+    const c = m.addAtom('C', 0, 0);
+    const g = m.addAtom('C', 1, 0, { abbr: 'CO2Et' });
+    m.addBond(c.id, g.id);
+    const svg = (colorLabel?: boolean) => {
+      g.colorLabel = colorLabel;
+      return renderBody(m, { style: STYLES[0], colors: 'jmol', dativeArrows: true });
+    };
+    expect(svg()).not.toMatch(/<tspan[^>]*fill="#[^0][^"]*">O</);
+    const coloured = svg(true);
+    expect(coloured).toMatch(/<tspan[^>]*fill="#[^"]+">O</);
+    expect(coloured).not.toMatch(/fill="#[^0][^"]*">Et</);
+  });
+});

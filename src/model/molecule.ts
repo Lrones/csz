@@ -57,6 +57,8 @@ export interface Atom {
   collapsed?: CollapsedGroup;
   /** With element colours: draw the attached H of the label in the element colour too (default: black). */
   colorH?: boolean;
+  /** With element colours: the other atoms of a group label (O in CO2Et) in their element colours too. */
+  colorLabel?: boolean;
   /** With element colours: colour this atom's half of its bonds (default: bonds stay black). */
   colorBonds?: BondColoring;
   /** Highlighter colour (#rrggbb) behind the atom's label. */

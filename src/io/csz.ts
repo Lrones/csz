@@ -56,6 +56,7 @@ function atomOut(a: Atom): Atom {
   if (a.hCount !== undefined) out.hCount = a.hCount;
   if (a.hPos === 'left' || a.hPos === 'right' || a.hPos === 'up' || a.hPos === 'down') out.hPos = a.hPos;
   if (a.colorH) out.colorH = true;
+  if (a.colorLabel && a.abbr !== undefined) out.colorLabel = true;
   if (a.abbr !== undefined && validCollapsed(a.collapsed)) {
     const c = a.collapsed;
     out.collapsed = { head: c.head, angle: Math.round(c.angle * 1e4) / 1e4, atoms: c.atoms.map(atomOut), bonds: c.bonds.map(bondOut) };

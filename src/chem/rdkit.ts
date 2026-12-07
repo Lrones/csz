@@ -245,7 +245,12 @@ export async function cleanStructure(mol: Molecule, ids?: Iterable<number>): Pro
     // Each connected group of movable atoms is fitted onto the pinned atoms it is bound to.
     for (const group of components(mol, free)) {
       const anchors = [...new Set(group.flatMap((id) => mol.neighbors(id).map((a) => a.id)).filter((n) => pinned.has(n) && set.has(n)))];
-      const fitIds = anchors.length >= 2 ? anchors : [...group, ...anchors];
+      // A group hanging on one pinned atom (a ligand's phenyls on its P, bound to the metal) is
+      // turned so that the anchor's bonds to other pinned atoms keep their direction: the group
+      // then points away from the metal as in the fresh layout, instead of into it.
+      const outer = anchors.length === 1 ? mol.neighbors(anchors[0]).map((a) => a.id).filter((n) => pinned.has(n) && set.has(n) && !group.includes(n)) : [];
+      const fitIds = anchors.length >= 2 ? anchors : outer.length ? [...anchors, ...outer] : [...group, ...anchors];
+      const tryMirror = anchors.length >= 2 || outer.length > 0;
       let best: { pos: Map<number, { x: number; y: number }>; err: number; mirror: boolean } | null = null;
       for (const mirror of [false, true]) {
         const fp = (id: number) => {
@@ -270,7 +275,7 @@ export async function cleanStructure(mol: Molecule, ids?: Iterable<number>): Pro
         let err = 0;
         for (const id of group) err += (pos.get(id)!.x - mol.atom(id).x) ** 2 + (pos.get(id)!.y - mol.atom(id).y) ** 2;
         if (!best || err < best.err - 1e-9) best = { pos, err, mirror };
-        if (anchors.length < 2) break; // mirroring only matters when the group hangs between anchors
+        if (!tryMirror) break; // mirroring only matters when the group's orientation is fixed by two or more atoms
       }
       for (const [id, q] of best!.pos) {
         const a = mol.atom(id);

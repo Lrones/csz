@@ -281,5 +281,53 @@ export async function expandLabel(mol: Molecule, atomId: number): Promise<number
       // Keeps the layout of expandAbbreviations.
     }
   }
+  relieveClashes(mol, atomId, added);
   return added;
+}
+
+/**
+ * Turns a freshly expanded group about its attachment atom (up to 45° either way, or mirrored
+ * across the attachment bond) when its atoms crowd the rest of the drawing, e.g. the phenyl
+ * rings of PPh3 next to the cis ligands of a metal. The smallest turn that clears it wins.
+ */
+export function relieveClashes(mol: Molecule, head: number, added: number[]): void {
+  if (!added.length) return;
+  const h = mol.atom(head);
+  const mine = new Set([head, ...added]);
+  const others = [...mol.atoms.values()].filter((a) => !mine.has(a.id));
+  if (!others.length) return;
+  const outside = mol.neighbors(head).find((n) => !mine.has(n.id));
+  const start = added.map((id) => ({ id, x: mol.atom(id).x - h.x, y: mol.atom(id).y - h.y }));
+  const axis = outside ? Math.atan2(h.y - outside.y, h.x - outside.x) : 0;
+  const place = (deg: number, mirror: boolean) =>
+    start.map((p) => {
+      let { x, y } = p;
+      if (mirror) {
+        // Reflect across the line through the head along the attachment bond.
+        const c = Math.cos(2 * axis);
+        const s = Math.sin(2 * axis);
+        [x, y] = [x * c + y * s, x * s - y * c];
+      }
+      const r = (deg * Math.PI) / 180;
+      return { id: p.id, x: h.x + x * Math.cos(r) - y * Math.sin(r), y: h.y + x * Math.sin(r) + y * Math.cos(r) };
+    });
+  const penalty = (pts: { x: number; y: number }[]) => {
+    let s = 0;
+    for (const p of pts) for (const o of others) {
+      const d = Math.hypot(p.x - o.x, p.y - o.y);
+      if (d < 1.2) s += (1.2 - d) ** 2;
+    }
+    return s;
+  };
+  let best = { pts: place(0, false), cost: penalty(place(0, false)) };
+  if (best.cost < 1e-6) return;
+  for (const mirror of [false, true]) {
+    for (let deg = -45; deg <= 45; deg += 5) {
+      const pts = place(deg, mirror);
+      // A small preference for the layout as it is.
+      const cost = penalty(pts) + Math.abs(deg) * 0.001 + (mirror ? 0.01 : 0);
+      if (cost < best.cost - 1e-9) best = { pts, cost };
+    }
+  }
+  for (const p of best.pts) Object.assign(mol.atom(p.id), { x: p.x, y: p.y });
 }

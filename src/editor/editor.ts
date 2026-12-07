@@ -2304,6 +2304,7 @@ export class Editor {
       }</div>
       ${hasLabel(this.mol, a) ? this.highlightRow(a) : ''}
       ${this.settings.colors === 'jmol' && !isBlack(elementColor(a.el, 'jmol')) ? `<div class="row"><span>Colored bond</span>${coloringButtons(a.colorBonds ?? this.settings.bondColoring ?? 'no', elementColor(a.el, 'jmol'), esc(a.el))}</div>` : ''}
+      ${a.abbr && this.settings.colors === 'jmol' ? `<div class="row"><span>Label colours</span><button data-collab="" class="${a.colorLabel ? '' : 'active'}" title="Only the attachment atom in its element colour">head atom</button><button data-collab="1" class="${a.colorLabel ? 'active' : ''}" title="Every element in the label in its colour (O in CO2Et, Cl in CH2Cl)">all elements</button></div>` : ''}
       ${a.abbr ? '<div class="row"><span>Group</span><button data-expand title="Draw the group as skeletal formula again">Expand to structure</button></div>' : ''}
       ${this.selection.size > 1 && this.selection.has(a.id) ? '<div class="row"><span>Selection</span><button data-collapse title="Write the selected substituent as a text label at its attachment point (CO2Et, CH2CH2OH...)">Collapse to label</button></div>' : ''}
       <div class="row"><button data-del>Delete atom</button></div>`;
@@ -2328,6 +2329,13 @@ export class Editor {
       a.hCount = hc === '' ? undefined : Number(hc);
       this.commit();
     };
+    this.menu.querySelectorAll<HTMLButtonElement>('[data-collab]').forEach((btn) =>
+      btn.addEventListener('click', () => {
+        a.colorLabel = btn.dataset.collab ? true : undefined;
+        this.commit();
+        this.atomMenu(id);
+      }),
+    );
     this.menu.querySelector('[data-expand]')?.addEventListener('click', () => {
       this.closeMenu();
       void this.expandGroup(id);

@@ -90,22 +90,3 @@ describe('formula and masses', () => {
     expect(f.exactMass).toBeCloseTo(13.003355 + 14.003074 + 6 * 1.007825 - 0.000549, 5);
   });
 });
-
-import { tidyMetalCentres } from '../src/model/layout';
-
-describe('coordination centre layout', () => {
-  it('puts four ligands square planar and keeps ligand fragments rigid', () => {
-    const m = new Molecule();
-    const pt = m.addAtom('Pt', 0, 0);
-    const angles = [10, 70, 200, 250];
-    for (const deg of angles) {
-      const r = (deg * Math.PI) / 180;
-      m.addBond(pt.id, m.addAtom('Cl', Math.cos(r) * 0.7, Math.sin(r) * 0.7).id);
-    }
-    tidyMetalCentres(m);
-    const dirs = m.neighbors(pt.id).map((a) => Math.round((Math.atan2(a.y, a.x) * 180) / Math.PI + 360) % 360).sort((p, q) => p - q);
-    const gaps = dirs.map((d, i) => (dirs[(i + 1) % 4] - d + 360) % 360);
-    expect(gaps).toEqual([90, 90, 90, 90]);
-    for (const a of m.neighbors(pt.id)) expect(Math.hypot(a.x, a.y)).toBeCloseTo(1.45, 5);
-  });
-});

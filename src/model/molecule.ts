@@ -87,6 +87,11 @@ export interface Bond {
   aroCircle?: boolean;
   /** Highlighter colour (#rrggbb) behind the bond, a broad band along it. */
   highlight?: string;
+  /**
+   * Drawn in the other form of a charge-separated group (see model/charge-form.ts): N⊕–O⊖ as
+   * N=O, or S=O as S⊕–O⊖. The model keeps the structure as it is; only the drawing changes.
+   */
+  altForm?: boolean;
 }
 
 /** Multicentre η^n bond from a metal to a π system (e.g. Cp in ferrocene). */

@@ -1,3 +1,4 @@
+import { drawnMolecule } from '../model/charge-form';
 import { chargeKind, implicitHydrogens, isOverValent, lonePairCount } from '../model/chemistry';
 import { abbreviation, isParsed } from '../model/abbreviations';
 import { markupSegs, textSegs, type Seg } from '../model/label-parser';
@@ -33,6 +34,8 @@ export interface RenderOptions {
    * ring atom. Unset (older files): a circle when aromatic circles are on, else charge-separated.
    */
   hapticStyle?: 'circle' | 'dashed' | 'ionic';
+  /** Internal: the molecule valence warnings are checked on when a drawn form is rendered. */
+  valenceOf?: Molecule;
   /** Lone pairs: not shown, as two dots (:) or as a bar (Lewis notation). Atoms can override. */
   lonePairs?: 'off' | 'dots' | 'bar';
   /** Padding around the drawing in pt for exports. */
@@ -1277,6 +1280,10 @@ const hapticMode = (o: RenderOptions) => o.hapticStyle ?? (o.aromaticCircles ===
 /** Renders the molecule body (no <svg> wrapper) in pt coordinates: model (x, y) -> (x, y) * bondLength. */
 export function renderBody(mol: Molecule, o: RenderOptions): string {
   cur = o.style;
+  // Groups switched to their other form (N⊕–O⊖ as N=O...) are drawn from a converted copy;
+  // valence is still judged on the real structure.
+  const drawn = drawnMolecule(mol);
+  if (drawn) return renderBody(drawn, { ...o, valenceOf: o.valenceOf ?? mol });
   if (hapticMode(o) === 'ionic') {
     const ionic = chargeSeparated(mol);
     if (ionic) {
@@ -1329,7 +1336,13 @@ export function renderBody(mol: Molecule, o: RenderOptions): string {
   for (const ring of aro) drawRingCircle(ctx, ring);
   ctx.out.push(...labels);
   for (const a of mol.atoms.values()) drawElectrons(ctx, a);
-  if (o.editor) for (const a of mol.atoms.values()) if (isOverValent(mol, a)) drawValenceWarning(ctx, a);
+  if (o.editor) {
+    const vm = o.valenceOf ?? mol;
+    for (const a of mol.atoms.values()) {
+      const real = vm.atoms.get(a.id);
+      if (real && isOverValent(vm, real)) drawValenceWarning(ctx, a);
+    }
+  }
   drawAnnotations(ctx);
   for (const br of mol.brackets.values()) drawBracket(ctx, br);
   for (const t of mol.texts.values()) ctx.out.push(textBoxSvg(t, o.style));
@@ -1518,6 +1531,7 @@ function dist(a: { x: number; y: number }, b: { x: number; y: number }): number 
 
 /** Bounding box of the drawing in pt. */
 export function bounds(mol: Molecule, style: DrawingStyle): { x: number; y: number; w: number; h: number } {
+  mol = drawnMolecule(mol) ?? mol;
   cur = style;
   if (mol.atoms.size === 0 && mol.brackets.size === 0 && mol.texts.size === 0) return { x: 0, y: 0, w: 0, h: 0 };
   let minX = Infinity;

@@ -3,10 +3,11 @@ import { analyse, cleanStructure, isRDKitLoaded, loadRDKit } from '../chem/rdkit
 import { parseCsz, serializeCsz } from '../io/csz';
 import { alignBond, snapToBondGrid, swingOnBondGrid } from './nudge';
 import { chargeKind, formula, formulaMarkup, implicitHydrogens, valenceMessage, valenceProblems } from '../model/chemistry';
+import { bondsIn as chargeFormBondsIn, drawnForm, groupBonds, modelForm, setForm, type ChargeForm } from '../model/charge-form';
 import { ABBREVIATIONS, abbreviation, attachmentElement, findAbbreviation } from '../model/abbreviations';
 import { defaultHighlight, elementColor, isElementSymbol, setCustomElementColors } from '../model/elements';
 import type { ColorScheme } from '../io/color-schemes';
-import { Molecule, bracketDistance, dist, sameRing, distToSegment, type Atom, type BondColoring, type BondOrder, type Bracket, type BracketKind, type Point, type TextBox } from '../model/molecule';
+import { Molecule, bracketDistance, dist, sameRing, distToSegment, type Atom, type Bond, type BondColoring, type BondOrder, type Bracket, type BracketKind, type Point, type TextBox } from '../model/molecule';
 
 /** Escapes text for an HTML attribute or element. */
 function esc(s: string): string {
@@ -2138,12 +2139,44 @@ export class Editor {
   }
 
 
+  /**
+   * Bonds the charge-separated / double-bond switch acts on: every such group in the selection
+   * when the atom is part of a larger selection, else the atom's own group.
+   */
+  private chargeFormBonds(id: number): Bond[] {
+    if (this.selection.size > 1 && this.selection.has(id)) return chargeFormBondsIn(this.mol, this.selection);
+    return groupBonds(this.mol, id);
+  }
+
+  /** Switch between N⊕–O⊖ and N=O (sulfoxides, ylides, azides...) for the atom's group. */
+  private chargeFormRow(a: Atom): string {
+    const bonds = this.chargeFormBonds(a.id);
+    if (!bonds.length) return '';
+    const forms = new Set(bonds.map((b) => drawnForm(this.mol, b)));
+    const many = this.selection.size > 1 && this.selection.has(a.id);
+    // Example from the first bond, e.g. N⊕–O⊖ / N=O.
+    const m = modelForm(this.mol, bonds[0])!;
+    const p = this.mol.atom(m.pos).el;
+    const n = this.mol.atom(m.neg).el;
+    const order = bonds[0].order - (m.form === 'separated' ? 0 : 1);
+    const sep = `${p}<sup>+</sup>${order === 2 ? '=' : '–'}${n}<sup>−</sup>`;
+    const dbl = `${p}${order === 2 ? '≡' : '='}${n}`;
+    const btn = (f: ChargeForm, label: string, title: string) =>
+      `<button data-form="${f}" class="${forms.size === 1 && forms.has(f) ? 'active' : ''}" title="${title}">${label}</button>`;
+    return `<div class="row"><span>${many ? 'Groups' : 'Group'}</span>${btn('separated', sep, 'Charge-separated: formal charges drawn (IUPAC: required for N, e.g. nitro groups and N-oxides)')}${btn(
+      'double',
+      dbl,
+      'Double-bond form without charges (hypervalent notation, usual for S and P; for N only a drawing convention). The structure itself is unchanged.',
+    )}</div>`;
+  }
+
   private atomMenu(id: number): void {
     const a = this.mol.atom(id);
     this.menu.innerHTML = `
       <div class="row"><span>Label</span><input data-f="el" value="${esc(a.abbr ?? a.el)}" maxlength="40" title="Element symbol, group abbreviation (OMe, Ph, Boc...) or any text (R, X, Nu...)"/></div>
       <div class="row"><span>Charge</span><button data-c="-1">−</button><b data-f="charge">${a.charge > 0 ? '+' : ''}${a.charge}</b><button data-c="1">+</button></div>
       ${a.charge ? this.chargeKindRow(a) : ''}
+      ${this.chargeFormRow(a)}
       <div class="row"><span>Partial</span><button data-p="δ+" class="${a.partial === 'δ+' ? 'active' : ''}">δ+</button><button data-p="δ−" class="${a.partial === 'δ−' ? 'active' : ''}">δ−</button><button data-p="">none</button>${a.partial && a.partialAngle !== undefined ? '<button data-p-auto title="Back to the freest spot around the atom">auto place</button>' : ''}</div>
       <div class="row"><span>Radical</span>${(
         [
@@ -2196,6 +2229,13 @@ export class Editor {
       a.hCount = hc === '' ? undefined : Number(hc);
       this.commit();
     };
+    this.menu.querySelectorAll<HTMLButtonElement>('[data-form]').forEach((btn) =>
+      btn.addEventListener('click', () => {
+        setForm(this.mol, this.chargeFormBonds(id), btn.dataset.form as ChargeForm);
+        this.commit();
+        this.atomMenu(id);
+      }),
+    );
     this.menu.querySelectorAll<HTMLButtonElement>('[data-rad]').forEach((btn) =>
       btn.addEventListener('click', () => {
         const n = Number(btn.dataset.rad);

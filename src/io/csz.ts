@@ -63,6 +63,7 @@ function bondOut(b: Bond): Bond {
   if (typeof b.aroCircle === 'boolean') out.aroCircle = b.aroCircle;
   if (typeof b.color === 'string' && /^#[0-9a-f]{6}$/i.test(b.color)) out.color = b.color.toLowerCase();
   if (typeof b.highlight === 'string' && /^#[0-9a-f]{6}$/i.test(b.highlight)) out.highlight = b.highlight.toLowerCase();
+  if (b.altForm === true) out.altForm = true;
   return out;
 }
 

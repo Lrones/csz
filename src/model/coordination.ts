@@ -284,6 +284,7 @@ function layoutCentre(mol: Molecule, metalId: number, pinned: Set<number>): bool
       fixed.add(id);
     }
     relax(mol, [...relaxIds], fixed);
+    squareFourRings(mol, metal.id, pinned);
   }
   // Wedges and hashes from the template (narrow end at the metal); plain bonds elsewhere.
   list.forEach((arm, i) => {
@@ -435,6 +436,82 @@ function placeChelate(
   for (const d of donors) fixed.add(d.id);
   for (const id of atoms) if (pinned.has(id)) fixed.add(id);
   return atoms;
+}
+
+/**
+ * A four-membered metallacycle (metal, donor, X, donor) with the donors at a right angle is
+ * drawn as a square, as in the Red Book: X goes to the fourth corner, and the substituents of the
+ * ring atoms point straight outwards (along the outer bisector of their corner).
+ */
+function squareFourRings(mol: Molecule, metalId: number, pinned: Set<number>): void {
+  const M = mol.atom(metalId);
+  for (const ring of mol.rings()) {
+    if (ring.length !== 4 || !ring.includes(metalId)) continue;
+    const i = ring.indexOf(metalId);
+    const [d1, x, d2] = [ring[(i + 1) % 4], ring[(i + 2) % 4], ring[(i + 3) % 4]].map((id) => mol.atom(id));
+    if ([d1, x, d2].some((a) => pinned.has(a.id) || isMetal(a.el))) continue;
+    const u = { x: d1.x - M.x, y: d1.y - M.y };
+    const v = { x: d2.x - M.x, y: d2.y - M.y };
+    const cos = (u.x * v.x + u.y * v.y) / (Math.hypot(u.x, u.y) * Math.hypot(v.x, v.y) || 1);
+    if (Math.abs(cos) > 0.2) continue;
+    const ringSet = new Set(ring);
+    const move = (id: number, dx: number, dy: number) => {
+      for (const t of outsideTree(mol, id, ringSet)) {
+        const a = mol.atom(t);
+        a.x += dx;
+        a.y += dy;
+      }
+    };
+    const nx = d1.x + d2.x - M.x;
+    const ny = d1.y + d2.y - M.y;
+    move(x.id, nx - x.x, ny - x.y);
+    Object.assign(x, { x: nx, y: ny });
+    // Substituents outwards along the corner's outer bisector (two: ±30° about it).
+    for (const r of [d1, x, d2]) {
+      const [p, q] = mol.neighbors(r.id).filter((n) => ringSet.has(n.id));
+      const e = (o: Point) => {
+        const l = Math.hypot(r.x - o.x, r.y - o.y) || 1;
+        return { x: (r.x - o.x) / l, y: (r.y - o.y) / l };
+      };
+      const b = { x: e(p).x + e(q).x, y: e(p).y + e(q).y };
+      const base = Math.atan2(b.y, b.x);
+      const subs = mol.neighbors(r.id).filter((n) => !ringSet.has(n.id) && !pinned.has(n.id));
+      const spread = subs.length === 2 ? [-Math.PI / 6, Math.PI / 6] : subs.length === 1 ? [0] : [];
+      const now = subs.map((n) => Math.atan2(Math.sin(Math.atan2(n.y - r.y, n.x - r.x) - base), Math.cos(Math.atan2(n.y - r.y, n.x - r.x) - base)));
+      const order = subs.map((_, k) => k).sort((a, c) => now[a] - now[c]);
+      order.forEach((si, k) => {
+        if (k >= spread.length) return;
+        const sub = subs[si];
+        const len = Math.hypot(sub.x - r.x, sub.y - r.y) || 1;
+        const target = base + spread[k];
+        const turn = target - Math.atan2(sub.y - r.y, sub.x - r.x);
+        const [c, sn] = [Math.cos(turn), Math.sin(turn)];
+        for (const t of outsideTree(mol, sub.id, new Set([...ringSet]))) {
+          if (t === sub.id) continue;
+          const a = mol.atom(t);
+          const [dx, dy] = [a.x - sub.x, a.y - sub.y];
+          a.x = r.x + Math.cos(target) * len + dx * c - dy * sn;
+          a.y = r.y + Math.sin(target) * len + dx * sn + dy * c;
+        }
+        Object.assign(sub, { x: r.x + Math.cos(target) * len, y: r.y + Math.sin(target) * len });
+      });
+    }
+  }
+}
+
+/** `start` and every atom reachable from it without entering `stop`. */
+function outsideTree(mol: Molecule, start: number, stop: Set<number>): number[] {
+  const seen = new Set([start]);
+  const stack = [start];
+  while (stack.length) {
+    const cur = stack.pop()!;
+    for (const n of mol.neighbors(cur)) {
+      if (seen.has(n.id) || stop.has(n.id)) continue;
+      seen.add(n.id);
+      stack.push(n.id);
+    }
+  }
+  return [...seen];
 }
 
 /** Least-squares rigid motion taking `from` onto `to` (rotation + translation). */

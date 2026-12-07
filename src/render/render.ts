@@ -1,6 +1,6 @@
 import { chargeKind, implicitHydrogens, isOverValent, lonePairCount } from '../model/chemistry';
 import { abbreviation, isParsed } from '../model/abbreviations';
-import { markupSegs, type Seg } from '../model/label-parser';
+import { markupSegs, textSegs, type Seg } from '../model/label-parser';
 import { elementColor, isMetal } from '../model/elements';
 import type { Atom, Bond, BondColoring, Bracket, Molecule, Point, TextBox } from '../model/molecule';
 import { measureText } from './fonts';
@@ -50,8 +50,8 @@ export interface LabelBox {
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 /** Approximate advance widths (fraction of font size) for Arial/Helvetica. */
-function textWidth(s: string, size: number): number {
-  return measureText(cur.fontFamily, s, size);
+function textWidth(s: string, size: number, italic = false): number {
+  return measureText(cur.fontFamily, s, size, italic);
 }
 
 /**
@@ -164,7 +164,7 @@ export function layoutSegs(segs: Seg[], fs: number): GroupLabel {
   let seen = false;
   for (const sg of segs) {
     const size = sg.kind === 'sub' || sg.kind === 'sup' ? subOf(fs) : fs;
-    const width = textWidth(sg.text, size);
+    const width = textWidth(sg.text, size, sg.kind === 'italic');
     if (sg.anchor && !seen) {
       anchorX = x;
       anchorW = width;
@@ -212,6 +212,8 @@ interface Ctx {
   grad?: number;
   /** Extent of each drawn label (for highlights), and of its head atom alone. */
   ext?: Map<number, Extent & { head: Extent }>;
+  /** Atoms whose (ionic) charge is written at the square bracket around their complex instead. */
+  chargeOutside?: Set<number>;
 }
 
 /**
@@ -774,7 +776,7 @@ function drawLabel(ctx: Ctx, atom: Atom): void {
   }
   const sup = (txt: string, x: number, anchor: 'start' | 'end') =>
     `<text x="${fmt(x)}" y="${fmt(base - fs * 0.45)}" text-anchor="${anchor}" font-size="${fmt(sub)}" ${font} fill="${col}">${esc(txt)}</text>`;
-  if (atom.charge) {
+  if (atom.charge && !ctx.chargeOutside?.has(atom.id)) {
     // Charge sits at the upper right of the symbol (after H when H is on the right).
     parts.push(sup(chargeText(ctx.mol, atom), hLeft ? p.x + elW / 2 + fs * 0.03 : right + fs * 0.03, 'start'));
   }
@@ -1071,6 +1073,9 @@ export function renderBody(mol: Molecule, o: RenderOptions): string {
       (ringCircleOverride(mol, ring) ?? o.aromaticCircles !== false) && ringEllipse(ring.map((id) => ctx.pos(mol.atom(id)))) !== null,
   );
   for (const ring of aro) ring.forEach((id, i) => ctx.aroBonds.add(mol.bondBetween(id, ring[(i + 1) % ring.length])!.id));
+  // Complex ions: ionic charges inside square brackets are written once, at the bracket.
+  ctx.chargeOutside = new Set();
+  for (const br of mol.brackets.values()) for (const id of bracketChargeAtoms(mol, br)) ctx.chargeOutside.add(id);
   // Labels are laid out first so that highlights (drawn first, under everything) know their size.
   ctx.ext = new Map();
   for (const a of mol.atoms.values()) if (boxes.get(a.id)) drawLabel(ctx, a);
@@ -1133,7 +1138,7 @@ export function highlightSvg(e: { x1: number; y1: number; x2: number; y2: number
  * A pair of brackets: square (ions, complexes), round (repeating units) or curly, hooks pointing
  * inwards; superscript text (charge) at the top right, subscript text (n) at the bottom right.
  */
-export function bracketSvg(b: Bracket, style: DrawingStyle, color = '#000'): string {
+export function bracketSvg(b: Bracket, style: DrawingStyle, color = '#000', mol?: Molecule): string {
   const k = style.bondLength;
   const [x1, y1, x2, y2] = [b.x1 * k, b.y1 * k, b.x2 * k, b.y2 * k];
   const h = Math.min((y2 - y1) * 0.12, k * 0.22, (x2 - x1) / 4);
@@ -1151,10 +1156,11 @@ export function bracketSvg(b: Bracket, style: DrawingStyle, color = '#000'): str
   const small = style.fontSize * 0.8;
   const font = `font-family="${style.fontFamily}"`;
   const text = (t: string, y: number) => {
-    const g = layoutSegs(markupSegs(t), small);
+    const g = layoutSegs(textSegs(t), small);
     return `<text x="${fmt(x2 + lw * 2)}" y="${fmt(y)}" font-size="${fmt(small)}" ${font} fill="${color}">${segTspans(g.runs, small)}</text>`;
   };
-  if (b.sup) out.push(text(b.sup, y1 + small * 0.55));
+  const sup = bracketSup(b, mol);
+  if (sup) out.push(text(sup, y1 + small * 0.55));
   if (b.sub) out.push(text(b.sub, y2 + small * 0.45));
   return out.join('');
 }
@@ -1166,7 +1172,7 @@ const TEXT_LINE = 1.25;
 export function textBoxExtent(t: TextBox, style: DrawingStyle): { x1: number; y1: number; x2: number; y2: number } {
   const fs = style.fontSize;
   const lines = t.text.split('\n');
-  const w = Math.max(fs * 0.3, ...lines.map((l) => layoutSegs(markupSegs(l), fs).width));
+  const w = Math.max(fs * 0.3, ...lines.map((l) => layoutSegs(textSegs(l), fs).width));
   const x1 = t.x * style.bondLength;
   const y1 = t.y * style.bondLength;
   return { x1, y1, x2: x1 + w, y2: y1 + lines.length * fs * TEXT_LINE };
@@ -1181,14 +1187,70 @@ export function textBoxSvg(t: TextBox, style: DrawingStyle, color = '#000'): str
     .split('\n')
     .map((line, i) => {
       if (!line) return '';
-      const g = layoutSegs(markupSegs(line), fs);
+      const g = layoutSegs(textSegs(line), fs);
       return `<text x="${fmt(x)}" y="${fmt(y + fs * (i * TEXT_LINE + 0.95))}" font-size="${fmt(fs)}" font-family="${style.fontFamily}" fill="${color}" xml:space="preserve">${segTspans(g.runs, fs)}</text>`;
     })
     .join('');
 }
 
 function drawBracket(ctx: Ctx, b: Bracket): void {
-  ctx.out.push(bracketSvg(b, ctx.o.style));
+  ctx.out.push(bracketSvg(b, ctx.o.style, '#000', ctx.mol));
+}
+
+/**
+ * Extent of each atom's drawn label (symbol, H, counts) in model units, for fitting brackets
+ * around labelled atoms. Atoms without a label are left out.
+ */
+export function labelExtents(mol: Molecule, style: DrawingStyle): Map<number, { x1: number; y1: number; x2: number; y2: number }> {
+  cur = style;
+  const k = style.bondLength;
+  const boxes = new Map<number, LabelBox | null>();
+  for (const a of mol.atoms.values()) boxes.set(a.id, labelBox(mol, a, style));
+  const ctx: Ctx = { mol, o: { style, colors: 'mono', dativeArrows: true }, pos: (a) => ({ x: a.x * k, y: a.y * k }), boxes, out: [], rings: [], aroBonds: new Set(), ext: new Map() };
+  for (const a of mol.atoms.values()) if (boxes.get(a.id)) drawLabel(ctx, a);
+  const out = new Map<number, { x1: number; y1: number; x2: number; y2: number }>();
+  for (const [id, e] of ctx.ext!) out.set(id, { x1: e.x1 / k, y1: e.y1 / k, x2: e.x2 / k, y2: e.y2 / k });
+  return out;
+}
+
+/** Charge text such as "3+", "2−", "+" (IUPAC: number before the sign, no circle for ions). */
+export function ionChargeText(charge: number): string {
+  if (!charge) return '';
+  return (Math.abs(charge) > 1 ? String(Math.abs(charge)) : '') + (charge > 0 ? '+' : '−');
+}
+
+/**
+ * Net ionic charge of the atoms inside a square bracket (formal charges, drawn circled, stay
+ * on their atoms): [Co(NH3)6]3+ rather than Co3+ inside the bracket. 0 for other brackets.
+ */
+export function bracketIonCharge(mol: Molecule, b: Bracket): number {
+  if (b.kind !== 'square') return 0;
+  let q = 0;
+  for (const id of mol.atomsInBracket(b)) {
+    const a = mol.atom(id);
+    if (a.charge && chargeKind(mol, a) === 'ionic') q += a.charge;
+  }
+  return q;
+}
+
+/**
+ * Atoms whose charge the bracket shows: the ionic charges inside, when the bracket's
+ * superscript is automatic (empty) or the same charge typed by hand.
+ */
+export function bracketChargeAtoms(mol: Molecule, b: Bracket): number[] {
+  const q = bracketIonCharge(mol, b);
+  if (!q) return [];
+  if (b.sup && b.sup.replace(/-/g, '−').replace(/[\^{}]/g, '') !== ionChargeText(q)) return [];
+  return mol.atomsInBracket(b).filter((id) => {
+    const a = mol.atom(id);
+    return a.charge && chargeKind(mol, a) === 'ionic';
+  });
+}
+
+/** What the bracket writes at its top right: the typed superscript, or the complex's charge. */
+export function bracketSup(b: Bracket, mol?: Molecule): string | undefined {
+  if (b.sup) return b.sup;
+  return mol ? ionChargeText(bracketIonCharge(mol, b)) || undefined : undefined;
 }
 
 /**
@@ -1237,7 +1299,7 @@ export function bounds(mol: Molecule, style: DrawingStyle): { x: number; y: numb
   let maxY = -Infinity;
   for (const b of mol.brackets.values()) {
     const k = style.bondLength;
-    const textW = Math.max(b.sup?.length ?? 0, b.sub?.length ?? 0) * style.fontSize * 0.6;
+    const textW = Math.max(bracketSup(b, mol)?.length ?? 0, b.sub?.length ?? 0) * style.fontSize * 0.6;
     minX = Math.min(minX, b.x1 * k - style.lineWidth * 2);
     maxX = Math.max(maxX, b.x2 * k + textW + style.lineWidth * 3);
     minY = Math.min(minY, b.y1 * k - style.fontSize * 0.5);

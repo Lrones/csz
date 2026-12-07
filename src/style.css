@@ -1393,3 +1393,8 @@ section.collapsed > :not(h3) {
 /* Own colour schemes: small buttons next to the colour select. */
 .scheme-actions { display: inline-flex; gap: 2px; align-items: center; }
 .scheme-actions button { padding: 1px 6px; font-size: 0.85em; }
+
+/* Text box menu: format buttons and the Greek letter pad. */
+.text-format button { min-width: 2.2em; }
+.greek-pad { display: grid; grid-template-columns: repeat(10, 1fr); gap: 2px; margin: 4px 0; }
+.greek-pad button { padding: 2px 0; min-width: 0; font-size: 0.95em; }

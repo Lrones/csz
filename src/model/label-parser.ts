@@ -69,6 +69,48 @@ export function markupChars(label: string): Char[] | null {
   return out;
 }
 
+/** Greek letters and a few signs typed by name: \alpha -> α, \Delta -> Δ, \deg -> °. */
+export const TEXT_SYMBOLS: Record<string, string> = {
+  alpha: 'α', beta: 'β', gamma: 'γ', delta: 'δ', epsilon: 'ε', zeta: 'ζ', eta: 'η', theta: 'θ', iota: 'ι', kappa: 'κ',
+  lambda: 'λ', mu: 'μ', nu: 'ν', xi: 'ξ', omicron: 'ο', pi: 'π', rho: 'ρ', sigma: 'σ', tau: 'τ', upsilon: 'υ',
+  phi: 'φ', chi: 'χ', psi: 'ψ', omega: 'ω',
+  Alpha: 'Α', Beta: 'Β', Gamma: 'Γ', Delta: 'Δ', Epsilon: 'Ε', Zeta: 'Ζ', Eta: 'Η', Theta: 'Θ', Iota: 'Ι', Kappa: 'Κ',
+  Lambda: 'Λ', Mu: 'Μ', Nu: 'Ν', Xi: 'Ξ', Omicron: 'Ο', Pi: 'Π', Rho: 'Ρ', Sigma: 'Σ', Tau: 'Τ', Upsilon: 'Υ',
+  Phi: 'Φ', Chi: 'Χ', Psi: 'Ψ', Omega: 'Ω',
+  deg: '°', pm: '±', times: '×', ddagger: '‡', dagger: '†', to: '→', eq: '⇌', hbar: 'ℏ', approx: '≈', le: '≤', ge: '≥',
+};
+
+/** Replaces \name by its symbol (letters only, longest name; unknown names stay as typed). */
+export function expandSymbols(text: string): string {
+  return text.replace(/\\([A-Za-z]+)/g, (m, name: string) => {
+    for (let n = name.length; n > 0; n--) {
+      const sym = TEXT_SYMBOLS[name.slice(0, n)];
+      if (sym) return sym + name.slice(n);
+    }
+    return m;
+  });
+}
+
+/**
+ * Display segments of one line of a free text box: \name symbols, *italic* (cis, n-Bu, J), and
+ * the sub- and superscript markup _x, _{..}, ^x, ^{..}. A lone * stays a star (π*, C*).
+ * Italic applies to normal-level text.
+ */
+export function textSegs(line: string): Seg[] {
+  const text = expandSymbols(line);
+  const out: Seg[] = [];
+  // Split into italic and upright parts: *...* with something inside that does not start with a space.
+  const re = /\*([^*\s][^*]*)\*/g;
+  let last = 0;
+  for (let m = re.exec(text); m; m = re.exec(text)) {
+    if (m.index > last) out.push(...markupSegs(text.slice(last, m.index)));
+    out.push(...markupSegs(m[1]).map((sg) => (sg.kind === 'normal' ? { ...sg, kind: 'italic' as const } : sg)));
+    last = m.index + m[0].length;
+  }
+  if (last < text.length) out.push(...markupSegs(text.slice(last)));
+  return merge(out);
+}
+
 /** Display segments of free text with markup (plain digits stay as typed). */
 export function markupSegs(label: string): Seg[] {
   const chars = markupChars(label) ?? [...label].map((ch) => ({ ch, kind: 'normal' as const }));

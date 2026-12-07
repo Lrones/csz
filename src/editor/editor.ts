@@ -20,6 +20,8 @@ function esc(s: string): string {
 /** Black or nearly black: colouring a bond in it changes nothing. */
 /** Default highlighter colour of a bond (a light yellow marker). */
 const BOND_HIGHLIGHT = '#fff59d';
+/** Characters offered in the text box menu: Greek letters used in chemistry and common signs. */
+const TEXT_PAD = [...'αβγδεηθκλμνπρστφχψω', ...'ΔΣΩΦΨ', '°', '±', '‡', '→', '⇌', '≈', '·'];
 /** Preset ring fills: light pastels that keep bonds and labels readable (black text on them has contrast > 10:1). */
 const RING_FILLS = ['#dbeafe', '#dcfce7', '#fef3c7', '#fde2e4', '#ede9fe', '#e5e7eb'];
 
@@ -47,7 +49,7 @@ function coloringButtons(current: BondColoring, col: string, el: string): string
   ];
   return items.map(([k, icon, t]) => `<button data-col="${k}" class="icon-only${k === current ? ' active' : ''}" title="${esc(t)}" aria-label="${esc(t)}">${icon}</button>`).join('');
 }
-import { aromaticRings, bounds, bracketSvg, doubleBondPlacement, hasLabel, partialPosition, renderBody, ringCircleOverride, textBoxExtent } from '../render/render';
+import { aromaticRings, bounds, bracketSvg, doubleBondPlacement, hasLabel, labelExtents, partialPosition, renderBody, ringCircleOverride, textBoxExtent } from '../render/render';
 import { normalizeStyle, styleById, type DrawingStyle } from '../render/style';
 import { makeDraggable } from './draggable';
 import { eraseAlong, eraseAt, removeBondTidy } from './erase';
@@ -1157,15 +1159,16 @@ export class Editor {
   /** Rectangle around atoms with room for their labels. */
   private enclosing(ids: number[]): [number, number, number, number] {
     let [x1, y1, x2, y2] = [Infinity, Infinity, -Infinity, -Infinity];
+    // Labels (H3N, PPh3...) by their drawn extent, bare vertices with a small margin.
+    const ext = labelExtents(this.mol, this.style);
+    const gap = 0.2;
     for (const id of ids) {
       const at = this.mol.atom(id);
-      const lab = hasLabel(this.mol, at);
-      const px = lab ? 0.6 : 0.35;
-      const py = lab ? 0.5 : 0.35;
-      x1 = Math.min(x1, at.x - px);
-      x2 = Math.max(x2, at.x + px);
-      y1 = Math.min(y1, at.y - py);
-      y2 = Math.max(y2, at.y + py);
+      const e = ext.get(id) ?? { x1: at.x - 0.15, x2: at.x + 0.15, y1: at.y - 0.15, y2: at.y + 0.15 };
+      x1 = Math.min(x1, e.x1 - gap);
+      x2 = Math.max(x2, e.x2 + gap);
+      y1 = Math.min(y1, e.y1 - gap);
+      y2 = Math.max(y2, e.y2 + gap);
     }
     return [x1, y1, x2, y2];
   }
@@ -1299,9 +1302,30 @@ export class Editor {
     const before = t.text;
     this.menu.innerHTML = `
       <div class="row"><span>Text</span></div>
-      <textarea data-f="text" rows="3" cols="28" placeholder="Text · _2 subscript, ^+ superscript, _{12} ^{2+}" title="Free text. Markup: _x or _{..} subscript, ^x or ^{..} superscript. Ctrl+Enter or Esc: done">${esc(t.text)}</textarea>
+      <div class="row text-format"><button data-wrap="_" title="Subscript (selection or next character): _{..}">x<sub>2</sub></button><button data-wrap="^" title="Superscript: ^{..}">x<sup>2</sup></button><button data-wrap="*" title="Italic: *..*"><i>I</i></button></div>
+      <div class="greek-pad">${TEXT_PAD.map((c) => `<button data-ins="${c}" title="Insert ${c}">${c}</button>`).join('')}</div>
+      <textarea data-f="text" rows="3" cols="28" placeholder="Text · _2 subscript, ^+ superscript, *italic*, \\alpha → α" title="Free text. Markup: _x or _{..} subscript, ^x or ^{..} superscript, *..* italic, \\alpha \\Delta \\deg … for Greek letters and signs. Ctrl+Enter or Esc: done">${esc(t.text)}</textarea>
       <div class="row"><button data-done>Done</button>${isNew ? '' : '<button data-del>Delete text</button>'}</div>`;
     const area = this.menu.querySelector('textarea')!;
+    // Insert a character or wrap the selection in markup, keeping the caret in the text.
+    const edit = (before: string, after: string) => {
+      const [s0, s1] = [area.selectionStart, area.selectionEnd];
+      const sel = area.value.slice(s0, s1);
+      area.value = area.value.slice(0, s0) + before + sel + after + area.value.slice(s1);
+      const caret = s0 + before.length + sel.length + (sel ? after.length : 0);
+      area.focus();
+      area.setSelectionRange(caret, caret);
+      t.text = area.value;
+      this.render();
+    };
+    this.menu.querySelectorAll<HTMLButtonElement>('[data-ins]').forEach((btn) => btn.addEventListener('click', () => edit(btn.dataset.ins!, '')));
+    this.menu.querySelectorAll<HTMLButtonElement>('[data-wrap]').forEach((btn) =>
+      btn.addEventListener('click', () => {
+        const w = btn.dataset.wrap!;
+        if (w === '*') edit('*', '*');
+        else edit(`${w}{`, '}');
+      }),
+    );
     area.addEventListener('input', () => {
       t.text = area.value;
       this.render();
@@ -2098,7 +2122,14 @@ export class Editor {
     const auto = chargeKind(this.mol, { ...a, chargeKind: undefined });
     const opt = (v: string, label: string, title: string) =>
       `<button data-ck="${v}" class="${(a.chargeKind ?? '') === v ? 'active' : ''}" title="${title}">${label}</button>`;
-    return `<div class="row"><span>Charge type</span>${opt('', `auto: ${auto}`, 'Formal charge (circled) in a neutral bonded structure, ionic charge (plain) otherwise')}${opt('formal', 'formal', 'Formal charge: drawn circled (⊕ ⊖)')}${opt('ionic', 'ionic', 'Ionic charge: drawn plain (+ −)')}</div>`;
+    // A charged complex ion (more than one atom, ionic charge) not yet in square brackets:
+    // offer to write its charge outside the brackets, as IUPAC recommends: [Co(NH3)6]3+.
+    const group = this.connected(a.id);
+    const inBracket = [...this.mol.brackets.values()].some((b) => b.kind === 'square' && this.mol.atomsInBracket(b).includes(a.id));
+    const offer = chargeKind(this.mol, a) === 'ionic' && group.length > 1 && !inBracket;
+    return `<div class="row"><span>Charge type</span>${opt('', `auto: ${auto}`, 'Formal charge (circled) in a neutral bonded structure, ionic charge (plain) otherwise')}${opt('formal', 'formal', 'Formal charge: drawn circled (⊕ ⊖)')}${opt('ionic', 'ionic', 'Ionic charge: drawn plain (+ −)')}</div>${
+      offer ? `<div class="row"><span></span><button data-ion-bracket title="Put the complex ion in square brackets with its total charge at the top right">[ ]${'<sup>±</sup>'} charge outside brackets</button></div>` : ''
+    }`;
   }
 
 
@@ -2237,6 +2268,12 @@ export class Editor {
         this.atomMenu(id);
       }),
     );
+    this.menu.querySelector('[data-ion-bracket]')?.addEventListener('click', () => {
+      const rect = this.enclosing(this.connected(id));
+      if (rect) this.mol.addBracket('square', ...rect);
+      this.commit();
+      this.closeMenu();
+    });
     this.menu.querySelectorAll<HTMLButtonElement>('[data-ck]').forEach((btn) =>
       btn.addEventListener('click', () => {
         a.chargeKind = (btn.dataset.ck || undefined) as Atom['chargeKind'];

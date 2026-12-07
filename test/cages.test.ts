@@ -61,7 +61,7 @@ describe('cages and bridged bicycles from SMILES', () => {
 
 describe('camphor', () => {
   it('draws the substituted one-atom bridge on top with nothing crossing', async () => {
-    const m = await smilesToMolecule('CC1(C)C2CCC1(C)C(=O)C2');
+    const m = (await smilesToMolecule('CC1(C)C2CCC1(C)C(=O)C2'))!;
     const bridge = [...m.atoms.values()].find((a) => a.el === 'C' && m.neighbors(a.id).length === 4 && m.neighbors(a.id).filter((n) => m.neighbors(n.id).length === 1).length === 2)!;
     // Highest ring atom, its two methyls above it.
     for (const n of m.neighbors(bridge.id)) expect(n.y).toBeGreaterThanOrEqual(bridge.y - 1e-6 - (m.neighbors(n.id).length === 1 ? 2 : 0));

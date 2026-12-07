@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyStroke, addRing, freeDirection } from '../src/editor/sketch';
+import { applyBondTool, applyStroke, addRing, combineDativeWedge, freeDirection } from '../src/editor/sketch';
 import { Molecule, dist, type Point } from '../src/model/molecule';
 
 /** Densely sampled polyline with a little hand jitter. */
@@ -202,5 +202,23 @@ describe('long strokes that bend', () => {
     // And the chain ends near the end of the stroke.
     const last = m.atom(ids[ids.length - 1]);
     expect(Math.hypot(last.x - 7, last.y - 2)).toBeLessThan(1);
+  });
+});
+
+describe('wedge-shaped dative bonds', () => {
+  it('wedge on a dative bond keeps it dative; dative on a wedge points to its narrow end', () => {
+    const m = new Molecule();
+    const n = m.addAtom('N', 0, 0);
+    const pt = m.addAtom('Pt', 1, 0);
+    const b = m.addBond(n.id, pt.id);
+    applyBondTool(b, 'dative');
+    expect(combineDativeWedge(b, 'wedge')).toBe(true);
+    expect([b.kind, b.stereo, b.a, b.b]).toEqual(['dative', 'wedge', n.id, pt.id]);
+    const c = m.addBond(m.addAtom('Pt', 3, 0).id, m.addAtom('P', 4, 0).id);
+    applyBondTool(c, 'hash');
+    expect(combineDativeWedge(c, 'dative')).toBe(true);
+    // The hash's narrow end (the Pt, atom a before) is now the acceptor.
+    expect([c.kind, c.stereo, m.atom(c.b).el]).toEqual(['dative', 'hash', 'Pt']);
+    expect(combineDativeWedge(c, 'double')).toBe(false);
   });
 });

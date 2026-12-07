@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Molecule } from '../src/model/molecule';
-import { hSide, hydrogenPosition, labelBox, renderBody } from '../src/render/render';
+import { hSide, hydrogenPosition, labelBox, labelPartPositions, renderBody } from '../src/render/render';
 import { STYLES } from '../src/render/style';
 import { parseCsz, serializeCsz } from '../src/io/csz';
 
@@ -21,8 +21,9 @@ describe('H of a label placed by hand', () => {
   it('puts the H on the chosen side', () => {
     const { m, n } = amine();
     const a = m.atom(n);
+    const angle = { left: 180, right: 0, up: -90, down: 90 } as const;
     for (const side of ['left', 'right', 'up', 'down'] as const) {
-      a.hPos = side;
+      a.hAngle = angle[side];
       expect(hSide(m, a)).toBe(side);
       const q = hydrogenPosition(m, a, style)!;
       if (side === 'left') expect(q.x).toBeLessThan(a.x);
@@ -34,7 +35,7 @@ describe('H of a label placed by hand', () => {
 
   it('keeps bonds clear of an H put where a bond comes in', () => {
     const { m, n } = amine();
-    m.atom(n).hPos = 'left';
+    m.atom(n).hAngle = 180;
     expect(labelBox(m, m.atom(n), style)!.extras?.length).toBe(1);
     expect(renderBody(m, { style, colors: 'mono', dativeArrows: true })).toContain('>H<');
   });
@@ -42,7 +43,7 @@ describe('H of a label placed by hand', () => {
   it('writes H in front of the mass number when H is on the left (H¹⁵N)', () => {
     const { m, n } = amine();
     const a = m.atom(n);
-    a.hPos = 'left';
+    a.hAngle = 180;
     const plain = hydrogenPosition(m, a, style)!;
     a.isotope = 15;
     expect(hydrogenPosition(m, a, style)!.x).toBeLessThan(plain.x);
@@ -58,7 +59,25 @@ describe('H of a label placed by hand', () => {
 
   it('keeps the side in .csz files', () => {
     const { m, n } = amine();
-    m.atom(n).hPos = 'down';
-    expect(parseCsz(serializeCsz(m)).molecule.atom(n).hPos).toBe('down');
+    Object.assign(m.atom(n), { hAngle: 90, chargeAngle: 30, isoAngle: -120, charge: 1, isotope: 15 });
+    const back = parseCsz(serializeCsz(m)).molecule.atom(n);
+    expect([back.hAngle, back.chargeAngle, back.isoAngle]).toEqual([90, 30, -120]);
+  });
+
+  it('puts H, charge and mass number at any angle, clear of the symbol', () => {
+    const { m, n } = amine();
+    const a = m.atom(n);
+    Object.assign(a, { charge: 1, isotope: 15 });
+    for (const deg of [45, 135, -30, -150]) {
+      Object.assign(a, { hAngle: deg, chargeAngle: deg + 90, isoAngle: deg - 90 });
+      for (const q of labelPartPositions(m, a, style)) {
+        const want = ({ H: deg, charge: deg + 90, iso: deg - 90 } as const)[q.part];
+        const got = (Math.atan2(q.y - a.y, q.x - a.x) * 180) / Math.PI;
+        expect(Math.abs(((got - want + 540) % 360) - 180)).toBeLessThan(1);
+        // Outside the symbol: farther than half a font size.
+        expect(Math.hypot(q.x - a.x, q.y - a.y) * style.bondLength).toBeGreaterThan(style.fontSize * 0.5);
+      }
+    }
+    expect(renderBody(m, { style, colors: 'mono', dativeArrows: true })).toContain('>15<');
   });
 });

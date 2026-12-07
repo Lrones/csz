@@ -216,7 +216,9 @@ export function applyCollapse(mol: Molecule, plan: CollapsePlan): void {
   head.isotope = undefined;
   head.hCount = undefined;
   head.showLabel = undefined;
-  head.hPos = undefined;
+  head.hAngle = undefined;
+  head.chargeAngle = undefined;
+  head.isoAngle = undefined;
   head.collapsed = stored;
 }
 

@@ -110,7 +110,7 @@ export function labelBox(mol: Molecule, atom: Atom, style: DrawingStyle): LabelB
   if (atom.charge && !chargeAtBracket(mol, atom)) extras.push(chargeSpot(mol, atom, style).box);
   if (atom.isotope) extras.push(isotopeBox(atom, style));
   // An H put on a side by hand may sit where a bond comes in: the bond stops short of it.
-  const hp = atom.hPos ? hydrogenPosition(mol, atom, style) : null;
+  const hp = atom.hAngle !== undefined ? hydrogenPosition(mol, atom, style) : null;
   if (hp) {
     const h = labelHydrogens(mol, atom);
     const hW = textWidth('H', fs) + (h > 1 ? textWidth(String(h), subOf(fs)) : 0);
@@ -153,6 +153,63 @@ function labelSpan(mol: Molecule, atom: Atom, style: DrawingStyle): { left: numb
 }
 
 /** Box of the mass number (upper left of the symbol, IUPAC), in pt relative to the atom. */
+/** Parts of an atom label that can be moved round the symbol by hand. */
+export type LabelPart = 'H' | 'charge' | 'iso';
+
+/** The atom field that stores a part's hand-set angle. */
+export const PART_ANGLE = { H: 'hAngle', charge: 'chargeAngle', iso: 'isoAngle' } as const;
+
+/**
+ * Centres (model units) of the movable parts of an atom's label: its H, charge and mass number.
+ * Only parts that are drawn beside a symbol are listed.
+ */
+export function labelPartPositions(mol: Molecule, atom: Atom, style: DrawingStyle): { part: LabelPart; x: number; y: number }[] {
+  cur = style;
+  if (!hasLabel(mol, atom) || groupLabel(mol, atom, style)) return [];
+  const k = style.bondLength;
+  const out: { part: LabelPart; x: number; y: number }[] = [];
+  const h = hydrogenPosition(mol, atom, style);
+  if (h) out.push({ part: 'H', ...h });
+  const at = (part: LabelPart, r: Rect) => out.push({ part, x: atom.x + (r.x1 + r.x2) / 2 / k, y: atom.y + (r.y1 + r.y2) / 2 / k });
+  if (atom.charge && !chargeAtBracket(mol, atom)) at('charge', chargeSpot(mol, atom, style).box);
+  if (atom.isotope) at('iso', isotopeBox(atom, style));
+  return out;
+}
+
+/** The four sides of a symbol as angles in degrees. */
+const SIDES = { right: 0, down: 90, left: 180, up: -90 } as const;
+
+/** A hand-set angle that lies on one of the four sides (then the usual layout is used). */
+function cardinal(deg: number): 'left' | 'right' | 'up' | 'down' | null {
+  const d = ((((deg + 180) % 360) + 360) % 360) - 180;
+  for (const [k, v] of Object.entries(SIDES)) if (Math.abs(Math.atan2(Math.sin(((d - v) * Math.PI) / 180), Math.cos(((d - v) * Math.PI) / 180))) < 0.01) return k as 'left';
+  return null;
+}
+
+/** H put at a free angle (not one of the four sides): the angle in radians, else null. */
+function freeHAngle(atom: Atom): number | null {
+  return atom.hAngle !== undefined && !cardinal(atom.hAngle) ? (atom.hAngle * Math.PI) / 180 : null;
+}
+
+/**
+ * Distance from the symbol's centre to the centre of a box of half size (w2, h2) placed in
+ * direction `a` so that it just clears the symbol's box (half size hw, hh) with a small gap.
+ */
+function rayOut(hw: number, hh: number, w2: number, h2: number, a: number, gap: number): number {
+  const c = Math.abs(Math.cos(a));
+  const s = Math.abs(Math.sin(a));
+  const t = (w: number, h: number) => Math.min(c > 1e-9 ? w / c : Infinity, s > 1e-9 ? h / s : Infinity);
+  return t(hw, hh) + t(w2, h2) + gap;
+}
+
+/** Box of a piece of text of width w and height h set at angle a (radians) round the symbol. */
+function boxAround(atom: Atom, fs: number, w: number, h: number, a: number): Rect {
+  const r = rayOut(textWidth(atom.el, fs) / 2, capHalf(fs), w / 2, h / 2, a, fs * 0.06);
+  const cx = Math.cos(a) * r;
+  const cy = Math.sin(a) * r;
+  return { x1: cx - w / 2, y1: cy - h / 2, x2: cx + w / 2, y2: cy + h / 2 };
+}
+
 /** Width the mass number takes in front of the symbol, with its small gap. */
 function isotopeWidth(atom: Atom, fs: number): number {
   return textWidth(String(atom.isotope), subOf(fs)) + fs * 0.03;
@@ -171,6 +228,11 @@ export function hydrogenPosition(mol: Molecule, atom: Atom, style: DrawingStyle)
   const k = style.bondLength;
   const elW = textWidth(atom.el, fs);
   const hW = textWidth('H', fs) + (h > 1 ? textWidth(String(h), subOf(fs)) : 0);
+  const free = freeHAngle(atom);
+  if (free !== null) {
+    const b = boxAround(atom, fs, hW, fs * 0.72, free);
+    return { x: atom.x + (b.x1 + b.x2) / 2 / k, y: atom.y + (b.y1 + b.y2) / 2 / k };
+  }
   const side = hSide(mol, atom);
   const isoW = side === 'left' && atom.isotope ? isotopeWidth(atom, fs) : 0;
   const dx = side === 'left' ? -(elW / 2 + isoW + hW / 2) : side === 'right' ? elW / 2 + hW / 2 : 0;
@@ -181,6 +243,11 @@ export function hydrogenPosition(mol: Molecule, atom: Atom, style: DrawingStyle)
 function isotopeBox(atom: Atom, style: DrawingStyle): Rect {
   const fs = style.fontSize;
   const sub = subOf(fs);
+  if (atom.isoAngle !== undefined) {
+    const w = textWidth(String(atom.isotope), sub);
+    const h = sub * capHeight(style.fontFamily);
+    return boxAround(atom, fs, w, h, (atom.isoAngle * Math.PI) / 180);
+  }
   const x2 = -textWidth(atom.el, fs) / 2 - fs * 0.03;
   const base = capHalf(fs) - fs * 0.45;
   return { x1: x2 - textWidth(String(atom.isotope), sub), y1: base - sub * capHeight(style.fontFamily), x2, y2: base };
@@ -252,6 +319,12 @@ export function chargeSpot(mol: Molecule, atom: Atom, style: DrawingStyle): { x:
       const c = mol.centroid(ring);
       targets.push({ x: (c.x - atom.x) * k, y: (c.y - atom.y) * k });
     }
+  }
+  if (atom.chargeAngle !== undefined) {
+    // Put by hand: anywhere round the symbol.
+    const a = (atom.chargeAngle * Math.PI) / 180;
+    const box = boxAround(atom, fs, w, capSub, a);
+    return { x: box.x1, baseline: box.y2, anchor: 'start', angle: a, box };
   }
   const iso = atom.isotope ? isotopeBox(atom, style) : null;
   const pad = style.margin;
@@ -1026,7 +1099,10 @@ function drawValenceWarning(ctx: Ctx, atom: Atom): void {
  * the bonds point right); when bonds leave on both sides, above or below, whichever is freer.
  */
 export function hSide(mol: Molecule, atom: Atom): 'left' | 'right' | 'up' | 'down' {
-  if (atom.hPos) return atom.hPos;
+  if (atom.hAngle !== undefined) {
+    // A free angle counts as above or below for the rest of the layout (H takes no width beside the symbol).
+    return cardinal(atom.hAngle) ?? (Math.sin((atom.hAngle * Math.PI) / 180) >= 0 ? 'down' : 'up');
+  }
   const neighbors = mol.neighbors(atom.id);
   if (neighbors.length === 0 && mol.hapticsOf(atom.id).length === 0) {
     return ['O', 'S', 'Se', 'Te', 'F', 'Cl', 'Br', 'I'].includes(atom.el) ? 'left' : 'right';
@@ -1081,7 +1157,13 @@ function drawLabel(ctx: Ctx, atom: Atom): void {
     const hCol = atom.colorH ? col : '#000';
     const hText = `<tspan>H</tspan>${h > 1 ? `<tspan font-size="${fmt(sub)}" dy="${fmt(fs * 0.22)}">${h}</tspan>` : ''}`;
     const hW = textWidth('H', fs) + (h > 1 ? textWidth(String(h), sub) : 0);
-    if (side === 'up' || side === 'down') {
+    const free = freeHAngle(atom);
+    if (free !== null) {
+      // Put by hand at any angle round the symbol.
+      const q = hydrogenPosition(mol, atom, s)!;
+      const k = s.bondLength;
+      parts.push(`<text x="${fmt(q.x * k - hW / 2)}" y="${fmt(q.y * k + capHalf(fs))}" font-size="${fmt(fs)}" ${font} fill="${hCol}">${hText}</text>`);
+    } else if (side === 'up' || side === 'down') {
       // Bonds on both sides: H above or below the symbol, centred.
       const y = base + (side === 'up' ? -1 : 1) * fs * 0.95;
       parts.push(`<text x="${fmt(p.x - textWidth('H', fs) / 2)}" y="${fmt(y)}" font-size="${fmt(fs)}" ${font} fill="${hCol}">${hText}</text>`);
@@ -1095,17 +1177,19 @@ function drawLabel(ctx: Ctx, atom: Atom): void {
       right += hW;
     }
   }
-  const sup = (txt: string, x: number, anchor: 'start' | 'end') =>
-    `<text x="${fmt(x)}" y="${fmt(base - fs * 0.45)}" text-anchor="${anchor}" font-size="${fmt(sub)}" ${font} fill="${col}">${esc(txt)}</text>`;
   if (atom.charge && !ctx.chargeOutside?.has(atom.id)) {
     // Upper right of the symbol (after H when H is on the right), or the first free corner.
     const c = chargeSpot(mol, atom, s);
     parts.push(`<text x="${fmt(p.x + c.x)}" y="${fmt(p.y + c.baseline)}" text-anchor="${c.anchor}" font-size="${fmt(sub)}" ${font} fill="${col}">${esc(chargeText(mol, atom))}</text>`);
   }
-  if (atom.isotope) parts.push(sup(String(atom.isotope), p.x - elW / 2 - fs * 0.03, 'end'));
+  if (atom.isotope) {
+    const b = isotopeBox(atom, s);
+    parts.push(`<text x="${fmt(p.x + b.x2)}" y="${fmt(p.y + b.y2)}" text-anchor="end" font-size="${fmt(sub)}" ${font} fill="${col}">${esc(String(atom.isotope))}</text>`);
+  }
   // Extent of the symbol and the H beside it (charges and isotopes stay outside a highlight).
-  const vUp = side === 'up' && h > 0 ? fs * 0.95 : 0;
-  const vDown = side === 'down' && h > 0 ? fs * 0.95 : 0;
+  const freeH = freeHAngle(atom) !== null;
+  const vUp = side === 'up' && h > 0 && !freeH ? fs * 0.95 : 0;
+  const vDown = side === 'down' && h > 0 && !freeH ? fs * 0.95 : 0;
   const headW = /[_^]/.test(atom.el) ? layoutSegs(markupSegs(atom.el), fs).width : elW;
   ctx.ext?.set(atom.id, {
     x1: left,
@@ -1167,7 +1251,7 @@ function drawElectrons(ctx: Ctx, atom: Atom): void {
     taken.push(Math.atan2(c.y - atom.y, c.x - atom.x));
   }
   if (labelled && labelHydrogens(mol, atom) > 0) {
-    taken.push({ right: 0, left: Math.PI, up: -Math.PI / 2, down: Math.PI / 2 }[hSide(mol, atom)]);
+    taken.push(freeHAngle(atom) ?? { right: 0, left: Math.PI, up: -Math.PI / 2, down: Math.PI / 2 }[hSide(mol, atom)]);
   }
   // The charge sits upper right or at a free corner; with no bonds the even layout already leaves that free.
   if (atom.charge && taken.length) taken.push(labelled ? chargeSpot(mol, atom, s).angle : -Math.PI / 4);
@@ -1216,7 +1300,7 @@ export function freestAngle(mol: Molecule, atom: Atom, cip = false): number {
     busy.push(deg(c.x - atom.x, c.y - atom.y));
   }
   const labelled = hasLabel(mol, atom) && !groupLabelText(atom);
-  if (labelled && labelHydrogens(mol, atom) > 0) busy.push({ right: 0, left: 180, up: -90, down: 90 }[hSide(mol, atom)]);
+  if (labelled && labelHydrogens(mol, atom) > 0) busy.push(freeHAngle(atom) !== null ? atom.hAngle! : { right: 0, left: 180, up: -90, down: 90 }[hSide(mol, atom)]);
   if (atom.charge) busy.push(hasLabel(mol, atom) ? (chargeSpot(mol, atom, cur).angle * 180) / Math.PI : -30);
   if (atom.isotope) busy.push(-150);
   if (cip) {

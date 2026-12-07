@@ -54,7 +54,10 @@ function atomOut(a: Atom): Atom {
   if (a.lonePairs !== undefined) out.lonePairs = a.lonePairs;
   if (typeof a.showLabel === 'boolean' && a.el === 'C') out.showLabel = a.showLabel;
   if (a.hCount !== undefined) out.hCount = a.hCount;
-  if (a.hPos === 'left' || a.hPos === 'right' || a.hPos === 'up' || a.hPos === 'down') out.hPos = a.hPos;
+  for (const k of ['hAngle', 'chargeAngle', 'isoAngle'] as const) {
+    const v = a[k];
+    if (typeof v === 'number' && Number.isFinite(v)) out[k] = Math.round(v * 10) / 10;
+  }
   if (a.colorH) out.colorH = true;
   if (a.colorLabel && a.abbr !== undefined) out.colorLabel = true;
   if (a.abbr !== undefined && validCollapsed(a.collapsed)) {

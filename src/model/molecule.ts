@@ -46,8 +46,15 @@ export interface Atom {
   showLabel?: boolean;
   /** Explicit hydrogen count overriding the automatic one. */
   hCount?: number;
-  /** Side of the symbol the attached H is written on; unset = automatic (away from the bonds). */
-  hPos?: 'left' | 'right' | 'up' | 'down';
+  /**
+   * Direction of the attached H from the symbol in degrees (0 = right, 90 = below, 180 = left,
+   * −90 = above); unset = automatic (away from the bonds). Any angle is allowed.
+   */
+  hAngle?: number;
+  /** Direction of the charge from the symbol in degrees; unset = the freest corner. */
+  chargeAngle?: number;
+  /** Direction of the mass number from the symbol in degrees; unset = upper left (IUPAC). */
+  isoAngle?: number;
   /**
    * Group abbreviation (superatom) such as 'OMe' or 'Ph', see model/abbreviations.ts. `el` is then
    * the group's attachment atom; the rest of the group is implicit until expanded.

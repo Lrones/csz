@@ -200,6 +200,14 @@ export function chargeSpot(mol: Molecule, atom: Atom, style: DrawingStyle): { x:
     const c = mol.centroid(h.atoms);
     targets.push({ x: (c.x - atom.x) * k, y: (c.y - atom.y) * k });
   }
+  // Not inside a ring the atom belongs to (it would sit on the ring's bonds or aromatic circle).
+  if (mol.neighbors(atom.id).length >= 2) {
+    for (const ring of mol.rings()) {
+      if (!ring.includes(atom.id) || ring.length > 8) continue;
+      const c = mol.centroid(ring);
+      targets.push({ x: (c.x - atom.x) * k, y: (c.y - atom.y) * k });
+    }
+  }
   const iso = atom.isotope ? isotopeBox(atom, style) : null;
   const pad = style.margin;
   let best: { x: number; baseline: number; anchor: 'start' | 'end'; angle: number; box: Rect } | null = null;
@@ -354,10 +362,14 @@ function clipAt(p: Point, q: Point, box: LabelBox | null, center: Point = p): Po
   if (!box) return p;
   let r = clipAtSymbol(p, q, box, center);
   // Then past the charge or mass number, if the bond runs through one.
+  // A bond is never shortened by them to less than 40 % of its length (it would vanish).
+  const full = Math.hypot(q.x - p.x, q.y - p.y);
   for (const e of box.extras ?? []) {
     const rect = { x1: e.x1 + center.x, y1: e.y1 + center.y, x2: e.x2 + center.x, y2: e.y2 + center.y };
     const hit = segmentInRect(r, q, rect);
-    if (hit && hit[1] > 1e-9) r = hit[1] >= 1 ? q : { x: r.x + (q.x - r.x) * hit[1], y: r.y + (q.y - r.y) * hit[1] };
+    if (!hit || hit[1] <= 1e-9 || hit[1] >= 1) continue;
+    const next = { x: r.x + (q.x - r.x) * hit[1], y: r.y + (q.y - r.y) * hit[1] };
+    if (Math.hypot(q.x - next.x, q.y - next.y) >= 0.4 * full) r = next;
   }
   return r;
 }
@@ -925,6 +937,10 @@ export function hSide(mol: Molecule, atom: Atom): 'left' | 'right' | 'up' | 'dow
   const blocked = (dir: number) => clearance(dir) < (50 * Math.PI) / 180;
   const right = blocked(0);
   const left = blocked(Math.PI);
+  // The mass number is written upper left of the symbol: an H on the left would collide with it.
+  if (atom.isotope && implicitHydrogens(mol, atom) > 0 && (right || (neighbors.reduce((acc, n) => acc + (n.x - atom.x), 0) > 0.01))) {
+    return clearance(Math.PI / 2) >= clearance(-Math.PI / 2) ? 'down' : 'up';
+  }
   if (right && !left) return 'left';
   if (left && !right) return 'right';
   if (right && left && neighbors.length >= 2) return clearance(-Math.PI / 2) >= clearance(Math.PI / 2) ? 'up' : 'down';

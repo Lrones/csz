@@ -64,3 +64,22 @@ describe('ions from SMILES', () => {
     expect(m.atom(cl.id).y).toBeCloseTo(0);
   });
 });
+
+describe('mass numbers and hydrogens', () => {
+  it('writes the H above or below, not left, of an atom with a mass number', async () => {
+    const { hSide } = await import('../src/render/render');
+    const m = new Molecule();
+    const n = m.addAtom('N', 0, 0, { isotope: 15 });
+    m.addBond(n.id, m.addAtom('C', 0.87, -0.5).id, 1);
+    m.addBond(n.id, m.addAtom('C', 0.87, 0.5).id, 1);
+    expect(['up', 'down']).toContain(hSide(m, n));
+  });
+
+  it('keeps a charge out of the ring of a ring atom', () => {
+    const m = new Molecule();
+    const ids = [0, 1, 2, 3, 4, 5].map((i) => m.addAtom(i === 0 ? 'N' : 'C', Math.cos((i * Math.PI) / 3), Math.sin((i * Math.PI) / 3), i === 0 ? { charge: 1 } : {}).id);
+    ids.forEach((id, i) => m.addBond(id, ids[(i + 1) % 6], 1));
+    // N at the right of the ring: the charge must not point left (into the ring).
+    expect(Math.cos(chargeSpot(m, m.atom(ids[0]), style).angle)).toBeGreaterThan(0);
+  });
+});

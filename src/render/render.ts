@@ -1,7 +1,8 @@
+import { drawnMolecule } from '../model/charge-form';
 import { chargeKind, implicitHydrogens, isOverValent, lonePairCount } from '../model/chemistry';
-import { abbreviation, isParsed } from '../model/abbreviations';
+import { ABBREVIATIONS, abbreviation, isParsed } from '../model/abbreviations';
 import { markupSegs, textSegs, type Seg } from '../model/label-parser';
-import { elementColor, isMetal } from '../model/elements';
+import { elementColor, isElementSymbol, isMetal } from '../model/elements';
 import type { Atom, Bond, BondColoring, Bracket, Molecule, Point, TextBox } from '../model/molecule';
 import { capHeight, measureText, textHull } from './fonts';
 import { HAS_DRAWN_SIGN, outlineText } from './outline';
@@ -33,6 +34,8 @@ export interface RenderOptions {
    * ring atom. Unset (older files): a circle when aromatic circles are on, else charge-separated.
    */
   hapticStyle?: 'circle' | 'dashed' | 'ionic';
+  /** Internal: the molecule valence warnings are checked on when a drawn form is rendered. */
+  valenceOf?: Molecule;
   /** Lone pairs: not shown, as two dots (:) or as a bar (Lewis notation). Atoms can override. */
   lonePairs?: 'off' | 'dots' | 'bar';
   /** Padding around the drawing in pt for exports. */
@@ -97,7 +100,17 @@ export function labelBox(mol: Molecule, atom: Atom, style: DrawingStyle): LabelB
   const fs = style.fontSize;
   const group = groupLabel(mol, atom, style);
   // Bonds end at the character of the attachment atom.
-  if (group) return { hw: group.anchorW / 2 + style.margin, hh: capHalf(fs) + style.margin };
+  if (group) {
+    const placed = placedGroupUnits(mol, atom, style);
+    const m = style.margin;
+    const head = placed?.[0];
+    return {
+      hw: (head ? Math.min(group.anchorW, head.x2 - head.x1) : group.anchorW) / 2 + m,
+      hh: capHalf(fs) + m,
+      // Turned labels: bonds also stop short of the units set round the head.
+      extras: placed ? placed.slice(1).map((r) => ({ x1: r.x1 - m, y1: r.y1 - m, x2: r.x2 + m, y2: r.y2 + m })) : undefined,
+    };
+  }
   if (/[_^]/.test(atom.el)) return { hw: layoutSegs(markupSegs(atom.el), fs).width / 2 + style.margin, hh: capHalf(fs) + style.margin };
   const w = textWidth(atom.el, fs);
   // The symbol is centred on the atom, its cap height centred vertically (see drawLabel).
@@ -106,6 +119,15 @@ export function labelBox(mol: Molecule, atom: Atom, style: DrawingStyle): LabelB
   const extras: Rect[] = [];
   if (atom.charge && !chargeAtBracket(mol, atom)) extras.push(chargeSpot(mol, atom, style).box);
   if (atom.isotope) extras.push(isotopeBox(atom, style));
+  // An H put on a side by hand may sit where a bond comes in: the bond stops short of it.
+  const hp = atom.hAngle !== undefined ? hydrogenPosition(mol, atom, style) : null;
+  if (hp) {
+    const h = labelHydrogens(mol, atom);
+    const hW = textWidth('H', fs) + (h > 1 ? textWidth(String(h), subOf(fs)) : 0);
+    const cx = (hp.x - atom.x) * style.bondLength;
+    const cy = (hp.y - atom.y) * style.bondLength;
+    extras.push({ x1: cx - hW / 2, y1: cy - capHalf(fs), x2: cx + hW / 2, y2: cy + capHalf(fs) + (h > 1 ? fs * 0.22 : 0) });
+  }
   const m = style.margin;
   return {
     hw: w / 2 + m,
@@ -136,13 +158,161 @@ function labelSpan(mol: Molecule, atom: Atom, style: DrawingStyle): { left: numb
   const h = labelHydrogens(mol, atom);
   const side = hSide(mol, atom);
   const hW = h > 0 ? textWidth('H', fs) + (h > 1 ? textWidth(String(h), subOf(fs)) : 0) : 0;
-  return { left: -elW / 2 - (side === 'left' ? hW : 0), right: elW / 2 + (side === 'right' ? hW : 0), elW, side };
+  const isoW = side === 'left' && h > 0 && atom.isotope ? isotopeWidth(atom, fs) : 0;
+  return { left: -elW / 2 - (side === 'left' ? hW + isoW : 0), right: elW / 2 + (side === 'right' ? hW : 0), elW, side };
 }
 
 /** Box of the mass number (upper left of the symbol, IUPAC), in pt relative to the atom. */
+/** Parts of an atom label that can be moved round the symbol by hand. */
+export type LabelPart = 'H' | 'charge' | 'iso' | 'label';
+
+/** The atom field that stores a part's hand-set angle. */
+export const PART_ANGLE = { H: 'hAngle', charge: 'chargeAngle', iso: 'isoAngle', label: 'labelAngle' } as const;
+
+/**
+ * Centres (model units) of the movable parts of an atom's label: its H, charge and mass number.
+ * Only parts that are drawn beside a symbol are listed.
+ */
+export function labelPartPositions(mol: Molecule, atom: Atom, style: DrawingStyle): { part: LabelPart; x: number; y: number }[] {
+  cur = style;
+  const k = style.bondLength;
+  if (atom.abbr && groupLabel(mol, atom, style)) {
+    // The first unit after the head (O2 of CO2Et, Ph3 of PPh3), where it is drawn.
+    const turned = placedGroupUnits(mol, atom, style);
+    const placed = turned ?? placedGroupUnits(mol, { ...atom, labelAngle: bondsFromRight(mol, atom) ? 180 : 0 }, style);
+    const u = placed?.[1];
+    return u ? [{ part: 'label', x: atom.x + (u.x1 + u.x2) / 2 / k, y: atom.y + u.cy / k }] : [];
+  }
+  if (!hasLabel(mol, atom)) return [];
+  const out: { part: LabelPart; x: number; y: number }[] = [];
+  const h = hydrogenPosition(mol, atom, style);
+  if (h) out.push({ part: 'H', ...h });
+  const at = (part: LabelPart, r: Rect) => out.push({ part, x: atom.x + (r.x1 + r.x2) / 2 / k, y: atom.y + (r.y1 + r.y2) / 2 / k });
+  if (atom.charge && !chargeAtBracket(mol, atom)) at('charge', chargeSpot(mol, atom, style).box);
+  if (atom.isotope) at('iso', isotopeBox(atom, style));
+  return out;
+}
+
+/** The four sides of a symbol as angles in degrees. */
+const SIDES = { right: 0, down: 90, left: 180, up: -90 } as const;
+
+/** A hand-set angle that lies on one of the four sides (then the usual layout is used). */
+function cardinal(deg: number): 'left' | 'right' | 'up' | 'down' | null {
+  const d = ((((deg + 180) % 360) + 360) % 360) - 180;
+  for (const [k, v] of Object.entries(SIDES)) if (Math.abs(Math.atan2(Math.sin(((d - v) * Math.PI) / 180), Math.cos(((d - v) * Math.PI) / 180))) < 0.01) return k as 'left';
+  return null;
+}
+
+/** H put at a free angle (not one of the four sides): the angle in radians, else null. */
+function freeHAngle(atom: Atom): number | null {
+  return atom.hAngle !== undefined && !cardinal(atom.hAngle) ? (atom.hAngle * Math.PI) / 180 : null;
+}
+
+/** Shortest distance between two rectangles (0 when they overlap). */
+function rectGap(p: Rect, q: Rect): number {
+  const dx = Math.max(0, q.x1 - p.x2, p.x1 - q.x2);
+  const dy = Math.max(0, q.y1 - p.y2, p.y1 - q.y2);
+  return Math.hypot(dx, dy);
+}
+
+/**
+ * Moves a box (given relative to its reference point) out from `from` along direction a until
+ * it is exactly `gap` away from `fixed` at its nearest point: the same clearance in every
+ * direction, as bonds keep from labels. Returns the shift of the reference point.
+ */
+function clearAlong(fixed: Rect, box: Rect, from: Point, a: number, gap: number): Point {
+  const d = { x: Math.cos(a), y: Math.sin(a) };
+  const at = (r: number): Rect => ({ x1: from.x + d.x * r + box.x1, y1: from.y + d.y * r + box.y1, x2: from.x + d.x * r + box.x2, y2: from.y + d.y * r + box.y2 });
+  let lo = 0;
+  let hi = 1;
+  while (rectGap(fixed, at(hi)) < gap && hi < 1e4) hi *= 2;
+  for (let i = 0; i < 40; i++) {
+    const mid = (lo + hi) / 2;
+    if (rectGap(fixed, at(mid)) < gap) lo = mid;
+    else hi = mid;
+  }
+  return { x: from.x + d.x * hi, y: from.y + d.y * hi };
+}
+
+/** Clearance between a symbol and the parts set round it (H, charge, mass number, label units). */
+const partGap = (fs: number) => fs * 0.16;
+
+/**
+ * Ink box of laid-out runs (from the glyph outlines, without side bearings), relative to the
+ * left end of the text and the middle of the capitals. Spacing parts by their ink keeps the
+ * visible gap the same horizontally and vertically.
+ */
+function inkBox(runs: Run[], fs: number): Rect {
+  const base = capHalf(fs);
+  let x = 0;
+  let x1 = Infinity;
+  let x2 = -Infinity;
+  let y1 = Infinity;
+  let y2 = -Infinity;
+  for (const r of runs) {
+    const small = r.kind === 'sub' || r.kind === 'sup';
+    const size = small ? subOf(fs) : fs;
+    const dy = r.kind === 'sub' ? fs * 0.22 : r.kind === 'sup' ? -fs * 0.38 : 0;
+    for (const q of textHull(cur.fontFamily, r.text, r.kind === 'italic')) {
+      const px = x + q.x * size;
+      const py = base + dy + q.y * size;
+      x1 = Math.min(x1, px);
+      x2 = Math.max(x2, px);
+      y1 = Math.min(y1, py);
+      y2 = Math.max(y2, py);
+    }
+    x += r.width;
+  }
+  return Number.isFinite(x1) ? { x1, y1, x2, y2 } : { x1: 0, y1: -base, x2: x, y2: base };
+}
+
+/** Box of a piece of text of width w and height h set at angle a (radians) round the symbol. */
+function boxAround(atom: Atom, fs: number, w: number, h: number, a: number): Rect {
+  const w0 = textWidth(atom.el, fs);
+  const ink = inkBox([{ text: atom.el, kind: 'normal', width: w0 }], fs);
+  const sym = { x1: ink.x1 - w0 / 2, y1: ink.y1, x2: ink.x2 - w0 / 2, y2: ink.y2 };
+  const c = clearAlong(sym, { x1: -w / 2, y1: -h / 2, x2: w / 2, y2: h / 2 }, { x: 0, y: 0 }, a, partGap(fs));
+  return { x1: c.x - w / 2, y1: c.y - h / 2, x2: c.x + w / 2, y2: c.y + h / 2 };
+}
+
+/** Width the mass number takes in front of the symbol, with its small gap. */
+function isotopeWidth(atom: Atom, fs: number): number {
+  return textWidth(String(atom.isotope), subOf(fs)) + fs * 0.03;
+}
+
+/**
+ * Centre of the attached H (with its count) in model units, or null when the atom's label
+ * writes no H. The editor uses it to let the H be dragged round the symbol.
+ */
+export function hydrogenPosition(mol: Molecule, atom: Atom, style: DrawingStyle): Point | null {
+  cur = style;
+  if (!hasLabel(mol, atom) || groupLabel(mol, atom, style)) return null;
+  const h = labelHydrogens(mol, atom);
+  if (h <= 0) return null;
+  const fs = style.fontSize;
+  const k = style.bondLength;
+  const elW = textWidth(atom.el, fs);
+  const hW = textWidth('H', fs) + (h > 1 ? textWidth(String(h), subOf(fs)) : 0);
+  const free = freeHAngle(atom);
+  if (free !== null) {
+    const b = boxAround(atom, fs, hW, fs * 0.72, free);
+    return { x: atom.x + (b.x1 + b.x2) / 2 / k, y: atom.y + (b.y1 + b.y2) / 2 / k };
+  }
+  const side = hSide(mol, atom);
+  const isoW = side === 'left' && atom.isotope ? isotopeWidth(atom, fs) : 0;
+  const dx = side === 'left' ? -(elW / 2 + isoW + hW / 2) : side === 'right' ? elW / 2 + hW / 2 : 0;
+  const dy = side === 'up' ? -fs * 0.95 : side === 'down' ? fs * 0.95 : 0;
+  return { x: atom.x + dx / k, y: atom.y + dy / k };
+}
+
 function isotopeBox(atom: Atom, style: DrawingStyle): Rect {
   const fs = style.fontSize;
   const sub = subOf(fs);
+  if (atom.isoAngle !== undefined) {
+    const w = textWidth(String(atom.isotope), sub);
+    const h = sub * capHeight(style.fontFamily);
+    return boxAround(atom, fs, w, h, (atom.isoAngle * Math.PI) / 180);
+  }
   const x2 = -textWidth(atom.el, fs) / 2 - fs * 0.03;
   const base = capHalf(fs) - fs * 0.45;
   return { x1: x2 - textWidth(String(atom.isotope), sub), y1: base - sub * capHeight(style.fontFamily), x2, y2: base };
@@ -215,6 +385,12 @@ export function chargeSpot(mol: Molecule, atom: Atom, style: DrawingStyle): { x:
       targets.push({ x: (c.x - atom.x) * k, y: (c.y - atom.y) * k });
     }
   }
+  if (atom.chargeAngle !== undefined) {
+    // Put by hand: anywhere round the symbol.
+    const a = (atom.chargeAngle * Math.PI) / 180;
+    const box = boxAround(atom, fs, w, capSub, a);
+    return { x: box.x1, baseline: box.y2, anchor: 'start', angle: a, box };
+  }
   const iso = atom.isotope ? isotopeBox(atom, style) : null;
   const pad = style.margin;
   let best: { x: number; baseline: number; anchor: 'start' | 'end'; angle: number; box: Rect } | null = null;
@@ -276,6 +452,62 @@ interface Run {
   /** The symbol of the atom the bonds attach to. */
   anchor?: boolean;
   width: number;
+  /** Own colour of this piece (element colours of the other atoms in a label). */
+  fill?: string;
+}
+
+/** Group names inside labels (Ph, Et, tBu...): written in black, never read as elements. */
+const GROUP_NAMES = [...new Set(ABBREVIATIONS.map((a) => a.label).filter((l) => !/\d/.test(l)))].sort((a, b) => b.length - a.length);
+
+/**
+ * Splits the label runs so that every element symbol after the head gets its element colour
+ * (O and the count in CO2Et, Cl in CH2Cl); group names (Et, Ph, tBu) and H stay black.
+ */
+function colorRuns(runs: Run[], colors: 'mono' | 'jmol', colorH: boolean): Run[] {
+  const out: Run[] = [];
+  let last = '#000';
+  for (const r of runs) {
+    if (r.anchor) {
+      out.push(r);
+      last = '#000';
+      continue;
+    }
+    if (r.kind === 'sub') {
+      out.push({ ...r, fill: last !== '#000' ? last : undefined });
+      continue;
+    }
+    if (r.kind !== 'normal') {
+      out.push(r);
+      last = '#000';
+      continue;
+    }
+    let i = 0;
+    while (i < r.text.length) {
+      const rest = r.text.slice(i);
+      const grp = GROUP_NAMES.find((g) => rest.startsWith(g) && !/^[a-z]/.test(rest.slice(g.length)));
+      const two = rest.slice(0, 2);
+      const el = /^[A-Z][a-z]$/.test(two) && isElementSymbol(two) ? two : /^[A-Z]/.test(rest) && isElementSymbol(rest[0]) ? rest[0] : null;
+      let piece: string;
+      let fill: string | undefined;
+      if (grp && (!el || grp.length > el.length)) {
+        piece = grp;
+        last = '#000';
+      } else if (el) {
+        piece = el;
+        const c = el === 'H' && !colorH ? '#000000' : elementColor(el, colors);
+        fill = /^#0+$/.test(c) ? undefined : c;
+        last = fill ?? '#000';
+      } else {
+        piece = rest[0];
+        last = '#000';
+      }
+      const prev = out[out.length - 1];
+      if (prev && prev.kind === 'normal' && !prev.anchor && !prev.fill && !fill) prev.text += piece;
+      else out.push({ text: piece, kind: 'normal', width: 0, fill });
+      i += piece.length;
+    }
+  }
+  return out;
 }
 
 /** Layout of a group abbreviation label (OMe, MeO2C, tBu...) in pt, relative to the atom. */
@@ -314,6 +546,104 @@ function labelRuns(text: string, fs: number): Run[] {
 function bondsFromRight(mol: Molecule, atom: Atom): boolean {
   const neighbors = mol.neighbors(atom.id);
   return neighbors.length > 0 && neighbors.reduce((acc, n) => acc + (n.x - atom.x), 0) > 0.01;
+}
+
+/** One unit of a turned group label (head symbol, O2, Et, (tBu)2...) placed round the head, in pt relative to the atom. */
+export interface PlacedUnit {
+  runs: Run[];
+  /** Middle of the capital letters (the baseline is capHalf below). x1..y2: the ink box, with subscripts. */
+  cy: number;
+  /** Where the text starts (left end of its advance box) and its advance width. */
+  tx: number;
+  tw: number;
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  head?: boolean;
+}
+
+/**
+ * Units of a group label read from the head: a new unit starts at a capital letter, an italic
+ * prefix (tBu) or an opening parenthesis; counts and small letters stay with their unit. A name
+ * that the head belongs to (Ph, Me) stays one unit.
+ */
+function labelUnits(segs: Seg[]): Seg[][] {
+  const units: Seg[][] = [];
+  let depth = 0;
+  let headDone = false;
+  for (const sg of segs) {
+    for (const ch of sg.text) {
+      const start =
+        depth === 0 &&
+        headDone &&
+        sg.kind !== 'sub' &&
+        sg.kind !== 'sup' &&
+        // H stays with its atom (CH2, OH).
+        (/[A-GI-Z(]/.test(ch) || (sg.kind === 'italic' && units.at(-1)?.at(-1)?.kind !== 'italic'));
+      if (ch === '(') depth++;
+      if (ch === ')') depth--;
+      if (!units.length || start) units.push([]);
+      const u = units[units.length - 1];
+      const last = u[u.length - 1];
+      if (last && last.kind === sg.kind && !!last.anchor === !!sg.anchor) last.text += ch;
+      else u.push({ text: ch, kind: sg.kind, anchor: sg.anchor });
+      if (sg.anchor) headDone = true;
+    }
+  }
+  return units;
+}
+
+/**
+ * Units of a turned group label laid out round the head (see Atom.labelAngle / labelMode), or
+ * null when the label is written as usual.
+ */
+export function placedGroupUnits(_mol: Molecule, atom: Atom, style: DrawingStyle): PlacedUnit[] | null {
+  if (atom.labelAngle === undefined || !atom.abbr) return null;
+  const group = abbreviation(atom.abbr);
+  if (!group) return null;
+  cur = style;
+  const fs = style.fontSize;
+  let segs: Seg[];
+  if (isParsed(group)) segs = group.forward;
+  else {
+    const runs = labelRuns(group.label, fs).map((r) => ({ text: r.text, kind: r.kind }) as Seg);
+    const t = runs[0].text;
+    segs = [{ text: t[0], kind: runs[0].kind, anchor: true }, ...(t.length > 1 ? [{ text: t.slice(1), kind: runs[0].kind }] : []), ...runs.slice(1)];
+  }
+  const units = labelUnits(segs);
+  if (units.length < 2) return null;
+  const a = (atom.labelAngle * Math.PI) / 180;
+  const gap = partGap(fs);
+  const out: PlacedUnit[] = [];
+  const lay = (u: Seg[]) => layoutSegs(u, fs);
+  // Ink box of a unit, its text starting at x1, round the middle of its capitals.
+  const ink = (g: GroupLabel, x1: number): Rect => {
+    const b = inkBox(g.runs, fs);
+    return { x1: x1 + b.x1, x2: x1 + b.x2, y1: b.y1, y2: b.y2 };
+  };
+  // Head: its anchor symbol centred on the atom, the rest of the head unit (Ph's h) after it.
+  const head = lay(units[0]);
+  const hb = ink(head, head.startX);
+  out.push({ runs: head.runs, cy: 0, tx: head.startX, tw: head.width, ...hb, head: true });
+  const right = Math.cos(a) >= -1e-9;
+  for (let i = 1; i < units.length; i++) {
+    const g = lay(units[i]);
+    const prev = out[i - 1];
+    const box = ink(g, -g.width / 2);
+    let c: Point;
+    if (atom.labelMode === 'line' || i === 1) {
+      // Next unit along the ray from the head, the same clearance from the one before in
+      // every direction.
+      const from = { x: (prev.x1 + prev.x2) / 2, y: prev.cy };
+      c = clearAlong(prev, box, from, a, gap);
+    } else {
+      // Sideways: on the same line as the first unit, running right or left (normal spacing).
+      c = { x: right ? prev.tx + prev.tw + g.width / 2 : prev.tx - g.width / 2, y: prev.cy };
+    }
+    out.push({ runs: g.runs, cy: c.y, tx: c.x - g.width / 2, tw: g.width, x1: c.x + box.x1, x2: c.x + box.x2, y1: c.y + box.y1, y2: c.y + box.y2 });
+  }
+  return out;
 }
 
 export function groupLabel(mol: Molecule, atom: Atom, style: DrawingStyle): GroupLabel | null {
@@ -1179,7 +1509,7 @@ function segTspans(runs: Run[], fs: number, anchorFill?: string): string {
         shift ? `dy="${fmt(shift)}"` : '',
         r.kind === 'sub' || r.kind === 'sup' ? `font-size="${fmt(subOf(fs))}"` : '',
         r.kind === 'italic' ? 'font-style="italic"' : '',
-        anchorFill && r.anchor ? `fill="${anchorFill}"` : '',
+        anchorFill && r.anchor ? `fill="${anchorFill}"` : r.fill ? `fill="${r.fill}"` : '',
       ].filter(Boolean);
       return `<tspan${attrs.length ? ' ' + attrs.join(' ') : ''}>${esc(r.text)}</tspan>`;
     })
@@ -1192,7 +1522,28 @@ function drawGroupLabel(ctx: Ctx, atom: Atom, g: GroupLabel): void {
   const p = ctx.pos(atom);
   const col = color(ctx, atom);
   // Only the attachment atom carries the element colour (like the H of NH2); the rest is black.
-  const spans = [segTspans(g.runs, fs, /^#0+$/.test(col) ? undefined : col)];
+  const colorize = (r: Run[]) => (atom.colorLabel && ctx.o.colors === 'jmol' ? colorRuns(r, ctx.o.colors, !!atom.colorH) : r);
+  const placed = placedGroupUnits(ctx.mol, atom, s);
+  if (placed) {
+    // Turned label: each unit upright, set round the head.
+    const head = placed[0];
+    ctx.ext?.set(atom.id, {
+      x1: p.x + Math.min(...placed.map((u) => u.x1)),
+      x2: p.x + Math.max(...placed.map((u) => u.x2)),
+      y1: p.y + Math.min(...placed.map((u) => u.y1)) - fs * 0.1,
+      y2: p.y + Math.max(...placed.map((u) => u.y2)) + fs * 0.1,
+      head: { x1: p.x + head.x1, x2: p.x + head.x2, y1: p.y - fs * 0.5, y2: p.y + fs * 0.5 },
+    });
+    for (const u of placed) {
+      const cy = u.cy;
+      ctx.out.push(
+        `<text x="${fmt(p.x + u.tx)}" y="${fmt(p.y + cy + capHalf(fs))}" font-size="${fmt(fs)}" font-family="${s.fontFamily}" fill="#000"${u.head ? ` data-abbr="${esc(atom.abbr!)}"` : ''}>${segTspans(colorize(u.runs), fs, u.head && !/^#0+$/.test(col) ? col : undefined)}</text>`,
+      );
+    }
+    return;
+  }
+  const runs = colorize(g.runs);
+  const spans = [segTspans(runs, fs, /^#0+$/.test(col) ? undefined : col)];
   const y1 = p.y - fs * 0.5;
   const y2 = p.y + fs * 0.5;
   ctx.ext?.set(atom.id, { x1: p.x + g.startX, x2: p.x + g.startX + g.width, y1, y2, head: { x1: p.x - g.anchorW / 2, x2: p.x + g.anchorW / 2, y1, y2 } });
@@ -1221,6 +1572,10 @@ function drawValenceWarning(ctx: Ctx, atom: Atom): void {
  * the bonds point right); when bonds leave on both sides, above or below, whichever is freer.
  */
 export function hSide(mol: Molecule, atom: Atom): 'left' | 'right' | 'up' | 'down' {
+  if (atom.hAngle !== undefined) {
+    // A free angle counts as above or below for the rest of the layout (H takes no width beside the symbol).
+    return cardinal(atom.hAngle) ?? (Math.sin((atom.hAngle * Math.PI) / 180) >= 0 ? 'down' : 'up');
+  }
   const neighbors = mol.neighbors(atom.id);
   if (neighbors.length === 0 && mol.hapticsOf(atom.id).length === 0) {
     return ['O', 'S', 'Se', 'Te', 'F', 'Cl', 'Br', 'I'].includes(atom.el) ? 'left' : 'right';
@@ -1275,29 +1630,39 @@ function drawLabel(ctx: Ctx, atom: Atom): void {
     const hCol = atom.colorH ? col : '#000';
     const hText = `<tspan>H</tspan>${h > 1 ? `<tspan font-size="${fmt(sub)}" dy="${fmt(fs * 0.22)}">${h}</tspan>` : ''}`;
     const hW = textWidth('H', fs) + (h > 1 ? textWidth(String(h), sub) : 0);
-    if (side === 'up' || side === 'down') {
+    const free = freeHAngle(atom);
+    if (free !== null) {
+      // Put by hand at any angle round the symbol.
+      const q = hydrogenPosition(mol, atom, s)!;
+      const k = s.bondLength;
+      parts.push(`<text x="${fmt(q.x * k - hW / 2)}" y="${fmt(q.y * k + capHalf(fs))}" font-size="${fmt(fs)}" ${font} fill="${hCol}">${hText}</text>`);
+    } else if (side === 'up' || side === 'down') {
       // Bonds on both sides: H above or below the symbol, centred.
       const y = base + (side === 'up' ? -1 : 1) * fs * 0.95;
       parts.push(`<text x="${fmt(p.x - textWidth('H', fs) / 2)}" y="${fmt(y)}" font-size="${fmt(fs)}" ${font} fill="${hCol}">${hText}</text>`);
     } else if (hLeft) {
-      parts.push(`<text x="${fmt(left - hW)}" y="${fmt(base)}" font-size="${fmt(fs)}" ${font} fill="${hCol}">${hText}</text>`);
-      left -= hW;
+      // A mass number stays at its symbol, so the H goes in front of it: H¹⁵N.
+      const isoW = atom.isotope ? isotopeWidth(atom, fs) : 0;
+      parts.push(`<text x="${fmt(left - isoW - hW)}" y="${fmt(base)}" font-size="${fmt(fs)}" ${font} fill="${hCol}">${hText}</text>`);
+      left -= hW + isoW;
     } else {
       parts.push(`<text x="${fmt(right)}" y="${fmt(base)}" font-size="${fmt(fs)}" ${font} fill="${hCol}">${hText}</text>`);
       right += hW;
     }
   }
-  const sup = (txt: string, x: number, anchor: 'start' | 'end') =>
-    `<text x="${fmt(x)}" y="${fmt(base - fs * 0.45)}" text-anchor="${anchor}" font-size="${fmt(sub)}" ${font} fill="${col}">${esc(txt)}</text>`;
   if (atom.charge && !ctx.chargeOutside?.has(atom.id)) {
     // Upper right of the symbol (after H when H is on the right), or the first free corner.
     const c = chargeSpot(mol, atom, s);
     parts.push(`<text x="${fmt(p.x + c.x)}" y="${fmt(p.y + c.baseline)}" text-anchor="${c.anchor}" font-size="${fmt(sub)}" ${font} fill="${col}">${esc(chargeText(mol, atom))}</text>`);
   }
-  if (atom.isotope) parts.push(sup(String(atom.isotope), p.x - elW / 2 - fs * 0.03, 'end'));
+  if (atom.isotope) {
+    const b = isotopeBox(atom, s);
+    parts.push(`<text x="${fmt(p.x + b.x2)}" y="${fmt(p.y + b.y2)}" text-anchor="end" font-size="${fmt(sub)}" ${font} fill="${col}">${esc(String(atom.isotope))}</text>`);
+  }
   // Extent of the symbol and the H beside it (charges and isotopes stay outside a highlight).
-  const vUp = side === 'up' && h > 0 ? fs * 0.95 : 0;
-  const vDown = side === 'down' && h > 0 ? fs * 0.95 : 0;
+  const freeH = freeHAngle(atom) !== null;
+  const vUp = side === 'up' && h > 0 && !freeH ? fs * 0.95 : 0;
+  const vDown = side === 'down' && h > 0 && !freeH ? fs * 0.95 : 0;
   const headW = /[_^]/.test(atom.el) ? layoutSegs(markupSegs(atom.el), fs).width : elW;
   ctx.ext?.set(atom.id, {
     x1: left,
@@ -1359,7 +1724,7 @@ function drawElectrons(ctx: Ctx, atom: Atom): void {
     taken.push(Math.atan2(c.y - atom.y, c.x - atom.x));
   }
   if (labelled && labelHydrogens(mol, atom) > 0) {
-    taken.push({ right: 0, left: Math.PI, up: -Math.PI / 2, down: Math.PI / 2 }[hSide(mol, atom)]);
+    taken.push(freeHAngle(atom) ?? { right: 0, left: Math.PI, up: -Math.PI / 2, down: Math.PI / 2 }[hSide(mol, atom)]);
   }
   // The charge sits upper right or at a free corner; with no bonds the even layout already leaves that free.
   if (atom.charge && taken.length) taken.push(labelled ? chargeSpot(mol, atom, s).angle : -Math.PI / 4);
@@ -1408,7 +1773,7 @@ export function freestAngle(mol: Molecule, atom: Atom, cip = false): number {
     busy.push(deg(c.x - atom.x, c.y - atom.y));
   }
   const labelled = hasLabel(mol, atom) && !groupLabelText(atom);
-  if (labelled && labelHydrogens(mol, atom) > 0) busy.push({ right: 0, left: 180, up: -90, down: 90 }[hSide(mol, atom)]);
+  if (labelled && labelHydrogens(mol, atom) > 0) busy.push(freeHAngle(atom) !== null ? atom.hAngle! : { right: 0, left: 180, up: -90, down: 90 }[hSide(mol, atom)]);
   if (atom.charge) busy.push(hasLabel(mol, atom) ? (chargeSpot(mol, atom, cur).angle * 180) / Math.PI : -30);
   if (atom.isotope) busy.push(-150);
   if (cip) {
@@ -1584,6 +1949,10 @@ const hapticMode = (o: RenderOptions) => o.hapticStyle ?? (o.aromaticCircles ===
 /** Renders the molecule body (no <svg> wrapper) in pt coordinates: model (x, y) -> (x, y) * bondLength. */
 export function renderBody(mol: Molecule, o: RenderOptions): string {
   cur = o.style;
+  // Groups switched to their other form (N⊕–O⊖ as N=O...) are drawn from a converted copy;
+  // valence is still judged on the real structure.
+  const drawn = drawnMolecule(mol);
+  if (drawn) return renderBody(drawn, { ...o, valenceOf: o.valenceOf ?? mol });
   if (hapticMode(o) === 'ionic') {
     const ionic = chargeSeparated(mol);
     if (ionic) {
@@ -1657,7 +2026,13 @@ export function renderBody(mol: Molecule, o: RenderOptions): string {
   for (const ring of aro) drawRingCircle(ctx, ring);
   ctx.out.push(...labels);
   for (const a of mol.atoms.values()) drawElectrons(ctx, a);
-  if (o.editor) for (const a of mol.atoms.values()) if (isOverValent(mol, a)) drawValenceWarning(ctx, a);
+  if (o.editor) {
+    const vm = o.valenceOf ?? mol;
+    for (const a of mol.atoms.values()) {
+      const real = vm.atoms.get(a.id);
+      if (real && isOverValent(vm, real)) drawValenceWarning(ctx, a);
+    }
+  }
   drawAnnotations(ctx);
   for (const br of mol.brackets.values()) drawBracket(ctx, br);
   for (const t of mol.texts.values()) ctx.out.push(textBoxSvg(t, o.style));
@@ -1846,6 +2221,7 @@ function dist(a: { x: number; y: number }, b: { x: number; y: number }): number 
 
 /** Bounding box of the drawing in pt. */
 export function bounds(mol: Molecule, style: DrawingStyle): { x: number; y: number; w: number; h: number } {
+  mol = drawnMolecule(mol) ?? mol;
   cur = style;
   if (mol.atoms.size === 0 && mol.brackets.size === 0 && mol.texts.size === 0) return { x: 0, y: 0, w: 0, h: 0 };
   let minX = Infinity;
@@ -1873,6 +2249,16 @@ export function bounds(mol: Molecule, style: DrawingStyle): { x: number; y: numb
     const banded = mol.bondsOf(a.id).some((b) => b.highlight);
     const pad = hasLabel(mol, a) ? style.fontSize * 1.6 : banded ? (style.bondHighlight ?? style.bondLength * 0.286) / 2 : style.lineWidth * 2;
     const g = groupLabel(mol, a, style);
+    const placed = g ? placedGroupUnits(mol, a, style) : null;
+    if (placed) {
+      for (const u of placed) {
+        minX = Math.min(minX, x + u.x1 - pad / 2);
+        maxX = Math.max(maxX, x + u.x2 + pad / 2);
+        minY = Math.min(minY, y + u.y1 - pad / 2);
+        maxY = Math.max(maxY, y + u.y2 + pad / 2);
+      }
+      continue;
+    }
     minX = Math.min(minX, x - pad + (g ? Math.min(0, g.startX) : 0));
     maxX = Math.max(maxX, x + pad + (g ? Math.max(0, g.startX + g.width) : 0));
     minY = Math.min(minY, y - pad);

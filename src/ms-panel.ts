@@ -1,3 +1,4 @@
+import { makeDraggable } from './editor/draggable';
 import type { Editor } from './editor/editor';
 import { formula } from './model/chemistry';
 import { element } from './model/elements';
@@ -88,6 +89,8 @@ export function initMassSpectrumPanel(editor: Editor, host: HTMLElement): { togg
   el.hidden = true;
   el.setAttribute('role', 'dialog');
   el.setAttribute('aria-label', 'Mass spectrum simulation');
+  // Movable by its grip (the plot itself reacts to the pointer).
+  makeDraggable(el, { gripOnly: true });
   el.innerHTML = `
     <div class="ms-head">
       <b>HRMS simulation</b>

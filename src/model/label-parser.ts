@@ -226,6 +226,11 @@ interface Node {
   subs: ({ t: 'atom'; node: Node; order: number; n?: number } | { t: 'grp'; g: Abbreviation })[];
   /** Branches written in parentheses, kept for display. */
   display: DisplayPart[];
+  /**
+   * Last atom of a repeated chain unit such as (CH2)_9: the unit is written once with its count;
+   * the first `unitLen` display parts belong to the unit.
+   */
+  repeat?: { n: number; unitLen: number };
 }
 
 type DisplayPart =
@@ -260,6 +265,21 @@ function build(items: Item[], start: Node | null): Node[] | null {
       if (!cur) return null;
       for (let k = 0; k < it.n; k++) cur.subs.push({ t: 'grp', g: it.g });
       cur.display.push({ t: 'grp', label: it.g.label, n: it.n });
+    } else if (it.t === 'branch' && cur && it.n > 1 && repeatUnit(it.items)) {
+      // A divalent unit with a count continues the chain: CH3(CH2)_8–, (CH2)_9CH3.
+      let last = cur;
+      let unitLen = 0;
+      for (let k = 0; k < it.n; k++) {
+        const c = build(it.items, null);
+        if (!c || c.length !== 1) return null;
+        last.subs.push({ t: 'atom', node: c[0], order: 1 });
+        if (k === 0) cur.display.push({ t: 'next' });
+        unitLen = c[0].display.length;
+        last = c[0];
+      }
+      last.repeat = { n: it.n, unitLen };
+      chain.push(last);
+      cur = last;
     } else if (it.t === 'branch') {
       if (!cur) return null;
       // Built on a stand-in atom, then hung on the current one n times.
@@ -296,6 +316,19 @@ function build(items: Item[], start: Node | null): Node[] | null {
   }
   if (order !== 1) return null;
   return chain;
+}
+
+/** A unit like CH2, CF2, O or NH that takes two chain bonds and may be repeated: (CH2)_9. */
+function repeatUnit(items: Item[]): boolean {
+  const [first, ...rest] = items;
+  if (!first || first.t !== 'el' || first.n !== 1 || TERMINAL.has(first.el)) return false;
+  let used = 2;
+  for (const it of rest) {
+    if (it.t === 'H') used += it.n;
+    else if (it.t === 'el' && TERMINAL.has(it.el)) used += it.n;
+    else return false;
+  }
+  return !!allowedValences(first.el, 0)?.includes(used);
 }
 
 /** Bond orders around a node: to its parent (`up`) plus its own substituents and H. */
@@ -371,11 +404,22 @@ function partSegs(dummy: Node, reversed: boolean): Seg[] {
 function forwardSegs(chain: Node[], anchorFirst: boolean): Seg[] {
   const out: Seg[] = [];
   chain.forEach((n, i) => {
-    out.push(...iso(n.iso), { text: n.el, kind: 'normal', anchor: anchorFirst && i === 0 });
-    // H first (CH2Cl, NHMe), then substituents and branches in written order.
-    const hs = n.display.filter((d) => d.t === 'H').reduce((s, d) => s + (d as { n: number }).n, 0);
-    if (hs) out.push({ text: 'H', kind: 'normal' }, ...count(hs));
-    for (const d of n.display) {
+    const unit = n.repeat ? n.display.slice(0, n.repeat.unitLen) : [];
+    const own = n.repeat ? n.display.slice(n.repeat.unitLen) : n.display;
+    if (n.repeat) {
+      out.push({ text: '(', kind: 'normal' }, ...iso(n.iso), { text: n.el, kind: 'normal' });
+      for (const d of unit) {
+        if (d.t === 'H') out.push({ text: 'H', kind: 'normal' }, ...count(d.n));
+        else if (d.t === 'el') out.push(...iso(d.iso), { text: d.el, kind: 'normal' }, ...count(d.n));
+      }
+      out.push({ text: ')', kind: 'normal' }, ...count(n.repeat.n));
+    } else {
+      out.push(...iso(n.iso), { text: n.el, kind: 'normal', anchor: anchorFirst && i === 0 });
+      // H first (CH2Cl, NHMe), then substituents and branches in written order.
+      const hs = n.display.filter((d) => d.t === 'H').reduce((s, d) => s + (d as { n: number }).n, 0);
+      if (hs) out.push({ text: 'H', kind: 'normal' }, ...count(hs));
+    }
+    for (const d of own) {
       if (d.t === 'grp') out.push(...groupSegs(d.label), ...count(d.n));
       else if (d.t === 'el') out.push(...iso(d.iso), { text: d.el, kind: 'normal' }, ...count(d.n));
       else if (d.t === 'branch') {
@@ -403,13 +447,25 @@ function backwardSegs(chain: Node[], anchorLast: boolean): Seg[] {
       if (sub && sub.order === 2) out.push({ text: '=', kind: 'normal' });
       if (sub && sub.order === 3) out.push({ text: '≡', kind: 'normal' });
     }
-    const subs = n.display.filter((d) => d.t !== 'H' && d.t !== 'next').reverse();
+    const unit = n.repeat ? n.display.slice(0, n.repeat.unitLen) : [];
+    const own = n.repeat ? n.display.slice(n.repeat.unitLen) : n.display;
+    const subs = own.filter((d) => d.t !== 'H' && d.t !== 'next').reverse();
     for (const d of subs) {
       if (d.t === 'grp') out.push(...groupSegs(d.label), ...count(d.n));
       else if (d.t === 'el') out.push(...iso(d.iso), { text: d.el, kind: 'normal' }, ...count(d.n));
       else if (d.t === 'branch') {
         out.push({ text: '(', kind: 'normal' }, ...backwardSegs(d.chain, false), ...partSegs(d.dummy, true), { text: ')', kind: 'normal' }, ...count(d.n));
       }
+    }
+    if (n.repeat) {
+      // Reversed unit: (H2C)_9.
+      out.push({ text: '(', kind: 'normal' });
+      for (const d of [...unit].reverse()) {
+        if (d.t === 'H') out.push({ text: 'H', kind: 'normal' }, ...count(d.n));
+        else if (d.t === 'el') out.push(...iso(d.iso), { text: d.el, kind: 'normal' }, ...count(d.n));
+      }
+      out.push(...iso(n.iso), { text: n.el, kind: 'normal' }, { text: ')', kind: 'normal' }, ...count(n.repeat.n));
+      continue;
     }
     const hs = n.display.filter((d) => d.t === 'H').reduce((s, d) => s + (d as { n: number }).n, 0);
     if (hs) out.push({ text: 'H', kind: 'normal' }, ...count(hs));

@@ -47,18 +47,56 @@ export interface Atom {
   /** Explicit hydrogen count overriding the automatic one. */
   hCount?: number;
   /**
+   * Direction of the attached H from the symbol in degrees (0 = right, 90 = below, 180 = left,
+   * −90 = above); unset = automatic (away from the bonds). Any angle is allowed.
+   */
+  hAngle?: number;
+  /** Direction of the charge from the symbol in degrees; unset = the freest corner. */
+  chargeAngle?: number;
+  /** Direction of the mass number from the symbol in degrees; unset = upper left (IUPAC). */
+  isoAngle?: number;
+  /**
    * Group abbreviation (superatom) such as 'OMe' or 'Ph', see model/abbreviations.ts. `el` is then
    * the group's attachment atom; the rest of the group is implicit until expanded.
    */
   abbr?: string;
+  /**
+   * Group label turned round its head atom (degrees, 0 = right, 90 = down); unset = written
+   * left to right or reversed as usual. See labelMode.
+   */
+  labelAngle?: number;
+  /**
+   * How a turned group label is set: 'line' = every unit (O2, Et...) on a straight line away from
+   * the head atom; 'side' (default) = the first unit at the angle, the rest running on
+   * horizontally to the right or left. The text itself always stays upright.
+   */
+  labelMode?: 'line' | 'side';
+  /** The label this atom's group was expanded from; collapsing it again gives the same label. */
+  expandedFrom?: string;
+  /** The drawn group this label was collapsed from, restored when the label is expanded again. */
+  collapsed?: CollapsedGroup;
   /** With element colours: draw the attached H of the label in the element colour too (default: black). */
   colorH?: boolean;
+  /** With element colours: the other atoms of a group label (O in CO2Et) in their element colours too. */
+  colorLabel?: boolean;
   /** With element colours: colour this atom's half of its bonds (default: bonds stay black). */
   colorBonds?: BondColoring;
   /** Highlighter colour (#rrggbb) behind the atom's label. */
   highlight?: string;
   /** What the highlight covers: the whole label (default) or only the head atom, the one the bonds go to. */
   highlightPart?: 'head';
+}
+
+/**
+ * A substituent collapsed into a label (see chem/collapse.ts): its atoms and bonds as drawn,
+ * coordinates relative to the head atom, and the direction of the attachment bond at the time.
+ */
+export interface CollapsedGroup {
+  head: number;
+  /** Direction (radians) from the outside neighbour to the head when collapsed. */
+  angle: number;
+  atoms: Atom[];
+  bonds: Bond[];
 }
 
 export interface Bond {
@@ -93,6 +131,11 @@ export interface Bond {
    * drawn later lies on top.
    */
   depth?: 'front' | 'back';
+  /**
+   * Drawn in the other form of a charge-separated group (see model/charge-form.ts): N⊕–O⊖ as
+   * N=O, or S=O as S⊕–O⊖. The model keeps the structure as it is; only the drawing changes.
+   */
+  altForm?: boolean;
 }
 
 /** Multicentre η^n bond from a metal to a π system (e.g. Cp in ferrocene). */

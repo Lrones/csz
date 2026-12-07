@@ -860,6 +860,7 @@ const commands: Record<string, () => void> = {
   cut: () => editor.cut(),
   paste: () => editor.paste(),
   clean: () => void editor.clean(),
+  collapse: () => void editor.toggleLabel(),
   new: () => editor.setMolecule(new Molecule()),
   open: () => fileInput.click(),
   save: () => download('structure.csz', editor.serialize(), 'application/json'),

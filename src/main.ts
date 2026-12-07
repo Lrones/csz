@@ -183,11 +183,8 @@ const dative = $<HTMLInputElement>('#dative-arrows');
 dative.addEventListener('change', () => editor.updateSettings({ dativeArrows: dative.checked }));
 const aroCircles = $<HTMLInputElement>('#aromatic-circles');
 const hapticSel = $<HTMLSelectElement>('#haptic-style');
-aroCircles.addEventListener('change', () => {
-  editor.updateSettings({ aromaticCircles: aroCircles.checked });
-  hapticSel.disabled = aroCircles.checked;
-});
-hapticSel.addEventListener('change', () => editor.updateSettings({ hapticStyle: hapticSel.value as 'dashed' | 'ionic' }));
+aroCircles.addEventListener('change', () => editor.updateSettings({ aromaticCircles: aroCircles.checked }));
+hapticSel.addEventListener('change', () => editor.updateSettings({ hapticStyle: hapticSel.value as 'circle' | 'dashed' | 'ionic' }));
 const lonePairSel = $<HTMLSelectElement>('#lone-pairs');
 lonePairSel.addEventListener('change', () => editor.updateSettings({ lonePairs: lonePairSel.value as 'off' | 'dots' | 'bar' }));
 const cip = $<HTMLInputElement>('#show-cip');
@@ -207,8 +204,7 @@ function syncSettingsUi(): void {
   bondColoringSel.disabled = gradient.disabled = editor.settings.colors !== 'jmol';
   cip.checked = editor.settings.showCip;
   aroCircles.checked = editor.settings.aromaticCircles !== false;
-  hapticSel.value = editor.settings.hapticStyle ?? 'ionic';
-  hapticSel.disabled = aroCircles.checked;
+  hapticSel.value = editor.settings.hapticStyle ?? (editor.settings.aromaticCircles === false ? 'ionic' : 'circle');
   lonePairSel.value = editor.settings.lonePairs ?? 'off';
 }
 syncSettingsUi();
@@ -541,7 +537,7 @@ function templateTile(t: UserTemplate): HTMLElement {
   btn.title = `Insert ${t.name}`;
   let preview = '';
   try {
-    preview = renderSvgDocument(templateMolecule(t), { style: editor.style, colors: editor.settings.colors, dativeArrows: editor.settings.dativeArrows, aromaticCircles: editor.settings.aromaticCircles });
+    preview = renderSvgDocument(templateMolecule(t), { style: editor.style, colors: editor.settings.colors, dativeArrows: editor.settings.dativeArrows, aromaticCircles: editor.settings.aromaticCircles, hapticStyle: editor.settings.hapticStyle });
   } catch {
     // unreadable: name only
   }
@@ -777,6 +773,10 @@ fileInput.addEventListener('change', async () => {
       text = embedded;
     }
     const { molecule, settings } = parseCsz(text);
+    // Files from before the separate η setting: η rings followed the aromatic circles option.
+    if (settings && settings.hapticStyle === undefined && 'aromaticCircles' in settings) {
+      settings.hapticStyle = settings.aromaticCircles === false ? 'ionic' : 'circle';
+    }
     if (settings) {
       // A colour scheme saved with the drawing is used for it and kept in this browser.
       const scheme = cleanScheme(settings.colorScheme);

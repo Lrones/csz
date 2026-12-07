@@ -49,7 +49,7 @@ function coloringButtons(current: BondColoring, col: string, el: string): string
   ];
   return items.map(([k, icon, t]) => `<button data-col="${k}" class="icon-only${k === current ? ' active' : ''}" title="${esc(t)}" aria-label="${esc(t)}">${icon}</button>`).join('');
 }
-import { aromaticRings, bounds, bracketSvg, doubleBondPlacement, hasLabel, labelExtents, partialPosition, renderBody, ringCircleOverride, textBoxExtent } from '../render/render';
+import { aromaticRings, bounds, cumulatedCarbon, bracketSvg, doubleBondPlacement, hasLabel, labelExtents, partialPosition, renderBody, ringCircleOverride, textBoxExtent } from '../render/render';
 import { normalizeStyle, styleById, type DrawingStyle } from '../render/style';
 import { makeDraggable } from './draggable';
 import { eraseAlong, eraseAt, removeBondTidy } from './erase';
@@ -92,7 +92,7 @@ export interface ViewSettings {
   /** With element colours: bond colouring of atoms that set none themselves. */
   bondColoring?: BondColoring;
   /** η-bound rings when circles are off: dashed lines to all ring atoms, or charge-separated. */
-  hapticStyle?: 'dashed' | 'ionic';
+  hapticStyle?: 'circle' | 'dashed' | 'ionic';
   /** The drawing's own style (edited or one of the user's styles), used when `style` is its id. */
   customStyle?: DrawingStyle;
   /** Size of exported SVG documents in % (100 = the style's sizes in pt). */
@@ -152,7 +152,9 @@ export class Editor {
     bondGradient: true,
     dativeArrows: true,
     showCip: true,
-    aromaticCircles: true,
+    // Leon 2026-12-07: organic rings in Kekulé form by default, η-bound rings (Cp) with a circle.
+    aromaticCircles: false,
+    hapticStyle: 'circle',
     lonePairs: 'off',
   };
 
@@ -1771,7 +1773,10 @@ export class Editor {
     const a = this.mol.atom(id);
     if (a.el !== 'C' || a.abbr || a.charge || a.isotope || a.hCount !== undefined) return false;
     if (!this.mol.bondsOf(id).length && !this.mol.hapticsOf(id).length) return false;
-    a.showLabel = a.showLabel ? undefined : true;
+    // Flip what is shown; store nothing when that equals the automatic choice.
+    const auto = cumulatedCarbon(this.mol, a);
+    const shown = a.showLabel ?? auto;
+    a.showLabel = !shown === auto ? undefined : !shown;
     return true;
   }
 

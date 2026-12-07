@@ -95,4 +95,24 @@ describe('perspective η rings', () => {
     // Three plain ring bonds at the back, and the η lines: the upper one split in two by the front edge.
     expect((svg.match(/<line /g) ?? []).length).toBe(3 + 3);
   });
+
+  it('rounds the outer corner of a bold band with round line ends and keeps it sharp with square ends', () => {
+    const m = ferrocene();
+    const pts = (cap: 'round' | 'butt') => {
+      const svg = renderBody(m, { style: { ...STYLES[0], lineCap: cap }, colors: 'mono', dativeArrows: true });
+      return (svg.match(/<path d="M[^"]*Z" fill="#000000"\/>/g) ?? []).reduce((n, d) => n + d.split(' L').length, 0);
+    };
+    // The rounded corners are drawn with extra outline points.
+    expect(pts('round')).toBeGreaterThan(pts('butt'));
+  });
+
+  it('closes the corners of square-ended lines with a mitre', () => {
+    const m = new Molecule();
+    const a = m.addAtom('C', 0, 0);
+    m.addBond(a.id, m.addAtom('C', 1, 0).id);
+    m.addBond(a.id, m.addAtom('C', -0.5, 0.87).id);
+    const svg = (cap: 'round' | 'butt') => renderBody(m, { style: { ...STYLES[0], lineCap: cap }, colors: 'mono', dativeArrows: true });
+    expect(svg('butt')).toMatch(/<path d="M[^"]*Z" fill="#000000"\/>/);
+    expect(svg('round')).not.toMatch(/<path d="M[^"]*Z" fill/);
+  });
 });

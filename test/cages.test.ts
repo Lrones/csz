@@ -72,6 +72,26 @@ describe('crossing bonds', () => {
     expect(first.depth).toBe('front');
   });
 
+  it('cuts a crossing near the end of the upper bond straight, not at the bond end', () => {
+    const m = new Molecule();
+    m.addBond(m.addAtom('C', 0, 0).id, m.addAtom('C', 1, 0).id, 1, { depth: 'front' });
+    m.addBond(m.addAtom('C', -0.15, -0.5).id, m.addAtom('C', 0.25, 0.5).id);
+    const hole = renderBody(m, o).match(/<mask[^]*?<line x1="([-\d.]+)"[^>]*x2="([-\d.]+)"/)!;
+    // The hole is centred on the crossing (x = 0.05 bond lengths), so it reaches past the atom at x = 0.
+    expect(+hole[1]).toBeLessThan(0);
+    expect(+hole[1] + +hole[2]).toBeCloseTo(2 * 0.05 * STYLES[0].bondLength, 1);
+  });
+
+  it('runs all bonds of a vertex that touches another bond under it', () => {
+    const m = new Molecule();
+    m.addBond(m.addAtom('C', 0, 0).id, m.addAtom('C', 1, 0).id, 1, { depth: 'front' });
+    const v = m.addAtom('C', 0.5, -0.03);
+    m.addBond(v.id, m.addAtom('C', 0, 0.8).id);
+    m.addBond(v.id, m.addAtom('C', 1, 0.8).id);
+    m.addBond(v.id, m.addAtom('C', 0.5, -0.9).id);
+    expect(renderBody(m, o).match(/<g mask=/g)).toHaveLength(3);
+  });
+
   it('leaves bonds that only meet at an atom alone', () => {
     const m = new Molecule();
     const a = m.addAtom('C', 0, 0);

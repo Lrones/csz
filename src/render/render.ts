@@ -743,7 +743,49 @@ function crossingGaps(ctx: Ctx): Map<number, { p: Point; q: Point; width: number
       const tie = crossRank(bi) === crossRank(bj);
       const [lower, upper, us] = iOnTop ? [bj, bi, seg[i]] : tie || !iOnTop ? [bi, bj, seg[j]] : [bi, bj, seg[j]];
       const gap = width(upper) + 2 * Math.max(s.lineWidth * 1.6, s.bondLength * 0.06);
-      out.set(lower.id, [...(out.get(lower.id) ?? []), { p: us[0], q: us[1], width: gap }]);
+      // The hole is a short piece of the upper bond centred on the crossing, just long enough to
+      // cut straight through the lower bond. Running the hole along the whole upper bond would
+      // end it at the upper bond's atom: a crossing near that end was then cut at a slant.
+      const X = { x: p.x + r.x * t, y: p.y + r.y * t };
+      const lu = Math.hypot(us[1].x - us[0].x, us[1].y - us[0].y) || 1;
+      const e = { x: (us[1].x - us[0].x) / lu, y: (us[1].y - us[0].y) / lu };
+      const ls = lower === bi ? seg[i] : seg[j];
+      const ll = Math.hypot(ls[1].x - ls[0].x, ls[1].y - ls[0].y) || 1;
+      const sin = Math.abs(cross(e, { x: (ls[1].x - ls[0].x) / ll, y: (ls[1].y - ls[0].y) / ll })) || 1;
+      const half = (width(lower) / 2 + gap / 2) / sin + s.lineWidth;
+      const hp = { x: X.x - e.x * half, y: X.y - e.y * half };
+      const hq = { x: X.x + e.x * half, y: X.y + e.y * half };
+      out.set(lower.id, [...(out.get(lower.id) ?? []), { p: hp, q: hq, width: gap }]);
+    }
+  }
+  // An unlabelled atom that lies on (or right next to) another bond: its bonds run under that
+  // bond, so all of them get the gap, not only the one that crosses it. Otherwise the vertex
+  // would touch the upper bond and look bonded to it.
+  for (const up of bonds) {
+    const pa = ctx.pos(mol.atom(up.a));
+    const pb = ctx.pos(mol.atom(up.b));
+    const lu = Math.hypot(pb.x - pa.x, pb.y - pa.y) || 1;
+    const e = { x: (pb.x - pa.x) / lu, y: (pb.y - pa.y) / lu };
+    const gap = width(up) + 2 * Math.max(s.lineWidth * 1.6, s.bondLength * 0.06);
+    for (const at of mol.atoms.values()) {
+      if (at.id === up.a || at.id === up.b || ctx.boxes.get(at.id)) continue;
+      const q = ctx.pos(at);
+      const along = (q.x - pa.x) * e.x + (q.y - pa.y) * e.y;
+      if (along <= 0.05 * lu || along >= 0.95 * lu) continue;
+      const off = Math.abs(cross(e, { x: q.x - pa.x, y: q.y - pa.y }));
+      if (off >= gap / 2) continue;
+      const X = { x: pa.x + e.x * along, y: pa.y + e.y * along };
+      for (const lb of mol.bondsOf(at.id)) {
+        if (lb.a === up.a || lb.a === up.b || lb.b === up.a || lb.b === up.b) continue;
+        if (crossRank(lb) > crossRank(up)) continue;
+        const o = ctx.pos(mol.atom(lb.a === at.id ? lb.b : lb.a));
+        const lo = Math.hypot(o.x - q.x, o.y - q.y) || 1;
+        const sin = Math.max(0.3, Math.abs(cross(e, { x: (o.x - q.x) / lo, y: (o.y - q.y) / lo })));
+        const half = (width(lb) / 2 + gap / 2) / sin + off + s.lineWidth;
+        const hp = { x: X.x - e.x * half, y: X.y - e.y * half };
+        const hq = { x: X.x + e.x * half, y: X.y + e.y * half };
+        out.set(lb.id, [...(out.get(lb.id) ?? []), { p: hp, q: hq, width: gap }]);
+      }
     }
   }
   return out;

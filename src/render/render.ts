@@ -350,6 +350,11 @@ function bondColor(ctx: Ctx, atom: Atom, bond?: Bond, other?: Atom): string {
   return own !== 'no' ? color(ctx, atom) : '#000000';
 }
 
+/** Length of one half-wave of a wavy bond in pt: about the width of a wedge's wide end, never tiny. */
+export function wavyHalfWave(s: DrawingStyle): number {
+  return Math.max(Math.max(s.boldWidth, s.lineWidth) * 1.25, s.lineWidth * 3.5);
+}
+
 /** Line from p to q; split into two colour halves when the end colours differ. */
 function line(ctx: Ctx, p: Point, q: Point, cp: string, cq: string, width = ctx.o.style.lineWidth, dash = ''): void {
   const attrs = `stroke-width="${fmt(width)}" stroke-linecap="${dash ? 'butt' : (ctx.o.style.lineCap ?? 'round')}"${dash}`;
@@ -488,6 +493,27 @@ function drawBond(ctx: Ctx, bond: Bond): void {
       poly([a1, mid(a1, b1), mid(a2, b2), a2, ...extra(am)], ca);
       poly([mid(a1, b1), b1, ...extra(bm), b2, mid(a2, b2)], cb);
     }
+    return;
+  }
+
+  if (bond.stereo === 'wavy' && bond.order === 1) {
+    // Wavy bond (IUPAC ST-1.2, configuration unknown): a row of alternating half circles
+    // along the bond, starting at atom a. Whole half-waves, so both ends lie on the bond axis.
+    const l = Math.hypot(pb.x - pa.x, pb.y - pa.y);
+    const n = Math.max(2, Math.round(l / wavyHalfWave(s)));
+    const amp = wavyHalfWave(s) * 0.55;
+    const step = l / n;
+    let d = `M${fmt(pa.x)} ${fmt(pa.y)}`;
+    for (let i = 0; i < n; i++) {
+      const sgn = i % 2 ? -1 : 1;
+      const t0 = i * step;
+      const c1 = { x: pa.x + ux * (t0 + step * 0.05) + nx * amp * sgn * 1.33, y: pa.y + uy * (t0 + step * 0.05) + ny * amp * sgn * 1.33 };
+      const c2 = { x: pa.x + ux * (t0 + step * 0.95) + nx * amp * sgn * 1.33, y: pa.y + uy * (t0 + step * 0.95) + ny * amp * sgn * 1.33 };
+      const e = { x: pa.x + ux * (t0 + step), y: pa.y + uy * (t0 + step) };
+      d += ` C${fmt(c1.x)} ${fmt(c1.y)} ${fmt(c2.x)} ${fmt(c2.y)} ${fmt(e.x)} ${fmt(e.y)}`;
+    }
+    const paint = ca === cb ? ca : gradientPaint(ctx, pa, pb, ca, cb);
+    ctx.out.push(`<path d="${d}" fill="none" stroke="${paint}" stroke-width="${fmt(s.lineWidth)}" stroke-linecap="round" stroke-linejoin="round"/>`);
     return;
   }
 
@@ -662,11 +688,21 @@ function drawGroupLabel(ctx: Ctx, atom: Atom, g: GroupLabel): void {
   ctx.out.push(
     `<text x="${fmt(p.x + g.startX)}" y="${fmt(p.y + fs * 0.36)}" font-size="${fmt(fs)}" font-family="${s.fontFamily}" fill="#000" data-abbr="${esc(atom.abbr!)}">${spans.join('')}</text>`,
   );
-  if (ctx.o.editor && isOverValent(ctx.mol, atom)) {
-    ctx.out.push(
-      `<circle cx="${fmt(p.x)}" cy="${fmt(p.y)}" r="${fmt(fs * 0.75)}" fill="none" stroke="#d00" stroke-width="${fmt(s.lineWidth)}" stroke-dasharray="1 1"/>`,
-    );
-  }
+}
+
+/**
+ * Editor-only mark for an atom that breaks the valence rules: a dashed red circle around the
+ * label, or around the bare vertex of an unlabelled carbon (smaller, so it does not hide the bonds).
+ */
+function drawValenceWarning(ctx: Ctx, atom: Atom): void {
+  const s = ctx.o.style;
+  const p = ctx.pos(atom);
+  const e = ctx.ext?.get(atom.id);
+  const r = e ? Math.max(s.fontSize * 0.75, (e.x2 - e.x1) / 2 + s.fontSize * 0.15) : s.fontSize * 0.55;
+  const cx = e ? (e.x1 + e.x2) / 2 : p.x;
+  ctx.out.push(
+    `<circle class="valence-warning" cx="${fmt(cx)}" cy="${fmt(p.y)}" r="${fmt(r)}" fill="none" stroke="#d00" stroke-width="${fmt(s.lineWidth)}" stroke-dasharray="1 1"/>`,
+  );
 }
 
 /**
@@ -755,11 +791,6 @@ function drawLabel(ctx: Ctx, atom: Atom): void {
     head: { x1: p.x - headW / 2, x2: p.x + headW / 2, y1: p.y - fs * 0.5, y2: p.y + fs * 0.5 },
   });
   ctx.out.push(...parts);
-  if (o.editor && isOverValent(mol, atom)) {
-    ctx.out.push(
-      `<circle cx="${fmt(p.x)}" cy="${fmt(p.y)}" r="${fmt(fs * 0.75)}" fill="none" stroke="#d00" stroke-width="${fmt(s.lineWidth)}" stroke-dasharray="1 1"/>`,
-    );
-  }
 }
 
 /**
@@ -816,6 +847,9 @@ function drawElectrons(ctx: Ctx, atom: Atom): void {
   }
   // The charge sits upper right; with no bonds the even layout already leaves that free.
   if (atom.charge && taken.length) taken.push(-Math.PI / 4);
+  // The isotope sits upper left, the partial charge where it was put (or the freest side).
+  if (atom.isotope && labelled) taken.push((-3 * Math.PI) / 4);
+  if (atom.partial) taken.push((partialPosition(mol, atom, s).angle * Math.PI) / 180);
   const items: ('pair' | 'single')[] = [...Array(singles).fill('single'), ...Array(pairs).fill('pair')];
   const angles = electronAngles(taken, items.length);
   items.forEach((item, idx) => {
@@ -1055,6 +1089,7 @@ export function renderBody(mol: Molecule, o: RenderOptions): string {
   for (const ring of aro) drawRingCircle(ctx, ring);
   ctx.out.push(...labels);
   for (const a of mol.atoms.values()) drawElectrons(ctx, a);
+  if (o.editor) for (const a of mol.atoms.values()) if (isOverValent(mol, a)) drawValenceWarning(ctx, a);
   drawAnnotations(ctx);
   for (const br of mol.brackets.values()) drawBracket(ctx, br);
   for (const t of mol.texts.values()) ctx.out.push(textBoxSvg(t, o.style));

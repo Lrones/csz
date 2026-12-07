@@ -2,7 +2,7 @@ import { hapticRing, isPerspective, setPerspective } from '../model/perspective'
 import { analyse, cleanStructure, isRDKitLoaded, loadRDKit } from '../chem/rdkit';
 import { parseCsz, serializeCsz } from '../io/csz';
 import { alignBond, snapToBondGrid, swingOnBondGrid } from './nudge';
-import { chargeKind, formula, formulaMarkup, implicitHydrogens } from '../model/chemistry';
+import { chargeKind, formula, formulaMarkup, implicitHydrogens, valenceMessage, valenceProblems } from '../model/chemistry';
 import { ABBREVIATIONS, abbreviation, attachmentElement, findAbbreviation } from '../model/abbreviations';
 import { defaultHighlight, elementColor, isElementSymbol } from '../model/elements';
 import { Molecule, bracketDistance, dist, distToSegment, type Atom, type BondColoring, type BondOrder, type Bracket, type BracketKind, type Point, type TextBox } from '../model/molecule';
@@ -669,7 +669,7 @@ export class Editor {
       mw: target.atoms.size ? f.mw.toFixed(3) : '–',
       exact: target.atoms.size ? f.exactMass.toFixed(4) : '–',
       smiles: this.smiles || '–',
-      note: this.note,
+      note: [this.note, valenceMessage(valenceProblems(this.mol))].filter(Boolean).join(' '),
     });
   }
 
@@ -1872,6 +1872,7 @@ export class Editor {
       } else if (k === 'w') this.applyBondKey(h.id, 'wedge');
       else if (k === 'h') this.applyBondKey(h.id, 'hash');
       else if (k === 'b') applyBondTool(b, 'bold');
+      else if (k === 'y') applyBondTool(b, 'wavy');
       else if (k === 'd') this.applyBondKey(h.id, 'dative');
       else if (k === '-') applyBondTool(b, 'dashed');
       else if (k === '.') applyBondTool(b, 'dotted');
@@ -1882,6 +1883,22 @@ export class Editor {
       return;
     }
     if (h?.type === 'haptic' || h?.type === 'bracket' || h?.type === 'text') return;
+    if (h?.type === 'atom' && (e.key === '.' || e.key === ':')) {
+      const a = this.mol.atom(h.id);
+      if (e.key === '.') {
+        // Unpaired electrons: none -> radical -> diradical -> none.
+        const next = ((a.radical ?? 0) + 1) % 3;
+        a.radical = next === 0 ? undefined : (next as 1 | 2);
+      } else {
+        // Lone pairs: toggle what is visible; back at the view setting the atom follows it again.
+        const byView = this.settings.lonePairs !== 'off';
+        const show = !(a.lonePairs ?? byView);
+        a.lonePairs = show === byView ? undefined : show;
+      }
+      e.preventDefault();
+      this.commit();
+      return;
+    }
     if (h?.type === 'atom' && (e.key === '+' || e.key === '=' || e.key === '-' || e.key === '0')) {
       const a = this.mol.atom(h.id);
       a.charge = e.key === '0' ? 0 : a.charge + (e.key === '-' ? -1 : 1);
@@ -2205,6 +2222,7 @@ export class Editor {
       ['triple', 'Triple'],
       ['wedge', 'Wedge'],
       ['hash', 'Hashed wedge'],
+      ['wavy', 'Wavy (unknown configuration)'],
       ['bold', 'Bold'],
       ['dative', 'Dative (donor → acceptor)'],
       ['dashed', 'Dashed'],
@@ -2212,7 +2230,7 @@ export class Editor {
     ];
     // The same pictograms as the bond buttons of the tool bar; the current type is marked.
     const current: BondTool =
-      bd.kind !== 'covalent' ? (bd.kind as BondTool) : bd.stereo === 'wedge' || bd.stereo === 'hash' || bd.stereo === 'bold' ? bd.stereo : bd.order === 3 ? 'triple' : bd.order === 2 ? 'double' : 'single';
+      bd.kind !== 'covalent' ? (bd.kind as BondTool) : bd.stereo === 'wedge' || bd.stereo === 'hash' || bd.stereo === 'wavy' || bd.stereo === 'bold' ? bd.stereo : bd.order === 3 ? 'triple' : bd.order === 2 ? 'double' : 'single';
     const icon = (k: string, l: string) => document.querySelector(`[data-bond="${k}"]`)?.innerHTML ?? esc(l);
     const own = this.bondOwnColorControls(bd);
     this.menu.innerHTML =

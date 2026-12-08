@@ -53,3 +53,23 @@ describe('copy and paste', () => {
     expect(bond2).toMatchObject({ stereo: 'bold', colored: 'full' });
   });
 });
+
+describe('double click selects the chemical unit', () => {
+  it('picks the ring of a ring bond and the chain of a side chain', async () => {
+    const { chemicalUnit } = await import('../src/editor/editor');
+    const m = new Molecule();
+    const ring = addRing(m, 6, { center: { x: 0, y: 0 } });
+    const c1 = m.addAtom('C', 2, 0);
+    const c2 = m.addAtom('C', 3, 0.5);
+    const o = m.addAtom('O', 4, 0);
+    m.addBond(ring[0].id, c1.id);
+    m.addBond(c1.id, c2.id);
+    m.addBond(c2.id, o.id);
+    const rb = m.bondBetween(ring[1].id, ring[2].id)!;
+    expect(chemicalUnit(m, { type: 'bond', id: rb.id }).sort()).toEqual(ring.map((a) => a.id).sort());
+    expect(chemicalUnit(m, { type: 'atom', id: c2.id }).sort()).toEqual([c1.id, c2.id, o.id].sort());
+    // The bond joining chain and ring: the chain with the ring atom it hangs on.
+    const link = m.bondBetween(ring[0].id, c1.id)!;
+    expect(chemicalUnit(m, { type: 'bond', id: link.id }).sort()).toEqual([ring[0].id, c1.id, c2.id, o.id].sort());
+  });
+});

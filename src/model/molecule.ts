@@ -81,6 +81,8 @@ export interface Atom {
   colorLabel?: boolean;
   /** With element colours: colour this atom's half of its bonds (default: bonds stay black). */
   colorBonds?: BondColoring;
+  /** A colour of its own (#rrggbb) for the label, overriding the element colours (a marked part of a scheme). */
+  color?: string;
   /** Highlighter colour (#rrggbb) behind the atom's label. */
   highlight?: string;
   /** What the highlight covers: the whole label (default) or only the head atom, the one the bonds go to. */

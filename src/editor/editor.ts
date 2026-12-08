@@ -1728,6 +1728,22 @@ export class Editor {
       .join('')}</div>`;
   }
 
+  /**
+   * Colour of its own for the label; on a selected atom it colours the whole selection (labels
+   * and the bonds between selected atoms), e.g. to mark the part of a scheme that reacts.
+   */
+  private colorRow(a: Atom): string {
+    const sel = this.selection.has(a.id) && this.selection.size > 1;
+    return `<div class="row"><span>${sel ? 'Colour (selection)' : 'Colour'}</span><input type="color" data-own-color value="${a.color ?? '#00838f'}" title="${sel ? 'Colour of the selected atoms and the bonds between them' : 'Colour of this label, instead of the element colour'}"/><button data-own-color-off class="${a.color ? '' : 'active'}" title="Back to the element colours">none</button></div>`;
+  }
+
+  /** Sets (or clears) the own colour of an atom, or of the whole selection when the atom is selected. */
+  private setOwnColor(a: Atom, color: string | undefined): void {
+    const ids = this.selection.has(a.id) && this.selection.size > 1 ? [...this.selection].filter((id) => this.mol.atoms.has(id)) : [a.id];
+    for (const id of ids) this.mol.atom(id).color = color;
+    if (ids.length > 1) for (const b of this.mol.bonds.values()) if (this.selection.has(b.a) && this.selection.has(b.b)) b.color = color;
+  }
+
   private highlightRow(a: Atom): string {
     const custom = [...new Set([...this.mol.atoms.values()].filter((x) => x.highlight && x.highlight !== defaultHighlight(x.el)).map((x) => x.highlight!))];
     const cur = a.highlight ?? defaultHighlight(a.el);
@@ -2988,6 +3004,7 @@ export class Editor {
           : ''
       }</div>
       ${hasLabel(this.mol, a) ? this.highlightRow(a) : ''}
+      ${this.colorRow(a)}
       ${this.settings.colors === 'jmol' && !isBlack(elementColor(a.el, 'jmol')) ? `<div class="row"><span>Colored bond</span>${coloringButtons(a.colorBonds ?? this.settings.bondColoring ?? 'no', elementColor(a.el, 'jmol'), esc(a.el))}</div>` : ''}
       ${a.abbr && this.settings.colors === 'jmol' ? `<div class="row"><span>Label colours</span><button data-collab="" class="${a.colorLabel ? '' : 'active'}" title="Only the attachment atom in its element colour">head atom</button><button data-collab="1" class="${a.colorLabel ? 'active' : ''}" title="Every element in the label in its colour (O in CO2Et, Cl in CH2Cl)">all elements</button></div>` : ''}
       ${a.abbr && labelPartPositions(this.mol, a, this.style).length ? `<div class="row"><span>Label layout</span>${(
@@ -3091,6 +3108,20 @@ export class Editor {
         this.closeMenu();
       }),
     );
+    const own = this.menu.querySelector<HTMLInputElement>('[data-own-color]');
+    own?.addEventListener('input', () => {
+      this.setOwnColor(a, own.value);
+      this.render();
+    });
+    own?.addEventListener('change', () => {
+      this.setOwnColor(a, own.value);
+      this.commit();
+    });
+    this.menu.querySelector('[data-own-color-off]')?.addEventListener('click', () => {
+      this.setOwnColor(a, undefined);
+      this.commit();
+      this.closeMenu();
+    });
     this.menu.querySelector('[data-hl-toggle]')?.addEventListener('click', () => {
       a.highlight = a.highlight ? undefined : defaultHighlight(a.el);
       this.commit();

@@ -75,6 +75,7 @@ function atomOut(a: Atom): Atom {
     const c = a.collapsed;
     out.collapsed = { head: c.head, angle: Math.round(c.angle * 1e4) / 1e4, atoms: c.atoms.map(atomOut), bonds: c.bonds.map(bondOut) };
   }
+  if (typeof a.color === 'string' && /^#[0-9a-f]{6}$/i.test(a.color)) out.color = a.color.toLowerCase();
   if (typeof a.highlight === 'string' && /^#[0-9a-f]{6}$/i.test(a.highlight)) out.highlight = a.highlight.toLowerCase();
   if (a.highlightPart === 'head') out.highlightPart = 'head';
   const cb = coloring(a.colorBonds);

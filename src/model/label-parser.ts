@@ -25,6 +25,8 @@ export interface Seg {
   kind: 'normal' | 'sub' | 'sup' | 'italic';
   /** Part of the head symbol: the bond to the label points at it. */
   anchor?: boolean;
+  /** Bold (free text only: **3a**, compound numbers inside notes). */
+  bold?: boolean;
 }
 
 export interface ParsedLabel extends Abbreviation {
@@ -97,9 +99,22 @@ export function expandSymbols(text: string): string {
 /**
  * Display segments of one line of a free text box: \name symbols, *italic* (cis, n-Bu, J), and
  * the sub- and superscript markup _x, _{..}, ^x, ^{..}. A lone * stays a star (π*, C*).
- * Italic applies to normal-level text.
+ * Italic applies to normal-level text. **bold** marks bold parts (compound numbers in notes).
  */
 export function textSegs(line: string): Seg[] {
+  // **bold** first: split into bold and plain parts, each read for italics and markup.
+  if (line.includes('**')) {
+    const out: Seg[] = [];
+    const parts = line.split(/\*\*(?=\S)(.+?)\*\*/);
+    parts.forEach((part, i) => {
+      if (part) out.push(...textSegsPlain(part).map((sg) => (i % 2 ? { ...sg, bold: true } : sg)));
+    });
+    return merge(out);
+  }
+  return textSegsPlain(line);
+}
+
+function textSegsPlain(line: string): Seg[] {
   const text = expandSymbols(line);
   const out: Seg[] = [];
   // Split into italic and upright parts: *...* with something inside that does not start with a space.
@@ -124,7 +139,7 @@ function merge(segs: Seg[]): Seg[] {
   const out: Seg[] = [];
   for (const s of segs) {
     const last = out[out.length - 1];
-    if (last && last.kind === s.kind && !!last.anchor === !!s.anchor) last.text += s.text;
+    if (last && last.kind === s.kind && !!last.anchor === !!s.anchor && !!last.bold === !!s.bold) last.text += s.text;
     else out.push({ ...s });
   }
   return out;

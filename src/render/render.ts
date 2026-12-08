@@ -65,8 +65,8 @@ export interface LabelBox {
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 /** Approximate advance widths (fraction of font size) for Arial/Helvetica. */
-function textWidth(s: string, size: number, italic = false): number {
-  return measureText(cur.fontFamily, s, size, italic);
+function textWidth(s: string, size: number, italic = false, bold = false): number {
+  return measureText(cur.fontFamily, s, size, italic, bold);
 }
 
 /**
@@ -457,6 +457,7 @@ interface Run {
   width: number;
   /** Own colour of this piece (element colours of the other atoms in a label). */
   fill?: string;
+  bold?: boolean;
 }
 
 /** Group names inside labels (Ph, Et, tBu...): written in black, never read as elements. */
@@ -651,7 +652,7 @@ export function placedGroupUnits(_mol: Molecule, atom: Atom, style: DrawingStyle
 
 export function groupLabel(mol: Molecule, atom: Atom, style: DrawingStyle): GroupLabel | null {
   const group = atom.abbr ? abbreviation(atom.abbr) : undefined;
-  if (!group) return null;
+  if (!group) return freeLabel(mol, atom, style);
   const fs = style.fontSize;
   const reversed = bondsFromRight(mol, atom);
   let segs: Seg[];
@@ -671,6 +672,31 @@ export function groupLabel(mol: Molecule, atom: Atom, style: DrawingStyle): Grou
   return layoutSegs(segs, fs);
 }
 
+/**
+ * A free text label on a terminal atom (p-Tol, Tol-p, Ar', [MCl4]): set like a group label, the
+ * bond attached at its first character (brackets skipped), or at its last character when the bond comes from the right
+ * (as in "p-Tol–N"). Italic markup (*p*-Tol) is read. Labels on more than one bond, element
+ * symbols and short placeholders (R, X, M) stay centred on the atom.
+ */
+function freeLabel(mol: Molecule, atom: Atom, style: DrawingStyle): GroupLabel | null {
+  if (isElementSymbol(atom.el) || atom.el.length < 3 || mol.bondsOf(atom.id).length !== 1) return null;
+  const segs = textSegs(atom.el);
+  const chars = segs.flatMap((sg, i) => [...sg.text].map((ch, j) => ({ ch, i, j })));
+  const visible = chars.filter((c) => !/[\s[\]()-]/.test(c.ch));
+  if (!visible.length) return null;
+  const reversed = bondsFromRight(mol, atom);
+  const pick = reversed ? visible[visible.length - 1] : visible[0];
+  const out: Seg[] = [];
+  segs.forEach((sg, i) => {
+    if (i !== pick.i) return void out.push(sg);
+    const t = [...sg.text];
+    if (pick.j > 0) out.push({ ...sg, text: t.slice(0, pick.j).join('') });
+    out.push({ ...sg, text: t[pick.j], anchor: true });
+    if (pick.j < t.length - 1) out.push({ ...sg, text: t.slice(pick.j + 1).join('') });
+  });
+  return layoutSegs(out, style.fontSize);
+}
+
 /** Widths of display segments and where the attachment (anchor) symbol sits. */
 export function layoutSegs(segs: Seg[], fs: number): GroupLabel {
   const runs: Run[] = [];
@@ -680,13 +706,13 @@ export function layoutSegs(segs: Seg[], fs: number): GroupLabel {
   let seen = false;
   for (const sg of segs) {
     const size = sg.kind === 'sub' || sg.kind === 'sup' ? subOf(fs) : fs;
-    const width = textWidth(sg.text, size, sg.kind === 'italic');
+    const width = textWidth(sg.text, size, sg.kind === 'italic', !!sg.bold);
     if (sg.anchor && !seen) {
       anchorX = x;
       anchorW = width;
       seen = true;
     }
-    runs.push({ text: sg.text, kind: sg.kind, width, anchor: sg.anchor });
+    runs.push({ text: sg.text, kind: sg.kind, width, anchor: sg.anchor, ...(sg.bold ? { bold: true } : {}) });
     x += width;
   }
   if (!seen && runs.length) anchorW = runs[0].width;
@@ -878,6 +904,7 @@ function drawRingCircle(ctx: Ctx, ring: number[]): void {
 }
 
 function color(ctx: Ctx, atom: Atom): string {
+  if (atom.color && /^#[0-9a-fA-F]{6}$/.test(atom.color)) return atom.color;
   return elementColor(atom.el, ctx.o.colors);
 }
 
@@ -1557,6 +1584,7 @@ export function segTspans(runs: Run[], fs: number, anchorFill?: string): string 
         shift ? `dy="${fmt(shift)}"` : '',
         r.kind === 'sub' || r.kind === 'sup' ? `font-size="${fmt(subOf(fs))}"` : '',
         r.kind === 'italic' ? 'font-style="italic"' : '',
+        r.bold ? 'font-weight="bold"' : '',
         anchorFill && r.anchor ? `fill="${anchorFill}"` : r.fill ? `fill="${r.fill}"` : '',
       ].filter(Boolean);
       return `<tspan${attrs.length ? ' ' + attrs.join(' ') : ''}>${esc(r.text)}</tspan>`;
@@ -1570,7 +1598,9 @@ function drawGroupLabel(ctx: Ctx, atom: Atom, g: GroupLabel): void {
   const p = ctx.pos(atom);
   const col = color(ctx, atom);
   // Only the attachment atom carries the element colour (like the H of NH2); the rest is black.
-  const colorize = (r: Run[]) => (atom.colorLabel && ctx.o.colors === 'jmol' ? colorRuns(r, ctx.o.colors, !!atom.colorH) : r);
+  // A label with a colour of its own is coloured as a whole.
+  const colorize = (r: Run[]) =>
+    atom.color ? r.map((x) => ({ ...x, fill: col })) : atom.colorLabel && ctx.o.colors === 'jmol' ? colorRuns(r, ctx.o.colors, !!atom.colorH) : r;
   const placed = placedGroupUnits(ctx.mol, atom, s);
   if (placed) {
     // Turned label: each unit upright, set round the head.
@@ -1596,7 +1626,7 @@ function drawGroupLabel(ctx: Ctx, atom: Atom, g: GroupLabel): void {
   const y2 = p.y + fs * 0.5;
   ctx.ext?.set(atom.id, { x1: p.x + g.startX, x2: p.x + g.startX + g.width, y1, y2, head: { x1: p.x - g.anchorW / 2, x2: p.x + g.anchorW / 2, y1, y2 } });
   ctx.out.push(
-    `<text x="${fmt(p.x + g.startX)}" y="${fmt(p.y + capHalf(fs))}" font-size="${fmt(fs)}" font-family="${s.fontFamily}" fill="#000" data-abbr="${esc(atom.abbr!)}">${spans.join('')}</text>`,
+    `<text x="${fmt(p.x + g.startX)}" y="${fmt(p.y + capHalf(fs))}" font-size="${fmt(fs)}" font-family="${s.fontFamily}" fill="#000"${atom.abbr ? ` data-abbr="${esc(atom.abbr)}"` : ''}>${spans.join('')}</text>`,
   );
 }
 
@@ -1675,7 +1705,7 @@ function drawLabel(ctx: Ctx, atom: Atom): void {
   if (h > 0) {
     // By default only the element symbol carries the element colour; the attached H stays
     // black unless the atom asks for it (colorH).
-    const hCol = atom.colorH ? col : '#000';
+    const hCol = atom.colorH || atom.color ? col : '#000';
     const hText = `<tspan>H</tspan>${h > 1 ? `<tspan font-size="${fmt(sub)}" dy="${fmt(fs * 0.22)}">${h}</tspan>` : ''}`;
     const hW = textWidth('H', fs) + (h > 1 ? textWidth(String(h), sub) : 0);
     const free = freeHAngle(atom);

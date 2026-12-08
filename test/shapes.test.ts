@@ -47,3 +47,32 @@ describe('shapes', () => {
     expect(eraseAt(m, { x: 2, y: 2 })).toBe(true);
   });
 });
+
+describe('own atom colour', () => {
+  it('survives a .csz round trip and colours the label', () => {
+    const m = new Molecule();
+    const o = m.addAtom('O', 0, 0);
+    o.color = '#e0245e';
+    const back = parseCsz(serializeCsz(m)).molecule;
+    expect(back.atoms.get(o.id)!.color).toBe('#e0245e');
+    const svg = renderBody(back, { style, colors: 'mono', dativeArrows: true });
+    expect(svg.toLowerCase()).toContain('#e0245e');
+  });
+});
+
+describe('bold text markup', () => {
+  it('reads **bold** parts in free text and draws them bold', async () => {
+    const { textSegs } = await import('../src/model/label-parser');
+    expect(textSegs('M= Zr (**C**), Hf (**3c**)')).toEqual([
+      { text: 'M= Zr (', kind: 'normal' },
+      { text: 'C', kind: 'normal', bold: true },
+      { text: '), Hf (', kind: 'normal' },
+      { text: '3c', kind: 'normal', bold: true },
+      { text: ')', kind: 'normal' },
+    ]);
+    expect(textSegs('**a** *p*-Tol')[2]).toEqual({ text: 'p', kind: 'italic' });
+    const m = new Molecule();
+    m.addText(0, 0, 'see **2**');
+    expect(renderBody(m, { style, colors: 'mono', dativeArrows: true })).toContain('font-weight="bold">2<');
+  });
+});

@@ -387,8 +387,13 @@ export const CROWD_TRIGGER = 0.9;
  * every branch near the crowding shares the turn, and nothing far away moves. Branches = the
  * smaller side of an acyclic single bond, or a single terminal atom. Branches holding a `pinned`
  * atom, or bonds with wedges or hashes at the pivot, stay put. Returns whether anything moved.
+ *
+ * `flips` (automatic layouts: SMILES, Clean): first mirror branches across their bond (another
+ * conformation, the ideal bond angles and lengths kept, E/Z unchanged) wherever that helps;
+ * angles bend only for what crowding is left (Leon 2026-12-08). Without it (hand drawings) the
+ * drawn conformation is kept and only bends a little.
  */
-export function relieveCrowding(mol: Molecule, ids: Iterable<number>, pinned: ReadonlySet<number> = new Set(), maxDeg = 30): boolean {
+export function relieveCrowding(mol: Molecule, ids: Iterable<number>, pinned: ReadonlySet<number> = new Set(), maxDeg = 30, flips = false): boolean {
   const part = [...ids].filter((id) => mol.atoms.has(id));
   const set = new Set(part);
   if (part.length < 5) return false;
@@ -441,14 +446,14 @@ export function relieveCrowding(mol: Molecule, ids: Iterable<number>, pinned: Re
     }
     return seen;
   };
-  interface Branch { pivot: number; atoms: number[]; set: Set<number>; turn: number; weight: number }
+  interface Branch { pivot: number; axis: number; atoms: number[]; set: Set<number>; turn: number; weight: number; wedged: boolean }
   const branches: Branch[] = [];
   for (const b of bonds) {
     if (b.order !== 1 || ringBonds.has(key(b.a, b.b)) || b.stereo === 'wedge' || b.stereo === 'hash' || b.kind === 'dative') continue;
     const sb = side(b.b, b.a);
     if (sb.has(b.a)) continue;
     const sa = side(b.a, b.b);
-    const [atoms, pivot] = sb.size <= sa.size ? [sb, b.a] : [sa, b.b];
+    const [atoms, pivot, axis] = sb.size <= sa.size ? [sb, b.a, b.b] : [sa, b.b, b.a];
     // Half of the molecule never swings round; metal centres keep their template geometry.
     if ([...atoms].some((id) => pinned.has(id)) || atoms.size > part.length * 0.4) continue;
     const metal = (id: number) => isMetal(mol.atom(id).el) || PLACEHOLDERS.has(mol.atom(id).el);
@@ -457,7 +462,9 @@ export function relieveCrowding(mol: Molecule, ids: Iterable<number>, pinned: Re
     if (adj.get(pivot)!.length < 2) continue;
     // A lone terminal atom (a methyl) bends reluctantly; a ring turns as a whole more willingly,
     // the way it is drawn by hand.
-    branches.push({ pivot, atoms: [...atoms], set: atoms, turn: 0, weight: atoms.size === 1 ? 3 : 1 + 0.05 * atoms.size });
+    // Mirroring a branch with wedges or hashes would change its configuration.
+    const wedged = [...mol.bonds.values()].some((x) => (x.stereo === 'wedge' || x.stereo === 'hash') && (atoms.has(x.a) || atoms.has(x.b)));
+    branches.push({ pivot, axis, atoms: [...atoms], set: atoms, turn: 0, weight: atoms.size === 1 ? 3 : 1 + 0.05 * atoms.size, wedged });
   }
   if (!branches.length) return false;
   const W_CROWD = 10;
@@ -475,6 +482,39 @@ export function relieveCrowding(mol: Molecule, ids: Iterable<number>, pinned: Re
     }
   };
   let moved = false;
+  if (flips) {
+    const mirror = (br: Branch) => {
+      const p = mol.atom(br.pivot);
+      const ax = mol.atom(br.axis);
+      const ux = ax.x - p.x;
+      const uy = ax.y - p.y;
+      const ll = ux * ux + uy * uy || 1;
+      for (const id of br.atoms) {
+        const q = mol.atom(id);
+        const t = ((q.x - p.x) * ux + (q.y - p.y) * uy) / ll;
+        q.x = 2 * (p.x + t * ux) - q.x;
+        q.y = 2 * (p.y + t * uy) - q.y;
+      }
+    };
+    for (let round = 0; round < 10; round++) {
+      let best: Branch | null = null;
+      let bestGain = 1e-6;
+      const all = crowding();
+      for (const br of branches) {
+        if (br.atoms.length < 2 || br.wedged) continue;
+        mirror(br);
+        const gain = all - crowding();
+        mirror(br);
+        if (gain > bestGain) {
+          bestGain = gain;
+          best = br;
+        }
+      }
+      if (!best) break;
+      mirror(best);
+      moved = true;
+    }
+  }
   // Coordinate descent in shrinking steps; every sweep visits all branches, so neighbouring
   // branches share the turn instead of one of them taking it all.
   for (const stepDeg of [8, 4, 2, 1]) {

@@ -168,7 +168,7 @@ export async function smilesToMolecule(smiles: string): Promise<Molecule | null>
       // Branches that run into each other (phenyls of neighbouring PPh3) are turned apart; the
       // metals and their donor atoms keep the template geometry.
       resolveOverlaps(mol, part, metalShell(mol, part));
-      relieveCrowding(mol, part, metalShell(mol, part));
+      relieveCrowding(mol, part, metalShell(mol, part), 30, true);
       if (part.some((id) => laidOut.has(id))) continue;
       rotateAtoms(mol, part, straightenAngle(mol, part));
     }
@@ -336,7 +336,7 @@ export async function cleanStructure(mol: Molecule, ids?: Iterable<number>): Pro
     }
     // Overlaps left after the layout (bulky ligands on a pinned metal centre) are turned apart.
     resolveOverlaps(mol, part, new Set([...pinned, ...metalShell(mol, part)]));
-    relieveCrowding(mol, part, new Set([...pinned, ...metalShell(mol, part)]));
+    relieveCrowding(mol, part, new Set([...pinned, ...metalShell(mol, part)]), 30, true);
     straighten();
     cleaned++;
   }

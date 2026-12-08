@@ -97,3 +97,27 @@ describe('relieveCrowding', () => {
     expect(CROWD_DISTANCE).toBeGreaterThan(1);
   });
 });
+
+describe('relieveCrowding with flips (automatic layouts)', () => {
+  it('turns a crowded cis arrangement into another conformation, keeping the 120° angles', () => {
+    const m = diketone();
+    const angleSum = () => {
+      // Deviation of every angle at the two core carbons from 120°.
+      let dev = 0;
+      for (const c of [1, 2]) {
+        const a = m.atom(c);
+        const nb = m.neighbors(c).map((n) => Math.atan2(n.y - a.y, n.x - a.x)).sort((p, q) => p - q);
+        for (let i = 0; i < nb.length; i++) {
+          let d = (nb[(i + 1) % nb.length] - nb[i]) * (180 / Math.PI);
+          if (d <= 0) d += 360;
+          dev += Math.abs(d - 120);
+        }
+      }
+      return dev;
+    };
+    expect(relieveCrowding(m, m.atoms.keys(), new Set(), 30, true)).toBe(true);
+    expect(closest(m)).toBeGreaterThan(0.95);
+    // At most a few degrees of bending are left for the last bit of room.
+    expect(angleSum()).toBeLessThan(10);
+  });
+});

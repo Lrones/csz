@@ -142,3 +142,39 @@ describe('reference check R13, R15, R17', () => {
     expect(svg).toMatch(/<path d="M[^"]*Z" fill="none" stroke=/);
   });
 });
+
+describe('library structures', () => {
+  it('lays out Wilkinson’s catalyst without overlapping phenyl rings', async () => {
+    const m = (await smilesToMolecule('Cl[Rh](<-P(c1ccccc1)(c1ccccc1)c1ccccc1)(<-P(c1ccccc1)(c1ccccc1)c1ccccc1)<-P(c1ccccc1)(c1ccccc1)c1ccccc1'))!;
+    const atoms = [...m.atoms.values()];
+    const near = (a: number, b: number) => m.bondBetween(a, b) || m.neighbors(a).some((n) => m.bondBetween(n.id, b));
+    for (let i = 0; i < atoms.length; i++)
+      for (let j = i + 1; j < atoms.length; j++) {
+        if (near(atoms[i].id, atoms[j].id)) continue;
+        expect(Math.hypot(atoms[i].x - atoms[j].x, atoms[i].y - atoms[j].y)).toBeGreaterThan(0.6);
+      }
+  });
+
+  it('keeps Wilkinson’s catalyst free of overlaps after Clean', async () => {
+    const { cleanStructure } = await import('../src/chem/rdkit');
+    const m = (await smilesToMolecule('Cl[Rh](<-P(c1ccccc1)(c1ccccc1)c1ccccc1)(<-P(c1ccccc1)(c1ccccc1)c1ccccc1)<-P(c1ccccc1)(c1ccccc1)c1ccccc1'))!;
+    await cleanStructure(m);
+    const atoms = [...m.atoms.values()];
+    const near = (a: number, b: number) => m.bondBetween(a, b) || m.neighbors(a).some((n) => m.bondBetween(n.id, b));
+    let min = Infinity;
+    for (let i = 0; i < atoms.length; i++)
+      for (let j = i + 1; j < atoms.length; j++) if (!near(atoms[i].id, atoms[j].id)) min = Math.min(min, Math.hypot(atoms[i].x - atoms[j].x, atoms[i].y - atoms[j].y));
+    expect(min).toBeGreaterThan(0.6);
+  });
+
+  it('inserts caffeine upright (ring bonds on the 30° grid)', async () => {
+    const m = (await smilesToMolecule('CN1C=NC2=C1C(=O)N(C)C(=O)N2C'))!;
+    const six = m.rings().find((r) => r.length === 6)!;
+    for (let i = 0; i < 6; i++) {
+      const a = m.atom(six[i]);
+      const b = m.atom(six[(i + 1) % 6]);
+      const deg = (Math.atan2(b.y - a.y, b.x - a.x) * 180) / Math.PI;
+      expect(Math.abs(deg / 30 - Math.round(deg / 30))).toBeLessThan(0.05);
+    }
+  });
+});

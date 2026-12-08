@@ -7,7 +7,7 @@ import { Molecule } from '../model/molecule';
 import { fromMolfileV3000, toMolfileV3000 } from '../io/molfile';
 import { abbreviation, isParsed } from '../model/abbreviations';
 import { isMetal, isPlaceholder } from '../model/elements';
-import { clearMassNumbers, components, straightenCumulated, lineUpParts, rigidTransform, rotateAtoms, separateParts, straightenAngle } from '../model/layout';
+import { clearMassNumbers, components, straightenCumulated, lineUpParts, resolveOverlaps, rigidTransform, rotateAtoms, separateParts, straightenAngle } from '../model/layout';
 import { layoutCoordinationCentres, metallacyclopropanesToEta2 } from '../model/coordination';
 import { layoutCages } from '../model/cages';
 
@@ -161,11 +161,15 @@ export async function smilesToMolecule(smiles: string): Promise<Molecule | null>
     const laidOut = layoutCoordinationCentres(mol);
     clearMassNumbers(mol);
     straightenCumulated(mol);
-    // Other parts with a metal: nearly vertical or horizontal bonds become exactly so (centres
-    // laid out on their template already are).
+    // Nearly vertical or horizontal bonds become exactly so (centres laid out on their template
+    // already are).
+    // Organic parts too (CoordGen sets fused rings such as caffeine's slightly askew).
     for (const part of components(mol, mol.atoms.keys())) {
+      // Branches that run into each other (phenyls of neighbouring PPh3) are turned apart; the
+      // metals and their donor atoms keep the template geometry.
+      resolveOverlaps(mol, part, metalShell(mol, part));
       if (part.some((id) => laidOut.has(id))) continue;
-      if (part.some((id) => isMetal(mol.atom(id).el))) rotateAtoms(mol, part, straightenAngle(mol, part));
+      rotateAtoms(mol, part, straightenAngle(mol, part));
     }
     // Salts and mixtures: CoordGen packs the parts tightly, so that ions touch; they are
     // set side by side in the order written.
@@ -319,6 +323,8 @@ export async function cleanStructure(mol: Molecule, ids?: Iterable<number>): Pro
       bond.stereo = st;
       if (bond.stereo !== 'none') [bond.a, bond.b] = [a, b];
     }
+    // Overlaps left after the layout (bulky ligands on a pinned metal centre) are turned apart.
+    resolveOverlaps(mol, part, new Set([...pinned, ...metalShell(mol, part)]));
     straighten();
     cleaned++;
   }
@@ -326,4 +332,15 @@ export async function cleanStructure(mol: Molecule, ids?: Iterable<number>): Pro
   // so a cleaned selection does not shove the rest around).
   if (!ids) separateParts(mol, components(mol, mol.atoms.keys()));
   return { cleaned, skipped };
+}
+
+/** Metal atoms of a part with their directly bound atoms (kept in place when resolving overlaps). */
+function metalShell(mol: Molecule, part: number[]): Set<number> {
+  const out = new Set<number>();
+  for (const id of part) {
+    if (!isMetal(mol.atom(id).el)) continue;
+    out.add(id);
+    for (const n of mol.neighbors(id)) out.add(n.id);
+  }
+  return out;
 }

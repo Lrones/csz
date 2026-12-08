@@ -249,3 +249,127 @@ export function straightenCumulated(mol: Molecule): void {
     move.y = c.y + ((c.y - keep.y) / l) * r;
   }
 }
+
+/**
+ * Resolves unwanted overlaps inside one part: branches hanging on a single acyclic single bond
+ * (a phenyl on its P, a side chain) are turned about the atom they hang on, or mirrored across
+ * the bond, wherever that lowers the overlap of atoms that are not bonded to each other and the
+ * number of crossing bonds. Branches holding a `pinned` atom stay put. Small turns are
+ * preferred. Returns whether anything moved.
+ */
+export function resolveOverlaps(mol: Molecule, ids: Iterable<number>, pinned: ReadonlySet<number> = new Set()): boolean {
+  const part = [...ids];
+  const set = new Set(part);
+  if (part.length < 4) return false;
+  const bonds = [...mol.bonds.values()].filter((b) => set.has(b.a) && set.has(b.b));
+  const near = new Set<string>();
+  const key = (x: number, y: number) => (x < y ? `${x}-${y}` : `${y}-${x}`);
+  const adj = new Map<number, number[]>(part.map((id) => [id, []]));
+  for (const b of bonds) {
+    adj.get(b.a)!.push(b.b);
+    adj.get(b.b)!.push(b.a);
+  }
+  for (const id of part) {
+    const nb = adj.get(id)!;
+    for (const n of nb) {
+      near.add(key(id, n));
+      for (const m of adj.get(n)!) if (m !== id) near.add(key(id, m));
+    }
+  }
+  const pairs: [number, number][] = [];
+  for (let i = 0; i < part.length; i++) for (let j = i + 1; j < part.length; j++) if (!near.has(key(part[i], part[j]))) pairs.push([part[i], part[j]]);
+  const MIN = 0.8;
+  const cross = (p: { x: number; y: number }, q: { x: number; y: number }, r: { x: number; y: number }, s: { x: number; y: number }) => {
+    const d = (q.x - p.x) * (s.y - r.y) - (q.y - p.y) * (s.x - r.x);
+    if (Math.abs(d) < 1e-12) return false;
+    const t = ((r.x - p.x) * (s.y - r.y) - (r.y - p.y) * (s.x - r.x)) / d;
+    const u = ((r.x - p.x) * (q.y - p.y) - (r.y - p.y) * (q.x - p.x)) / d;
+    return t > 0.01 && t < 0.99 && u > 0.01 && u < 0.99;
+  };
+  const cost = () => {
+    let c = 0;
+    for (const [i, j] of pairs) {
+      const a = mol.atom(i);
+      const b = mol.atom(j);
+      const d = Math.hypot(a.x - b.x, a.y - b.y);
+      if (d < MIN) c += 10 * (MIN - d) ** 2;
+    }
+    for (let i = 0; i < bonds.length; i++) {
+      for (let j = i + 1; j < bonds.length; j++) {
+        const [b1, b2] = [bonds[i], bonds[j]];
+        if (b1.a === b2.a || b1.a === b2.b || b1.b === b2.a || b1.b === b2.b) continue;
+        if (cross(mol.atom(b1.a), mol.atom(b1.b), mol.atom(b2.a), mol.atom(b2.b))) c += 1;
+      }
+    }
+    return c;
+  };
+  const ringBonds = new Set<string>();
+  for (const r of mol.rings()) for (let i = 0; i < r.length; i++) ringBonds.add(key(r[i], r[(i + 1) % r.length]));
+  const side = (from: number, block: number) => {
+    const seen = new Set([from]);
+    const stack = [from];
+    while (stack.length) {
+      const cur = stack.pop()!;
+      for (const n of adj.get(cur)!) {
+        if (seen.has(n) || (cur === from && n === block)) continue;
+        seen.add(n);
+        stack.push(n);
+      }
+    }
+    return seen;
+  };
+  // Branches: the smaller side of every acyclic single bond, turned about the other atom.
+  const branches: { pivot: number; axis: number; atoms: number[] }[] = [];
+  for (const b of bonds) {
+    if (b.order !== 1 || ringBonds.has(key(b.a, b.b))) continue;
+    const sb = side(b.b, b.a);
+    if (sb.has(b.a)) continue;
+    const sa = side(b.a, b.b);
+    const [atoms, pivot, axis] = sb.size <= sa.size ? [sb, b.a, b.b] : [sa, b.b, b.a];
+    if (atoms.size < 2 || [...atoms].some((id) => pinned.has(id))) continue;
+    branches.push({ pivot, axis, atoms: [...atoms] });
+  }
+  if (!branches.length) return false;
+  let current = cost();
+  if (current < 1e-9) return false;
+  const angles = [15, -15, 30, -30, 45, -45, 60, -60, 90, -90, 120, -120, 180];
+  let moved = false;
+  for (let iter = 0; iter < 40 && current > 1e-9; iter++) {
+    let best: { br: (typeof branches)[number]; pos: Map<number, { x: number; y: number }>; c: number } | null = null;
+    for (const br of branches) {
+      const p = mol.atom(br.pivot);
+      const ax = mol.atom(br.axis);
+      const old = new Map(br.atoms.map((id) => [id, { x: mol.atom(id).x, y: mol.atom(id).y }]));
+      const trial = (f: (q: { x: number; y: number }) => { x: number; y: number }, penalty: number) => {
+        for (const id of br.atoms) Object.assign(mol.atom(id), f(old.get(id)!));
+        const c = cost() + penalty;
+        if (c < current - 1e-6 && (!best || c < best.c)) best = { br, pos: new Map(br.atoms.map((id) => [id, { x: mol.atom(id).x, y: mol.atom(id).y }])), c };
+        for (const id of br.atoms) Object.assign(mol.atom(id), old.get(id)!);
+      };
+      for (const deg of angles) {
+        const t = (deg * Math.PI) / 180;
+        const [c, s] = [Math.cos(t), Math.sin(t)];
+        trial((q) => ({ x: p.x + (q.x - p.x) * c - (q.y - p.y) * s, y: p.y + (q.x - p.x) * s + (q.y - p.y) * c }), 0.001 * Math.abs(deg));
+      }
+      // Mirror across the bond (pivot -> branch atom); not for branches with wedges or hashes,
+      // which would change their configuration.
+      const inBranch = new Set(br.atoms);
+      if (bonds.some((b) => (b.stereo === 'wedge' || b.stereo === 'hash') && (inBranch.has(b.a) || inBranch.has(b.b)))) continue;
+      const ux = ax.x - p.x;
+      const uy = ax.y - p.y;
+      const ll = ux * ux + uy * uy || 1;
+      trial((q) => {
+        const t = ((q.x - p.x) * ux + (q.y - p.y) * uy) / ll;
+        const fx = p.x + t * ux;
+        const fy = p.y + t * uy;
+        return { x: 2 * fx - q.x, y: 2 * fy - q.y };
+      }, 0.02);
+    }
+    if (!best) break;
+    const chosen = best as { br: (typeof branches)[number]; pos: Map<number, { x: number; y: number }>; c: number };
+    for (const [id, q] of chosen.pos) Object.assign(mol.atom(id), q);
+    current = cost();
+    moved = true;
+  }
+  return moved;
+}

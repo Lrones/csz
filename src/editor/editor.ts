@@ -6,7 +6,7 @@ import { alignBond, snapToBondGrid, swingOnBondGrid } from './nudge';
 import { chargeKind, formula, formulaMarkup, implicitHydrogens, valenceMessage, valenceProblems } from '../model/chemistry';
 import { bondsIn as chargeFormBondsIn, drawnForm, groupBonds, modelForm, setForm, type ChargeForm } from '../model/charge-form';
 import { ABBREVIATIONS, abbreviation, attachmentElement, findAbbreviation } from '../model/abbreviations';
-import { defaultHighlight, elementColor, isElementSymbol, setCustomElementColors } from '../model/elements';
+import { defaultHighlight, elementColor, isElementSymbol, isMetal, setCustomElementColors } from '../model/elements';
 import type { ColorScheme } from '../io/color-schemes';
 import { Molecule, bracketDistance, dist, sameRing, distToSegment, type Atom, type Bond, type BondColoring, type BondOrder, type Bracket, type BracketKind, type Point, type TextBox } from '../model/molecule';
 
@@ -201,7 +201,7 @@ export class Editor {
   /** Called when the context menu closes (a text box being edited is committed then). */
   private onMenuClose: (() => void) | null = null;
   /** Last press with the select/lasso tool, to recognise a double click or double tap. */
-  private lastSelectTap: { time: number; x: number; y: number } | null = null;
+  private lastSelectTap: { time: number; x: number; y: number; count: number } | null = null;
   /** Mouse position over the drawing (model units), for keyboard paste. */
   private pointer: Point | null = null;
   private preview: { mol: Molecule; bonds: number[] } | null = null;
@@ -974,19 +974,29 @@ export class Editor {
       const h = this.hover;
       const hitAtoms =
         h?.type === 'atom' ? [h.id] : h?.type === 'bond' ? [this.mol.bonds.get(h.id)!.a, this.mol.bonds.get(h.id)!.b] : [];
-      // Double click / double tap on an atom or bond selects its whole connected structure;
-      // on an empty spot it selects everything.
+      // Double click / double tap on an atom or bond selects the chemical unit it belongs to
+      // (its ring, or the chain between rings); a triple click the whole connected structure.
+      // On an empty spot a double click selects everything.
       const now = performance.now();
       const last = this.lastSelectTap;
-      const double = !!last && now - last.time < DOUBLE_TAP_MS && Math.hypot(e.clientX - last.x, e.clientY - last.y) < 12;
-      this.lastSelectTap = double ? null : { time: now, x: e.clientX, y: e.clientY };
+      const repeat = !!last && now - last.time < DOUBLE_TAP_MS && Math.hypot(e.clientX - last.x, e.clientY - last.y) < 12;
+      const taps = repeat ? Math.min(3, last!.count + 1) : 1;
+      this.lastSelectTap = taps >= 3 ? null : { time: now, x: e.clientX, y: e.clientY, count: taps };
+      const double = taps >= 2;
+      if (taps === 2 && hitAtoms.length) {
+        if (!e.shiftKey) this.selection.clear();
+        for (const id of chemicalUnit(this.mol, h as { type: 'atom' | 'bond'; id: number })) this.selection.add(id);
+        this.renderOverlay();
+        this.emitChange();
+        this.cb.onStatus?.(`Unit selected (${this.selection.size} atoms) · triple click: whole structure · drag to move, Del to delete`);
+      }
       if (double && !hitAtoms.length) {
         this.gesture = null;
         this.selectAll();
         this.cb.onStatus?.(`Everything selected (${this.selection.size} atoms) · drag to move, Del to delete, Esc to clear`);
         return;
       }
-      if (double) {
+      if (taps === 3) {
         if (!e.shiftKey) this.selection.clear();
         for (const id of this.connected(hitAtoms[0])) this.selection.add(id);
         this.renderOverlay();
@@ -2664,4 +2674,38 @@ export function pointInPolygon(q: Point, pts: Point[]): boolean {
     if (a.y > q.y !== b.y > q.y && q.x < ((b.x - a.x) * (q.y - a.y)) / (b.y - a.y) + a.x) inside = !inside;
   }
   return inside;
+}
+
+/**
+ * The chemical unit of an atom or bond (double click): the smallest ring holding the bond (or
+ * atom); otherwise the chain it belongs to, up to the rings and metal atoms it is attached to.
+ * A metal atom alone is its own unit.
+ */
+export function chemicalUnit(mol: Molecule, h: { type: 'atom' | 'bond'; id: number }): number[] {
+  const rings = mol.rings().sort((x, y) => x.length - y.length);
+  const inRing = new Set(rings.flat());
+  const stop = (id: number) => inRing.has(id) || isMetal(mol.atom(id).el);
+  const chain = (start: number[]) => {
+    const seeds = start.filter((id) => !stop(id));
+    const seen = new Set(seeds);
+    const stack = [...seeds];
+    while (stack.length) {
+      const cur = stack.pop()!;
+      for (const n of mol.neighbors(cur)) {
+        if (seen.has(n.id) || stop(n.id)) continue;
+        seen.add(n.id);
+        stack.push(n.id);
+      }
+    }
+    return [...new Set([...seen, ...start])];
+  };
+  if (h.type === 'bond') {
+    const b = mol.bonds.get(h.id)!;
+    const ring = rings.find((r) => r.some((x, i) => (x === b.a && r[(i + 1) % r.length] === b.b) || (x === b.b && r[(i + 1) % r.length] === b.a)));
+    return ring ?? chain([b.a, b.b]);
+  }
+  const ring = rings.find((r) => r.includes(h.id));
+  if (ring) return ring;
+  if (isMetal(mol.atom(h.id).el)) return [h.id];
+  return chain([h.id]);
 }

@@ -68,4 +68,19 @@ describe('align tool', () => {
     alignBond(m, bonds[1], 15, false, -1);
     expect(deg2(m, bonds[1])).toBeCloseTo(30, 6);
   });
+
+  it('with shift turns only the selected part when the bond lies in the selection', async () => {
+    const { alignBond } = await import('../src/editor/nudge');
+    const { m, bonds, ids } = chain();
+    alignBond(m, bonds[1], 15, true, 0, new Set([ids[1], ids[2]]));
+    const a = deg2(m, bonds[1]);
+    expect(a).toBeCloseTo(Math.round(a / 15) * 15, 6);
+    expect(m.atom(ids[0]).x).toBe(0); // unselected atom stays
+    expect(m.atom(ids[0]).y).toBe(0);
+    // A bond outside the selection: the whole structure turns as before.
+    const c = chain();
+    const other = deg2(c.m, c.bonds[0]) - deg2(c.m, c.bonds[1]);
+    alignBond(c.m, c.bonds[1], 15, true, 0, new Set([c.ids[0]]));
+    expect(deg2(c.m, c.bonds[0]) - deg2(c.m, c.bonds[1])).toBeCloseTo(other, 6);
+  });
 });

@@ -106,3 +106,39 @@ describe('coordination centres from SMILES', () => {
     expect(plain.length).toBe(1); // wedge only
   });
 });
+
+describe('reference check R13, R15, R17', () => {
+  it('draws a platinacyclobutanone as a square', async () => {
+    const m = (await smilesToMolecule('O=C1C([Cs])C([Cs])[Pt]1([Rb])[Rb]'))!;
+    const pt = metalOf(m, 'Pt');
+    const ring = m.rings().find((r) => r.length === 4 && r.includes(pt.id))!;
+    const i = ring.indexOf(pt.id);
+    const [d1, x, d2] = [1, 2, 3].map((k) => m.atom(ring[(i + k) % 4]));
+    expect(x.x).toBeCloseTo(d1.x + d2.x - pt.x, 6);
+    expect(x.y).toBeCloseTo(d1.y + d2.y - pt.y, 6);
+    const dot = (d1.x - pt.x) * (d2.x - pt.x) + (d1.y - pt.y) * (d2.y - pt.y);
+    expect(Math.abs(dot)).toBeLessThan(1e-6);
+  });
+
+  it('ends an η2 line before the double bond it points at', async () => {
+    const m = (await smilesToMolecule('O=C1O[Ni]1([Fr])[Fr]'))!;
+    expect(m.haptics.size).toBe(1);
+    const h = [...m.haptics.values()][0];
+    const o = { style: STYLES[0], colors: 'mono' as const, dativeArrows: true };
+    const svg = renderBody(m, o);
+    const k = STYLES[0].bondLength;
+    const mid = m.centroid(h.atoms);
+    // No line of the drawing ends at the bond's middle.
+    const ends = [...svg.matchAll(/x2="([-\d.]+)" y2="([-\d.]+)"/g)].map((x) => ({ x: +x[1], y: +x[2] }));
+    expect(ends.every((p) => Math.hypot(p.x - mid.x * k, p.y - mid.y * k) > STYLES[0].lineWidth)).toBe(true);
+  });
+
+  it('draws the arrowhead of a hashed dative wedge open', () => {
+    const m = new Molecule();
+    const n = m.addAtom('N', 1, 0);
+    const co = m.addAtom('Co', 0, 0);
+    m.addBond(n.id, co.id, 1, { kind: 'dative', stereo: 'hash' });
+    const svg = renderBody(m, { style: STYLES[0], colors: 'mono', dativeArrows: true });
+    expect(svg).toMatch(/<path d="M[^"]*Z" fill="none" stroke=/);
+  });
+});

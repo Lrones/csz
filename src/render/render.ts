@@ -999,9 +999,22 @@ function drawDativeWedge(ctx: Ctx, bond: Bond): void {
   const head = Math.max(3.2 * s.lineWidth, s.bondLength * 0.2);
   const hw = head * (2.2 / 5.5);
   const base = { x: pm.x + ux * head, y: pm.y + uy * head };
-  ctx.out.push(
-    `<path d="M${fmt(pm.x)} ${fmt(pm.y)} L${fmt(base.x + nx * hw)} ${fmt(base.y + ny * hw)} L${fmt(base.x - nx * hw)} ${fmt(base.y - ny * hw)} Z" fill="${col}"/>`,
-  );
+  if (bond.stereo === 'hash') {
+    // Behind the plane: an open (unfilled) arrowhead, its outline inside the filled head's shape.
+    const lw = s.lineWidth;
+    const tipIn = (lw / 2) * Math.hypot(head, hw) / hw;
+    const k = (head - tipIn - lw / 2) / head;
+    const tip = { x: pm.x + ux * tipIn, y: pm.y + uy * tipIn };
+    const b2 = { x: base.x - ux * (lw / 2), y: base.y - uy * (lw / 2) };
+    const hw2 = hw * k;
+    ctx.out.push(
+      `<path d="M${fmt(tip.x)} ${fmt(tip.y)} L${fmt(b2.x + nx * hw2)} ${fmt(b2.y + ny * hw2)} L${fmt(b2.x - nx * hw2)} ${fmt(b2.y - ny * hw2)} Z" fill="none" stroke="${col}" stroke-width="${fmt(lw)}" stroke-linejoin="miter"/>`,
+    );
+  } else {
+    ctx.out.push(
+      `<path d="M${fmt(pm.x)} ${fmt(pm.y)} L${fmt(base.x + nx * hw)} ${fmt(base.y + ny * hw)} L${fmt(base.x - nx * hw)} ${fmt(base.y - ny * hw)} Z" fill="${col}"/>`,
+    );
+  }
   // The body starts just inside the head and widens to the bold width at the donor.
   const start = { x: base.x - ux * head * 0.27, y: base.y - uy * head * 0.27 };
   const w0 = s.lineWidth / 2;
@@ -1027,6 +1040,14 @@ function drawDativeWedge(ctx: Ctx, bond: Bond): void {
 }
 
 let gapCounter = 0;
+
+/**
+ * White space on each side of the upper bond where bonds cross, and between an η2 line and the
+ * bond it points at (Leon 2026-12-07: the same gap for both, a little smaller than before).
+ */
+function crossClearance(s: DrawingStyle): number {
+  return Math.max(s.lineWidth * 1.3, s.bondLength * 0.05);
+}
 
 /** Stacking rank of a bond where two bonds cross: higher lies on top. */
 function crossRank(b: Bond): number {
@@ -1072,7 +1093,7 @@ function crossingGaps(ctx: Ctx): Map<number, { p: Point; q: Point; width: number
       const iOnTop = crossRank(bi) > crossRank(bj);
       const tie = crossRank(bi) === crossRank(bj);
       const [lower, upper, us] = iOnTop ? [bj, bi, seg[i]] : tie || !iOnTop ? [bi, bj, seg[j]] : [bi, bj, seg[j]];
-      const gap = width(upper) + 2 * Math.max(s.lineWidth * 1.6, s.bondLength * 0.06);
+      const gap = width(upper) + 2 * crossClearance(s);
       // The hole is a short piece of the upper bond centred on the crossing, just long enough to
       // cut straight through the lower bond. Running the hole along the whole upper bond would
       // end it at the upper bond's atom: a crossing near that end was then cut at a slant.
@@ -1096,7 +1117,7 @@ function crossingGaps(ctx: Ctx): Map<number, { p: Point; q: Point; width: number
     const pb = ctx.pos(mol.atom(up.b));
     const lu = Math.hypot(pb.x - pa.x, pb.y - pa.y) || 1;
     const e = { x: (pb.x - pa.x) / lu, y: (pb.y - pa.y) / lu };
-    const gap = width(up) + 2 * Math.max(s.lineWidth * 1.6, s.bondLength * 0.06);
+    const gap = width(up) + 2 * crossClearance(s);
     for (const at of mol.atoms.values()) {
       if (at.id === up.a || at.id === up.b || ctx.boxes.get(at.id)) continue;
       const q = ctx.pos(at);
@@ -1454,8 +1475,32 @@ function drawHaptic(ctx: Ctx, h: { metal: number; atoms: number[] }): void {
     }
     return;
   }
-  // A ring in perspective: the η line passes behind the bold front edge, with a gap.
   const col = bondColor(ctx, metal);
+  // η2 to a bond (alkene, alkyne, CO2): the line ends just before the bond's nearest line, with
+  // a gap like at a crossing, only a little smaller (as drawn in the Red Book).
+  const pi = h.atoms.length === 2 ? mol.bondBetween(h.atoms[0], h.atoms[1]) : undefined;
+  if (pi) {
+    const s = o.style;
+    const pa = ctx.pos(mol.atom(pi.a));
+    const pb = ctx.pos(mol.atom(pi.b));
+    const bl = Math.hypot(pb.x - pa.x, pb.y - pa.y) || 1;
+    const n = { x: -(pb.y - pa.y) / bl, y: (pb.x - pa.x) / bl };
+    const d = s.bondSpacing * s.bondLength;
+    const offsets =
+      pi.order === 3 ? [-d, 0, d] : pi.order === 2 && !ctx.aroBonds.has(pi.id) ? (doubleBondSide(ctx, pi) === 0 ? [-d / 2, d / 2] : [0, d * doubleBondSide(ctx, pi)]) : [0];
+    // Side of the bond the metal is on; the nearest drawn line on that side.
+    const sm = Math.sign((pm.x - pc.x) * n.x + (pm.y - pc.y) * n.y) || 1;
+    const edge = Math.max(...offsets.map((x) => x * sm));
+    const wide = pi.stereo === 'bold' || pi.stereo === 'wedge' ? Math.max(s.boldWidth, s.lineWidth) / 2 : s.lineWidth / 2;
+    const gap = crossClearance(s);
+    const len = Math.hypot(pc.x - pm.x, pc.y - pm.y) || 1;
+    const v = { x: (pc.x - pm.x) / len, y: (pc.y - pm.y) / len };
+    const sin = Math.abs(v.x * n.x + v.y * n.y) || 1;
+    const back = (edge + wide + gap + s.lineWidth / 2) / sin;
+    if (len - back > s.lineWidth) line(ctx, pm, { x: pc.x - v.x * back, y: pc.y - v.y * back }, col, col);
+    return;
+  }
+  // A ring in perspective: the η line passes behind the bold front edge, with a gap.
   const front = ring ? frontCrossing(ctx, ring, pm, pc) : null;
   if (front !== null) {
     const len = Math.hypot(pc.x - pm.x, pc.y - pm.y);

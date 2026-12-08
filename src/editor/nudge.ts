@@ -73,7 +73,18 @@ function reach(mol: Molecule, start: number, skip?: number): Set<number> {
  * swings about the other end atom (the rest keeps its shape), and a ring bond turns about its
  * centre. Returns false when nothing changed.
  */
-export function alignBond(mol: Molecule, bondId: number, stepDeg: number, whole: boolean, turn: 0 | 1 | -1 = 0): boolean {
+/**
+ * `whole`: the structure turns as a whole, or only `selected` when the bond lies in that
+ * selection (part of a molecule selected).
+ */
+export function alignBond(
+  mol: Molecule,
+  bondId: number,
+  stepDeg: number,
+  whole: boolean,
+  turn: 0 | 1 | -1 = 0,
+  selected?: ReadonlySet<number>,
+): boolean {
   const bond = mol.bonds.get(bondId);
   if (!bond) return false;
   const a = mol.atom(bond.a);
@@ -89,6 +100,7 @@ export function alignBond(mol: Molecule, bondId: number, stepDeg: number, whole:
   const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
   if (whole) {
     atoms = reach(mol, a.id);
+    if (selected?.has(a.id) && selected.has(b.id)) atoms = new Set([...atoms].filter((id) => selected.has(id)));
     pivot = mid;
   } else {
     const sideB = reach(mol, b.id, bond.id);

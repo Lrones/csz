@@ -1,3 +1,5 @@
+import { curvePartAt } from '../render/curves';
+import { shapePartAt } from '../render/shapes';
 import { bracketDistance, distToSegment, type Molecule, type Point } from '../model/molecule';
 
 const ATOM_RADIUS = 0.32;
@@ -36,6 +38,25 @@ export function eraseAt(mol: Molecule, p: Point): boolean {
   for (const h of [...mol.haptics.values()]) {
     if (distToSegment(p, mol.atom(h.metal), mol.centroid(h.atoms)) < 0.15) {
       mol.removeHaptic(h.id);
+      changed = true;
+    }
+  }
+  for (const c of [...mol.curves.values()]) {
+    if (curvePartAt(mol, c, p, 0.12)) {
+      mol.curves.delete(c.id);
+      changed = true;
+    }
+  }
+  for (const sh of [...mol.shapes.values()]) {
+    // Only the outline: rubbing over the inside of a filled frame keeps it.
+    if (shapePartAt({ ...sh, fill: undefined }, p, 0.12)) {
+      mol.shapes.delete(sh.id);
+      changed = true;
+    }
+  }
+  for (const ar of [...mol.arrows.values()]) {
+    if (distToSegment(p, { x: ar.x1, y: ar.y1 }, { x: ar.x2, y: ar.y2 }) < BOND_RADIUS) {
+      mol.arrows.delete(ar.id);
       changed = true;
     }
   }

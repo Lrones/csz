@@ -59,7 +59,10 @@ describe('free text labels', () => {
     m.addBond(c.id, r.id);
     expect(implicitHydrogens(m, r)).toBe(0);
     expect(formula(m).formula).not.toMatch(/polymer/);
-    expect(renderBody(m, { style: STYLES[0], colors: 'mono', dativeArrows: true })).toContain('>polymer "A"<');
+    const svg = renderBody(m, { style: STYLES[0], colors: 'mono', dativeArrows: true });
+    expect(svg.replace(/<\/?tspan[^>]*>/g, '')).toContain('>polymer "A"<');
+    // A terminal text label is attached at its first character, not centred on the atom.
+    expect(Number(/<text x="([-\d.]+)"/.exec(svg)![1])).toBeGreaterThan(5);
     const res = await analyse(m);
     expect(res!.smiles).toBe('');
     expect(res!.warning).toMatch(/text labels/);

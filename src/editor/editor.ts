@@ -1,3 +1,4 @@
+import { components, relieveCrowding } from '../model/layout';
 import { hapticRing, isPerspective, setPerspective } from '../model/perspective';
 import { applyCollapse, expandLabel, planCollapse } from '../chem/collapse';
 import { analyse, cleanStructure, isRDKitLoaded, loadRDKit } from '../chem/rdkit';
@@ -8,7 +9,7 @@ import { bondsIn as chargeFormBondsIn, drawnForm, groupBonds, modelForm, setForm
 import { ABBREVIATIONS, abbreviation, attachmentElement, findAbbreviation } from '../model/abbreviations';
 import { defaultHighlight, elementColor, isElementSymbol, isMetal, setCustomElementColors } from '../model/elements';
 import type { ColorScheme } from '../io/color-schemes';
-import { Molecule, bracketDistance, dist, sameRing, distToSegment, type Atom, type Bond, type BondColoring, type BondOrder, type Bracket, type BracketKind, type Point, type TextBox } from '../model/molecule';
+import { Molecule, bracketDistance, dist, sameRing, distToSegment, ARROW_KINDS, type Arrow, type ArrowKind, type CurveEnd, type CurvedArrow, type Shape, type ShapeKind, SHAPE_KINDS, type Atom, type Bond, type BondColoring, type BondOrder, type Bracket, type BracketKind, type Point, type TextBox } from '../model/molecule';
 
 /** Escapes text for an HTML attribute or element. */
 function esc(s: string): string {
@@ -54,6 +55,11 @@ function coloringButtons(current: BondColoring, col: string, el: string): string
 import { PART_ANGLE, hydrogenPosition, labelPartPositions, type LabelPart } from '../render/render';
 import { aromaticRings, bounds, cumulatedCarbon, bracketSvg, doubleBondPlacement, hasLabel, labelExtents, partialPosition, renderBody, ringCircleOverride, textBoxExtent } from '../render/render';
 import { normalizeStyle, styleById, type DrawingStyle } from '../render/style';
+import { ARROW_NAMES, arrowExtent, arrowIconSvg, arrowPartAt, arrowShapeSvg, fitArrowToText } from '../render/arrows';
+import { addNumbers, renumber } from './numbers';
+import { SHAPE_NAMES, shapeIconSvg, shapePartAt, shapeSvg } from '../render/shapes';
+import { arrangeScheme } from './arrange';
+import { bendThrough, bezierAt, curveGeometry, curveIconSvg, curvePartAt, curveSvg } from '../render/curves';
 import { makeDraggable } from './draggable';
 import { eraseAlong, eraseAt, removeBondTidy } from './erase';
 import { ElementKeys } from './keys';
@@ -70,7 +76,7 @@ import {
   type BondTool,
 } from './sketch';
 
-export type Tool = 'draw' | 'erase' | 'select' | 'lasso' | 'bracket' | 'text' | 'align';
+export type Tool = 'draw' | 'erase' | 'select' | 'lasso' | 'bracket' | 'text' | 'align' | 'arrow' | 'curve' | 'plus' | 'shape';
 export type Template = { kind: 'bond' } | { kind: 'ring'; n: number; aromatic: boolean } | { kind: 'element'; el: string };
 type Hover =
   | { type: 'atom'; id: number }
@@ -78,6 +84,12 @@ type Hover =
   | { type: 'haptic'; id: number }
   | { type: 'bracket'; id: number }
   | { type: 'text'; id: number }
+  /** A scheme arrow: its tail or head end (drag to change length and direction) or its body. */
+  | { type: 'arrow'; id: number; part: 'tail' | 'head' | 'body' }
+  /** A curved (electron-pushing) arrow: drag an end to another atom or bond, the body to bend it. */
+  | { type: 'curve'; id: number; part: 'tail' | 'head' | 'body' }
+  /** A shape: its corner (resize), the start of a line, or its outline (move). */
+  | { type: 'shape'; id: number; part: 'corner' | 'start' | 'body' }
   /** The partial charge (δ+, δ−) of atom `id`. */
   | { type: 'partial'; id: number }
   /** The H written in the label of atom `id`; it can be dragged to another side of the symbol. */
@@ -114,6 +126,10 @@ export interface EditorCallbacks {
   onClipboard?: () => void;
   /** An element was placed by the user; `replacesLast` = two-key upgrade of the previous one. */
   onElementUsed?: (el: string, replacesLast: boolean) => void;
+  /** The kind of new arrows changed (picked in an arrow's menu). */
+  onArrowKind?: (kind: ArrowKind) => void;
+  /** The kind of new curved arrows changed (picked in a curved arrow's menu). */
+  onCurveKind?: (kind: CurvedArrow['kind']) => void;
 }
 
 const PX_PER_BOND = 44;
@@ -150,7 +166,15 @@ export class Editor {
   private lastRingFill?: string;
   /** Kind of new brackets: square (ions, complexes), round (repeating units) or curly. The last kind picked in a bracket menu is reused. */
   bracketKind: BracketKind = 'square';
+  /** Kind of new scheme arrows; the last kind picked in an arrow menu or the tool bar. */
+  arrowKind: ArrowKind = 'forward';
+  /** Kind of new curved arrows: electron pair (full head) or single electron (fishhook). */
+  curveKind: CurvedArrow['kind'] = 'pair';
+  /** Kind of new shapes. */
+  shapeKind: ShapeKind = 'rect';
   template: Template = { kind: 'bond' };
+  /** Atoms present at the last commit: newer ones were just drawn (see commit). */
+  private knownAtoms = new Set<number>();
   settings: ViewSettings = {
     style: 'acs',
     colors: 'jmol',
@@ -179,8 +203,15 @@ export class Editor {
   private gesture:
     | { mode: 'stroke'; points: Point[] }
     | { mode: 'erase'; last: Point; changed: boolean }
-    | { mode: 'drag'; atoms: number[]; brackets?: number[]; texts?: number[]; editText?: number; start: Point; last: Point; moved: boolean; origin?: Point }
+    | { mode: 'drag'; atoms: number[]; brackets?: number[]; texts?: number[]; arrows?: number[]; shapes?: number[]; editText?: number; editArrow?: number; start: Point; last: Point; moved: boolean; origin?: Point }
     | { mode: 'bracket'; start: Point; end: Point }
+    | { mode: 'arrow'; start: Point; end: Point; free: boolean }
+    | { mode: 'arrowEnd'; id: number; end: 'tail' | 'head'; moved: boolean }
+    | { mode: 'curve'; from: CurveEnd; start: Point; end: Point }
+    | { mode: 'shape'; start: Point; end: Point; square: boolean }
+    | { mode: 'shapeEnd'; id: number; end: 'corner' | 'start'; moved: boolean }
+    | { mode: 'curveBend'; id: number; moved: boolean }
+    | { mode: 'curveEnd'; id: number; end: 'tail' | 'head'; orig: CurveEnd; moved: boolean }
     | { mode: 'partial'; id: number; moved: boolean }
     | { mode: 'part'; id: number; part: LabelPart; moved: boolean }
     | { mode: 'pan'; last: { x: number; y: number } }
@@ -198,6 +229,10 @@ export class Editor {
   selection = new Set<number>();
   /** Selected text boxes (they move and are deleted with the selected atoms). */
   textSelection = new Set<number>();
+  /** Selected scheme arrows (they move and are deleted with the selection). */
+  arrowSelection = new Set<number>();
+  /** Selected shapes. */
+  shapeSelection = new Set<number>();
   /** Called when the context menu closes (a text box being edited is committed then). */
   private onMenuClose: (() => void) | null = null;
   /** Last press with the select/lasso tool, to recognise a double click or double tap. */
@@ -274,7 +309,7 @@ export class Editor {
 
   setMolecule(mol: Molecule, fit = true): void {
     this.mol = mol;
-    this.commit();
+    this.commit(false);
     if (fit) this.fit();
   }
 
@@ -306,7 +341,7 @@ export class Editor {
     }
     for (const b of other.bonds.values()) this.mol.addBond(map.get(b.a)!, map.get(b.b)!, b.order, { kind: b.kind, stereo: b.stereo });
     for (const h of other.haptics.values()) this.mol.addHaptic(map.get(h.metal)!, h.atoms.map((x) => map.get(x)!));
-    this.commit();
+    this.commit(false);
     this.fit();
   }
 
@@ -322,10 +357,17 @@ export class Editor {
    * clipboard. It stays in this page; nothing goes to the system clipboard.
    */
   copy(): boolean {
-    const ids = this.selection.size ? [...this.selection].filter((id) => this.mol.atoms.has(id)) : [...this.mol.atoms.keys()];
-    if (!ids.length) return false;
-    clipboard = { csz: serializeCsz(this.mol.subset(ids)), pastes: 0 };
-    this.cb.onStatus?.(`Copied ${ids.length} atom${ids.length === 1 ? '' : 's'}`);
+    const any = this.selection.size || this.textSelection.size || this.arrowSelection.size || this.shapeSelection.size;
+    const ids = any ? [...this.selection].filter((id) => this.mol.atoms.has(id)) : [...this.mol.atoms.keys()];
+    const part = this.mol.subset(ids);
+    // Text boxes and arrows go along: the selected ones, or all of them when nothing is selected.
+    for (const t of this.mol.texts.values()) if (!any || this.textSelection.has(t.id)) part.texts.set(t.id, { ...t });
+    for (const a of this.mol.arrows.values()) if (!any || this.arrowSelection.has(a.id)) part.arrows.set(a.id, { ...a });
+    for (const sh of this.mol.shapes.values()) if (!any || this.shapeSelection.has(sh.id)) part.shapes.set(sh.id, { ...sh });
+    if (!ids.length && !part.texts.size && !part.arrows.size && !part.shapes.size) return false;
+    clipboard = { csz: serializeCsz(part), pastes: 0 };
+    const extra = part.texts.size + part.arrows.size;
+    this.cb.onStatus?.(`Copied ${ids.length} atom${ids.length === 1 ? '' : 's'}${extra ? ` and ${extra} text${extra === 1 ? '' : 's'}/arrow${extra === 1 ? '' : 's'}` : ''}`);
     this.cb.onClipboard?.();
     return true;
   }
@@ -337,12 +379,19 @@ export class Editor {
   }
 
   cut(): boolean {
+    const any = this.selection.size || this.textSelection.size || this.arrowSelection.size || this.shapeSelection.size;
     if (!this.copy()) return false;
-    const ids = this.selection.size ? [...this.selection] : [...this.mol.atoms.keys()];
+    const ids = any ? [...this.selection] : [...this.mol.atoms.keys()];
     for (const id of ids) if (this.mol.atoms.has(id)) this.mol.removeAtom(id);
+    for (const id of any ? this.textSelection : [...this.mol.texts.keys()]) this.mol.texts.delete(id);
+    for (const id of any ? this.arrowSelection : [...this.mol.arrows.keys()]) this.mol.arrows.delete(id);
+    for (const id of any ? this.shapeSelection : [...this.mol.shapes.keys()]) this.mol.shapes.delete(id);
+    this.shapeSelection.clear();
     this.selection.clear();
+    this.textSelection.clear();
+    this.arrowSelection.clear();
     this.hover = null;
-    this.commit();
+    this.commit(false);
     return true;
   }
 
@@ -354,22 +403,28 @@ export class Editor {
   paste(at?: Point): boolean {
     if (!clipboard) return false;
     const part = parseCsz(clipboard.csz).molecule;
-    if (!part.atoms.size) return false;
+    if (!part.atoms.size && !part.texts.size && !part.arrows.size && !part.shapes.size) return false;
     let dx: number;
     let dy: number;
     if (at) {
-      const xs = [...part.atoms.values()].map((a) => a.x);
-      const ys = [...part.atoms.values()].map((a) => a.y);
+      // Centre the pasted part (atoms, arrows and text corners) on the pointer.
+      const pts = [...part.atoms.values(), ...part.texts.values(), ...[...part.arrows.values(), ...part.shapes.values()].flatMap((a) => [{ x: a.x1, y: a.y1 }, { x: a.x2, y: a.y2 }])];
+      const xs = pts.map((q) => q.x);
+      const ys = pts.map((q) => q.y);
       dx = at.x - (Math.min(...xs) + Math.max(...xs)) / 2;
       dy = at.y - (Math.min(...ys) + Math.max(...ys)) / 2;
     } else {
       clipboard.pastes++;
       dx = dy = 1.5 * clipboard.pastes;
     }
+    const [texts0, arrows0, shapes0] = [new Set(this.mol.texts.keys()), new Set(this.mol.arrows.keys()), new Set(this.mol.shapes.keys())];
     const ids = this.mol.merge(part, dx, dy);
     this.selection = new Set(ids);
+    this.textSelection = new Set([...this.mol.texts.keys()].filter((id) => !texts0.has(id)));
+    this.arrowSelection = new Set([...this.mol.arrows.keys()].filter((id) => !arrows0.has(id)));
+    this.shapeSelection = new Set([...this.mol.shapes.keys()].filter((id) => !shapes0.has(id)));
     this.hover = null;
-    this.commit();
+    this.commit(false);
     this.cb.onStatus?.(`Pasted ${ids.length} atom${ids.length === 1 ? '' : 's'} · drag to move`);
     return true;
   }
@@ -396,7 +451,7 @@ export class Editor {
     const ids = this.mol.merge(part, dx, dy);
     this.selection = new Set(ids);
     this.hover = null;
-    this.commit();
+    this.commit(false);
     this.fit();
   }
 
@@ -466,7 +521,21 @@ export class Editor {
     return serializeCsz(this.mol, { ...this.settings });
   }
 
-  commit(): void {
+  /**
+   * Records the drawing as a step of the history and redraws. `relieve`: atoms added since the
+   * last step (a ring or bond drawn by hand) get room where they crowd their neighbours
+   * (relieveCrowding); off for pasted, inserted and loaded drawings, which keep their layout.
+   */
+  commit(relieve = true): void {
+    if (relieve) {
+      const fresh = [...this.mol.atoms.keys()].filter((id) => !this.knownAtoms.has(id));
+      if (fresh.length && fresh.length < this.mol.atoms.size) {
+        const isFresh = new Set(fresh);
+        for (const part of components(this.mol, this.mol.atoms.keys())) if (part.some((id) => isFresh.has(id))) relieveCrowding(this.mol, part);
+      }
+    }
+    this.knownAtoms = new Set(this.mol.atoms.keys());
+    renumber(this.mol, this.style); // compound numbers stay consecutive in reading order
     const snap = serializeCsz(this.mol);
     if (snap !== this.history[this.historyIndex]) {
       this.history = this.history.slice(0, this.historyIndex + 1);
@@ -502,6 +571,7 @@ export class Editor {
   }
 
   private afterHistory(): void {
+    this.knownAtoms = new Set(this.mol.atoms.keys());
     this.hover = null;
     this.atomCip.clear();
     this.bondCip.clear();
@@ -525,7 +595,9 @@ export class Editor {
     const rect = this.svg.getBoundingClientRect();
     const w = rect.width || 800;
     const h = rect.height || 600;
-    if (this.mol.atoms.size === 0) {
+    // Atoms, arrow ends and text corners: a scheme fits as a whole.
+    const pts: Point[] = [...this.mol.atoms.values(), ...this.mol.texts.values(), ...[...this.mol.arrows.values()].flatMap((r) => [{ x: r.x1, y: r.y1 }, { x: r.x2, y: r.y2 }])];
+    if (pts.length === 0) {
       const s0 = this.pxPerBond();
       this.view = { ox: -w / 2 / s0, oy: -h / 2 / s0, s: s0 };
       return this.render();
@@ -534,7 +606,7 @@ export class Editor {
     let minY = Infinity;
     let maxX = -Infinity;
     let maxY = -Infinity;
-    for (const a of this.mol.atoms.values()) {
+    for (const a of pts) {
       minX = Math.min(minX, a.x);
       minY = Math.min(minY, a.y);
       maxX = Math.max(maxX, a.x);
@@ -610,6 +682,34 @@ export class Editor {
       under = line(br.x1) + line(br.x2);
     } else if (h?.type === 'text' && this.mol.texts.has(h.id)) {
       under = this.textRect(this.mol.texts.get(h.id)!, '#dbe6fe');
+    } else if (h?.type === 'shape' && this.mol.shapes.has(h.id)) {
+      const sh = this.mol.shapes.get(h.id)!;
+      marksOver += `<g opacity="0.45" stroke-width="2">${shapeSvg({ ...sh, dashed: false }, { ...this.style, lineWidth: this.style.lineWidth * 3 }, '#60a5fa')}</g>`;
+      if (h.part !== 'body') {
+        const [x, y] = h.part === 'corner' ? [sh.x2, sh.y2] : [sh.x1, sh.y1];
+        marksOver += `<circle cx="${x * bl}" cy="${y * bl}" r="${0.12 * bl}" fill="#2563eb" fill-opacity="0.35"/>`;
+      }
+    } else if (h?.type === 'curve' && this.mol.curves.has(h.id)) {
+      const g = curveGeometry(this.mol, this.mol.curves.get(h.id)!);
+      if (g) {
+        const P = (q: Point) => `${q.x * bl} ${q.y * bl}`;
+        under = `<path d="M${P(g.p0)}C${P(g.c1)} ${P(g.c2)} ${P(g.p3)}" fill="none" stroke="#dbe6fe" stroke-width="${0.22 * bl}" stroke-linecap="round"/>`;
+        if (h.part !== 'body') {
+          const q = h.part === 'head' ? g.p3 : g.p0;
+          marksOver += `<circle cx="${q.x * bl}" cy="${q.y * bl}" r="${0.12 * bl}" fill="#2563eb" fill-opacity="0.3"/>`;
+        } else {
+          const q = bezierAt(g, 0.5);
+          marksOver += `<circle cx="${q.x * bl}" cy="${q.y * bl}" r="${0.08 * bl}" fill="#2563eb" fill-opacity="0.35"/>`;
+        }
+      }
+    } else if (h?.type === 'arrow' && this.mol.arrows.has(h.id)) {
+      const ar = this.mol.arrows.get(h.id)!;
+      under = this.arrowMark(ar, '#dbe6fe');
+      // The end under the pointer, which a drag moves.
+      if (h.part !== 'body') {
+        const [x, y] = h.part === 'head' ? [ar.x2, ar.y2] : [ar.x1, ar.y1];
+        marksOver += `<circle cx="${x * bl}" cy="${y * bl}" r="${0.14 * bl}" fill="#2563eb" fill-opacity="0.3"/>`;
+      }
     } else if (h?.type === 'part' && this.mol.atoms.has(h.id)) {
       const a = this.mol.atom(h.id);
       const q = labelPartPositions(this.mol, a, this.style).find((x) => x.part === h.part);
@@ -631,6 +731,11 @@ export class Editor {
     for (const id of [...this.selection]) if (!this.mol.atoms.has(id)) this.selection.delete(id);
     for (const id of [...this.textSelection]) if (!this.mol.texts.has(id)) this.textSelection.delete(id);
     for (const id of this.textSelection) under = this.textRect(this.mol.texts.get(id)!, '#bfdbfe') + under;
+    for (const id of [...this.arrowSelection]) if (!this.mol.arrows.has(id)) this.arrowSelection.delete(id);
+    for (const id of this.arrowSelection) under = this.arrowMark(this.mol.arrows.get(id)!, '#bfdbfe') + under;
+    for (const id of [...this.shapeSelection]) if (!this.mol.shapes.has(id)) this.shapeSelection.delete(id);
+    for (const id of this.shapeSelection)
+      under += `<g opacity="0.8">${shapeSvg({ ...this.mol.shapes.get(id)!, dashed: false, fill: undefined }, { ...this.style, lineWidth: 0.2 * bl }, '#bfdbfe')}</g>`;
     if (this.selection.size) {
       let sel = '';
       for (const b of this.mol.bonds.values()) {
@@ -663,6 +768,19 @@ export class Editor {
         const preview: Bracket = { id: 0, kind: this.bracketKind, x1: Math.min(a.x, b.x), y1: Math.min(a.y, b.y), x2: Math.max(a.x, b.x), y2: Math.max(a.y, b.y) };
         over += `<g opacity="0.55">${bracketSvg(preview, this.style, '#2563eb')}</g>`;
       }
+    }
+    if (this.gesture?.mode === 'shape') {
+      const sh = this.newShape(this.gesture.start, this.gesture.end, this.gesture.square);
+      if (sh) over += `<g opacity="0.55">${shapeSvg(sh, this.style, '#2563eb')}</g>`;
+    }
+    if (this.gesture?.mode === 'curve') {
+      const g = this.gesture;
+      const to = this.curveAnchor(g.end, g.from);
+      if (dist(g.start, g.end) >= 0.3) over += `<g opacity="0.55">${curveSvg(this.mol, { id: 0, kind: this.curveKind, from: g.from, to }, this.style, '#2563eb')}</g>`;
+    }
+    if (this.gesture?.mode === 'arrow') {
+      const ar = this.newArrow(this.gesture.start, this.gesture.end, this.gesture.free);
+      if (ar) over += `<g opacity="0.55">${arrowShapeSvg(ar, this.style, '#2563eb')}</g>`;
     }
     if (this.gesture?.mode === 'stroke' && this.preview) {
       const pm = this.preview.mol;
@@ -801,10 +919,19 @@ export class Editor {
       }
     }
     if (lBest) return { type: 'part', ...lBest };
+    // Curved arrows before atoms: their ends sit close to atoms and bonds.
+    for (const c of [...this.mol.curves.values()].reverse()) {
+      const part = curvePartAt(this.mol, c, p, 0.1);
+      if (part) return { type: 'curve', id: c.id, part };
+    }
     const a = nearestAtom(this.mol, p, 0.32);
     if (a) return { type: 'atom', id: a.id };
     const t = this.textAt(p);
     if (t) return { type: 'text', id: t.id };
+    for (const ar of [...this.mol.arrows.values()].reverse()) {
+      const part = arrowPartAt(ar, p, this.style);
+      if (part) return { type: 'arrow', id: ar.id, part };
+    }
     // Bonds and η bonds compete: the closer line wins (an η line can run close to ring bonds).
     let best: Hover = null;
     let bestD = 0.18;
@@ -827,7 +954,106 @@ export class Editor {
         bestD = d;
       }
     }
-    return best;
+    if (best) return best;
+    // Shapes last: a filled frame lies behind the structures it holds.
+    for (const sh of [...this.mol.shapes.values()].reverse()) {
+      const part = shapePartAt(sh, p);
+      if (part) return { type: 'shape', id: sh.id, part };
+    }
+    return null;
+  }
+
+  /**
+   * Compound numbers that move with a group of moved atoms (anchored to one of them), leaving
+   * out those already moved as text. A single atom (a label being placed) moves alone.
+   */
+  private numbersOf(atoms: number[], texts: number[] = []): number[] {
+    if (atoms.length < 2) return [];
+    const set = new Set(atoms);
+    const skip = new Set(texts);
+    return [...this.mol.texts.values()].filter((t) => t.kind === 'number' && t.anchor !== undefined && set.has(t.anchor) && !skip.has(t.id)).map((t) => t.id);
+  }
+
+  /**
+   * Puts a bold compound number under each selected structure (or every structure when nothing
+   * is selected) that has none yet; numbers run consecutively in reading order.
+   */
+  addCompoundNumbers(): void {
+    const sel = [...this.selection].filter((id) => this.mol.atoms.has(id));
+    const added = addNumbers(this.mol, this.style, sel.length ? sel : undefined);
+    if (!added.length) {
+      this.cb.onStatus?.(this.mol.atoms.size ? 'Every structure already has a number · right-click a number to change it' : 'Draw a structure first');
+      return;
+    }
+    this.commit();
+    this.cb.onStatus?.(`${added.length} compound number${added.length === 1 ? '' : 's'} added · they renumber themselves in reading order; type your own (3a) in a number's menu`);
+  }
+
+  /**
+   * Lines up the selected parts of a scheme (or the whole drawing): structures, horizontal
+   * arrows and "+" signs of a row on one centre line with even gaps.
+   */
+  arrange(): void {
+    const any = this.selection.size || this.arrowSelection.size || this.textSelection.size;
+    const rows = any
+      ? arrangeScheme(this.mol, this.style, [...this.selection].filter((id) => this.mol.atoms.has(id)), this.arrowSelection, this.textSelection)
+      : arrangeScheme(this.mol, this.style);
+    if (!rows) {
+      this.cb.onStatus?.('Nothing to arrange · a row needs at least two parts (structures, arrows, + signs)');
+      return;
+    }
+    this.commit();
+    this.cb.onStatus?.(`Scheme arranged (${rows} row${rows === 1 ? '' : 's'}) · Ctrl+Z undoes it`);
+  }
+
+  /** Background mark of an arrow and its conditions (hover, selection) in the overlay. */
+  private arrowMark(ar: Arrow, fill: string): string {
+    const bl = this.style.bondLength;
+    const e = arrowExtent(ar, this.style);
+    const pad = 0.08 * bl;
+    return `<rect x="${e.x1 - pad}" y="${e.y1 - pad}" width="${e.x2 - e.x1 + 2 * pad}" height="${e.y2 - e.y1 + 2 * pad}" rx="${0.08 * bl}" fill="${fill}"/>`;
+  }
+
+  /**
+   * The arrow a drag of the arrow tool from a to b draws: its direction snaps to the angle grid
+   * (shift: free). A click without dragging gives a horizontal arrow of 2.5 bond lengths.
+   */
+  private newArrow(a: Point, b: Point, free = false): Arrow | null {
+    const len = dist(a, b);
+    if (len < 0.3) return null;
+    let ang = Math.atan2(b.y - a.y, b.x - a.x);
+    if (!free) {
+      const step = (this.style.snapAngle * Math.PI) / 180;
+      ang = Math.round(ang / step) * step;
+    }
+    return { id: 0, kind: this.arrowKind, x1: a.x, y1: a.y, x2: a.x + Math.cos(ang) * len, y2: a.y + Math.sin(ang) * len };
+  }
+
+  /** The shape a drag of the shape tool from a to b draws (shift: square or circle, lines on the angle grid). */
+  private newShape(a: Point, b: Point, square: boolean): Shape | null {
+    if (dist(a, b) < 0.15) return null;
+    let [x2, y2] = [b.x, b.y];
+    if (square && this.shapeKind !== 'line') {
+      const s = Math.max(Math.abs(b.x - a.x), Math.abs(b.y - a.y));
+      [x2, y2] = [a.x + Math.sign(b.x - a.x || 1) * s, a.y + Math.sign(b.y - a.y || 1) * s];
+    } else if (square) {
+      const ar = this.newArrow(a, b);
+      if (ar) [x2, y2] = [ar.x2, ar.y2];
+    }
+    return { id: 0, kind: this.shapeKind, x1: a.x, y1: a.y, x2, y2 };
+  }
+
+  /**
+   * What a curved arrow end at p attaches to: an atom (lone pair or receiving atom), else a
+   * bond, else the free point. `other` is the arrow's other end: an end never attaches to it.
+   */
+  private curveAnchor(p: Point, other?: CurveEnd): CurveEnd {
+    const same = (e: CurveEnd) => !!other && JSON.stringify(e) === JSON.stringify(other);
+    const a = nearestAtom(this.mol, p, 0.32);
+    if (a && !same({ atom: a.id })) return { atom: a.id };
+    const b = nearestBond(this.mol, p, 0.2);
+    if (b && !same({ bond: b.id })) return { bond: b.id };
+    return { x: p.x, y: p.y };
   }
 
   /** Background mark of a text box (hover, selection) in the overlay. */
@@ -856,7 +1082,11 @@ export class Editor {
   }
 
   private setHover(h: Hover): void {
-    const same = h?.type === this.hover?.type && h?.id === this.hover?.id;
+    const same =
+      h?.type === this.hover?.type &&
+      h?.id === this.hover?.id &&
+      (h?.type !== 'arrow' || (this.hover?.type === 'arrow' && h.part === this.hover.part)) &&
+      (h?.type !== 'curve' || (this.hover?.type === 'curve' && h.part === this.hover.part));
     if (same) return;
     this.hover = h;
     this.keys.reset();
@@ -882,6 +1112,21 @@ export class Editor {
     if (h.type === 'bond') return 'Bond · 1/2/3 order, W wedge, H hash, B bold, D dative (D + W/H: dative wedge), - dashed, . dotted, F flip, Del delete';
     if (h.type === 'bracket') return 'Brackets · drag to move, right-click for charge or n, Del delete';
     if (h.type === 'text') return 'Text · drag to move, click with the text tool or right-click to edit, Del delete';
+    if (h.type === 'shape') {
+      const name = SHAPE_NAMES[this.mol.shapes.get(h.id)?.kind ?? 'rect'];
+      if (h.part !== 'body') return `${name} · drag the handle to resize (shift: square / angle grid)`;
+      return `${name} · drag to move, right-click for kind, dashed outline and fill, Del delete`;
+    }
+    if (h.type === 'curve') {
+      const what = this.mol.curves.get(h.id)?.kind === 'single' ? 'Fishhook arrow (one electron)' : 'Curved arrow (electron pair)';
+      if (h.part !== 'body') return `${what}, ${h.part === 'head' ? 'head' : 'tail'} · drag onto another atom or bond`;
+      return `${what} · drag to bend it (or to the other side), right-click for kind and side, Del delete`;
+    }
+    if (h.type === 'arrow') {
+      const name = ARROW_NAMES[this.mol.arrows.get(h.id)?.kind ?? 'forward'][0];
+      if (h.part !== 'body') return `${name} arrow, ${h.part === 'head' ? 'head' : 'tail'} end · drag to change length and direction (snaps to the angle grid, shift: free)`;
+      return `${name} arrow · drag to move, double-click or right-click for conditions and kind, Del delete`;
+    }
     return 'η bond · Del delete, right-click for more';
   }
 
@@ -944,11 +1189,94 @@ export class Editor {
         atoms: withSel ? [...this.selection] : [],
         brackets: withSel ? this.bracketsOfSelection() : [],
         texts: withSel ? [...this.textSelection] : [id],
+        arrows: withSel ? [...this.arrowSelection] : [],
+        shapes: withSel ? [...this.shapeSelection] : [],
         editText: this.tool === 'text' ? id : undefined,
         start: p,
         last: p,
         moved: false,
       };
+      return;
+    }
+    if (this.hover?.type === 'shape' && this.tool !== 'erase' && this.tool !== 'curve' && this.tool !== 'arrow') {
+      const { id, part } = this.hover;
+      if (part !== 'body') {
+        this.gesture = { mode: 'shapeEnd', id, end: part, moved: false };
+        return;
+      }
+      const withSel = this.shapeSelection.has(id);
+      this.gesture = {
+        mode: 'drag',
+        atoms: withSel ? [...this.selection] : [],
+        brackets: withSel ? this.bracketsOfSelection() : [],
+        texts: withSel ? [...this.textSelection] : [],
+        arrows: withSel ? [...this.arrowSelection] : [],
+        shapes: withSel ? [...this.shapeSelection] : [id],
+        start: p,
+        last: p,
+        moved: false,
+      };
+      return;
+    }
+    if (this.tool === 'shape') {
+      this.gesture = { mode: 'shape', start: p, end: p, square: false };
+      return;
+    }
+    if (this.hover?.type === 'curve' && this.tool !== 'erase') {
+      const { id, part } = this.hover;
+      const c = this.mol.curves.get(id)!;
+      this.gesture = part === 'body' ? { mode: 'curveBend', id, moved: false } : { mode: 'curveEnd', id, end: part, orig: part === 'head' ? c.to : c.from, moved: false };
+      return;
+    }
+    if (this.tool === 'curve') {
+      this.gesture = { mode: 'curve', from: this.curveAnchor(p), start: p, end: p };
+      return;
+    }
+    if (this.hover?.type === 'arrow' && this.tool !== 'erase') {
+      const { id, part } = this.hover;
+      if (part !== 'body') {
+        this.gesture = { mode: 'arrowEnd', id, end: part, moved: false };
+        return;
+      }
+      // The body moves the arrow (with the whole selection when the arrow is selected). A click
+      // with the arrow or text tool, or a double click, opens its menu.
+      const withSel = this.arrowSelection.has(id);
+      const now = performance.now();
+      const last = this.lastSelectTap;
+      const double = !!last && now - last.time < DOUBLE_TAP_MS && Math.hypot(e.clientX - last.x, e.clientY - last.y) < 12;
+      this.lastSelectTap = double ? null : { time: now, x: e.clientX, y: e.clientY, count: 1 };
+      if (double) {
+        this.gesture = null;
+        const [cx, cy] = [e.clientX, e.clientY];
+        window.setTimeout(() => this.openArrowMenu(id, cx, cy), 0);
+        return;
+      }
+      this.gesture = {
+        mode: 'drag',
+        atoms: withSel ? [...this.selection] : [],
+        brackets: withSel ? this.bracketsOfSelection() : [],
+        texts: withSel ? [...this.textSelection] : [],
+        arrows: withSel ? [...this.arrowSelection] : [id],
+        shapes: withSel ? [...this.shapeSelection] : [],
+        editArrow: this.tool === 'arrow' || this.tool === 'text' ? id : undefined,
+        start: p,
+        last: p,
+        moved: false,
+      };
+      return;
+    }
+    if (this.tool === 'arrow') {
+      this.gesture = { mode: 'arrow', start: p, end: p, free: false };
+      return;
+    }
+    if (this.tool === 'plus') {
+      // A "+" between the structures of a scheme, centred on the click (on the maths axis).
+      const fs = this.style.fontSize / this.style.bondLength;
+      const t = this.mol.addText(p.x, p.y - 0.62 * fs, '+');
+      const e = this.textExtent(t);
+      t.x = p.x - (e.x2 - e.x1) / 2;
+      this.gesture = null;
+      this.commit();
       return;
     }
     if (this.tool === 'text') {
@@ -1012,7 +1340,7 @@ export class Editor {
           this.emitChange();
         }
         // Brackets around a fully selected part, and selected text boxes, move with it.
-        this.gesture = { mode: 'drag', atoms: [...this.selection], brackets: this.bracketsOfSelection(), texts: [...this.textSelection], start: p, last: p, moved: false };
+        this.gesture = { mode: 'drag', atoms: [...this.selection], brackets: this.bracketsOfSelection(), texts: [...this.textSelection], arrows: [...this.arrowSelection], shapes: [...this.shapeSelection], start: p, last: p, moved: false };
         // Holding still on the selection turns the press into a rotation about this atom/bond.
         const pivot =
           h!.type === 'atom'
@@ -1083,9 +1411,58 @@ export class Editor {
     } else if (g.mode === 'select') {
       g.points.push(p);
       this.renderOverlay();
-    } else if (g.mode === 'bracket') {
+    } else if (g.mode === 'bracket' || g.mode === 'arrow') {
+      g.end = p;
+      if (g.mode === 'arrow') g.free = e.shiftKey;
+      this.renderOverlay();
+    } else if (g.mode === 'curve') {
       g.end = p;
       this.renderOverlay();
+    } else if (g.mode === 'shape') {
+      g.end = p;
+      g.square = e.shiftKey;
+      this.renderOverlay();
+    } else if (g.mode === 'shapeEnd') {
+      const sh = this.mol.shapes.get(g.id);
+      if (!sh) return;
+      let q = p;
+      if (e.shiftKey) {
+        const fixed = g.end === 'corner' ? { x: sh.x1, y: sh.y1 } : { x: sh.x2, y: sh.y2 };
+        const kind = this.shapeKind;
+        this.shapeKind = sh.kind;
+        const ns = this.newShape(fixed, p, true);
+        this.shapeKind = kind;
+        if (ns) q = { x: ns.x2, y: ns.y2 };
+      }
+      if (g.end === 'corner') [sh.x2, sh.y2] = [q.x, q.y];
+      else [sh.x1, sh.y1] = [q.x, q.y];
+      g.moved = true;
+      this.render();
+    } else if (g.mode === 'curveBend') {
+      const c = this.mol.curves.get(g.id);
+      const b = c && bendThrough(this.mol, c, p);
+      if (!c || b === null || b === undefined) return;
+      c.bend = Math.round(b * 1000) / 1000;
+      g.moved = true;
+      this.render();
+    } else if (g.mode === 'curveEnd') {
+      const c = this.mol.curves.get(g.id);
+      if (!c) return;
+      // While dragging, the end follows the pointer; it attaches on release.
+      if (g.end === 'head') c.to = { x: p.x, y: p.y };
+      else c.from = { x: p.x, y: p.y };
+      g.moved = true;
+      this.render();
+    } else if (g.mode === 'arrowEnd') {
+      const ar = this.mol.arrows.get(g.id);
+      if (!ar) return;
+      const fixed = g.end === 'head' ? { x: ar.x1, y: ar.y1 } : { x: ar.x2, y: ar.y2 };
+      const moved = this.newArrow(fixed, p, e.shiftKey);
+      if (!moved) return;
+      if (g.end === 'head') [ar.x2, ar.y2] = [moved.x2, moved.y2];
+      else [ar.x1, ar.y1] = [moved.x2, moved.y2];
+      g.moved = true;
+      this.render();
     } else if (g.mode === 'partial') {
       const a = this.mol.atoms.get(g.id);
       if (!a) return;
@@ -1109,7 +1486,7 @@ export class Editor {
       this.updateRotate(p);
     } else if (g.mode === 'drag') {
       if (this.rotateHold) return; // still deciding between drag and rotate
-      if (g.atoms.length === 1 && !g.texts?.length && !g.brackets?.length) {
+      if (g.atoms.length === 1 && !g.texts?.length && !g.brackets?.length && !g.arrows?.length && !g.shapes?.length) {
         // A single atom (label): with shift its bond snaps to the angle grid.
         const a = this.mol.atom(g.atoms[0]);
         g.origin ??= { x: a.x - (g.last.x - g.start.x), y: a.y - (g.last.y - g.start.y) };
@@ -1130,11 +1507,23 @@ export class Editor {
         br.y1 += p.y - g.last.y;
         br.y2 += p.y - g.last.y;
       }
-      for (const id of g.texts ?? []) {
+      for (const id of [...(g.texts ?? []), ...this.numbersOf(g.atoms, g.texts)]) {
         const t = this.mol.texts.get(id);
         if (!t) continue;
         t.x += p.x - g.last.x;
         t.y += p.y - g.last.y;
+      }
+      for (const id of g.arrows ?? []) {
+        const ar = this.mol.arrows.get(id);
+        if (!ar) continue;
+        [ar.x1, ar.x2] = [ar.x1 + p.x - g.last.x, ar.x2 + p.x - g.last.x];
+        [ar.y1, ar.y2] = [ar.y1 + p.y - g.last.y, ar.y2 + p.y - g.last.y];
+      }
+      for (const id of g.shapes ?? []) {
+        const sh = this.mol.shapes.get(id);
+        if (!sh) continue;
+        [sh.x1, sh.x2] = [sh.x1 + p.x - g.last.x, sh.x2 + p.x - g.last.x];
+        [sh.y1, sh.y2] = [sh.y1 + p.y - g.last.y, sh.y2 + p.y - g.last.y];
       }
       g.last = p;
       g.moved = true;
@@ -1215,6 +1604,53 @@ export class Editor {
     if (g.mode === 'drag') {
       if (g.moved) this.commit();
       else if (g.editText !== undefined) this.openTextMenu(g.editText, e.clientX, e.clientY);
+      else if (g.editArrow !== undefined) this.openArrowMenu(g.editArrow, e.clientX, e.clientY);
+      return;
+    }
+    if (g.mode === 'shape') {
+      const sh = this.newShape(g.start, p, g.square);
+      if (!sh) return this.renderOverlay();
+      const made = this.mol.addShape(sh.kind, sh.x1, sh.y1, sh.x2, sh.y2);
+      this.commit();
+      this.setHover({ type: 'shape', id: made.id, part: 'body' });
+      this.cb.onStatus?.(`${SHAPE_NAMES[made.kind]} added · right-click for dashed outline and fill, drag the corner to resize`);
+      return;
+    }
+    if (g.mode === 'arrowEnd' || g.mode === 'curveBend' || g.mode === 'shapeEnd') {
+      if (g.moved) this.commit();
+      return;
+    }
+    if (g.mode === 'curveEnd') {
+      const c = this.mol.curves.get(g.id);
+      if (!c) return;
+      if (!g.moved) {
+        if (g.end === 'head') c.to = g.orig;
+        else c.from = g.orig;
+        return;
+      }
+      if (g.end === 'head') c.to = this.curveAnchor(p, c.from);
+      else c.from = this.curveAnchor(p, c.to);
+      this.commit();
+      return;
+    }
+    if (g.mode === 'curve') {
+      if (dist(g.start, p) < 0.3) {
+        this.cb.onStatus?.('Curved arrow: drag from the electrons (an atom with its lone pair, or a bond) to where they go (an atom or a bond)');
+        this.renderOverlay();
+        return;
+      }
+      const c = this.mol.addCurve(this.curveKind, g.from, this.curveAnchor(p, g.from));
+      this.commit();
+      this.setHover({ type: 'curve', id: c.id, part: 'body' });
+      this.cb.onStatus?.('Curved arrow added · drag it to bend it, drag its ends onto other atoms or bonds, right-click for kind and side');
+      return;
+    }
+    if (g.mode === 'arrow') {
+      const ar = this.newArrow(g.start, p, g.free) ?? { id: 0, kind: this.arrowKind, x1: g.start.x, y1: g.start.y, x2: g.start.x + 2.5, y2: g.start.y };
+      const made = this.mol.addArrow(ar.kind, ar.x1, ar.y1, ar.x2, ar.y2);
+      this.commit();
+      this.setHover({ type: 'arrow', id: made.id, part: 'body' });
+      this.cb.onStatus?.(`${ARROW_NAMES[made.kind][0]} arrow added · click it (or right-click) to write the conditions above and below, drag its ends to change it`);
       return;
     }
     if (g.mode === 'pan') return;
@@ -1307,6 +1743,22 @@ export class Editor {
     return `<div class="row bond-hl"><span>Highlight</span><button data-bhl-toggle class="${bd.highlight ? 'active' : ''}" title="Highlight this bond">${bd.highlight ? 'on' : 'off'}</button><input type="color" data-bhl-pick value="${cur}" title="Choose the highlight colour"/>${used
       .map((c) => `<button data-bhl="${c}" class="swatch${bd.highlight === c ? ' active' : ''}" style="background:${c}" title="Highlight colour used in this drawing">&nbsp;</button>`)
       .join('')}</div>`;
+  }
+
+  /**
+   * Colour of its own for the label; on a selected atom it colours the whole selection (labels
+   * and the bonds between selected atoms), e.g. to mark the part of a scheme that reacts.
+   */
+  private colorRow(a: Atom): string {
+    const sel = this.selection.has(a.id) && this.selection.size > 1;
+    return `<div class="row"><span>${sel ? 'Colour (selection)' : 'Colour'}</span><input type="color" data-own-color value="${a.color ?? '#00838f'}" title="${sel ? 'Colour of the selected atoms and the bonds between them' : 'Colour of this label, instead of the element colour'}"/><button data-own-color-off class="${a.color ? '' : 'active'}" title="Back to the element colours">none</button></div>`;
+  }
+
+  /** Sets (or clears) the own colour of an atom, or of the whole selection when the atom is selected. */
+  private setOwnColor(a: Atom, color: string | undefined): void {
+    const ids = this.selection.has(a.id) && this.selection.size > 1 ? [...this.selection].filter((id) => this.mol.atoms.has(id)) : [a.id];
+    for (const id of ids) this.mol.atom(id).color = color;
+    if (ids.length > 1) for (const b of this.mol.bonds.values()) if (this.selection.has(b.a) && this.selection.has(b.b)) b.color = color;
   }
 
   private highlightRow(a: Atom): string {
@@ -1422,6 +1874,7 @@ export class Editor {
    */
   private textMenu(id: number, isNew = false): void {
     const t = this.mol.texts.get(id)!;
+    if (t.kind === 'number') return this.numberMenu(t);
     const before = t.text;
     this.menu.innerHTML = `
       <div class="row"><span>Text</span></div>
@@ -1471,7 +1924,10 @@ export class Editor {
         this.mol.texts.delete(id);
         this.hover = null;
         this.commit();
-      } else if (t.text !== before || isNew) this.commit();
+      } else if (t.text !== before || isNew) {
+        if (t.kind === 'number') t.auto = false; // a typed number (3a) is kept as it is
+        this.commit();
+      }
       else this.render();
     };
     const focus = () => {
@@ -1592,6 +2048,201 @@ export class Editor {
       });
     });
     (this.menu.querySelector('[data-f=sup]') as HTMLInputElement).focus();
+  }
+
+  /** Menu of a shape: kind, dashed outline, fill colour, delete. */
+  private shapeMenu(id: number): void {
+    const sh = this.mol.shapes.get(id)!;
+    const FILLS: [string | undefined, string][] = [[undefined, 'None'], ['#f1f1f1', 'Grey'], ['#fff6c2', 'Yellow'], ['#e3efff', 'Blue'], ['#e5f6e5', 'Green'], ['#fde7e7', 'Red']];
+    this.menu.innerHTML = `
+      <div class="row arrow-kinds"><span>Shape</span>${SHAPE_KINDS.map((k) => `<button data-kind="${k}" class="${sh.kind === k ? 'active' : ''}" title="${SHAPE_NAMES[k]}">${shapeIconSvg(k)}</button>`).join('')}</div>
+      <div class="row"><span>Outline</span><button data-dash class="${sh.dashed ? 'active' : ''}" title="Dashed outline">- - -</button></div>
+      ${sh.kind === 'line' ? '' : `<div class="row"><span>Fill</span>${FILLS.map(([c, n]) => `<button data-fill="${c ?? ''}" class="swatch${(sh.fill ?? '') === (c ?? '') ? ' active' : ''}" title="${n}" style="background:${c ?? '#fff'}">${c ? '&nbsp;' : '∅'}</button>`).join('')}</div>`}
+      <div class="row"><button data-del>Delete shape</button></div>`;
+    this.menu.querySelectorAll<HTMLButtonElement>('[data-kind]').forEach((b) =>
+      b.addEventListener('click', () => {
+        sh.kind = b.dataset.kind as ShapeKind;
+        this.shapeKind = sh.kind;
+        this.cb.onArrowKind?.(this.arrowKind);
+        this.commit();
+        this.closeMenu();
+      }),
+    );
+    this.menu.querySelector('[data-dash]')!.addEventListener('click', () => {
+      sh.dashed = !sh.dashed || undefined;
+      this.commit();
+      this.closeMenu();
+    });
+    this.menu.querySelectorAll<HTMLButtonElement>('[data-fill]').forEach((b) =>
+      b.addEventListener('click', () => {
+        sh.fill = b.dataset.fill || undefined;
+        this.commit();
+        this.closeMenu();
+      }),
+    );
+    this.menu.querySelector('[data-del]')!.addEventListener('click', () => {
+      this.closeMenu();
+      this.deleteItem({ type: 'shape', id, part: 'body' });
+    });
+  }
+
+  /** Menu of a compound number: its text (typed numbers such as 3a are kept), automatic numbering, delete. */
+  private numberMenu(t: TextBox): void {
+    this.menu.innerHTML = `
+      <div class="row"><span>Number</span><input data-f="num" value="${esc(t.text)}" maxlength="12" title="Compound number. Type your own (3a, 12′) to keep it; Automatic numbers the structures 1, 2, 3… in reading order"/></div>
+      <div class="row"><span></span><button data-auto class="${t.auto ? 'active' : ''}" title="Number automatically, consecutive in reading order">Automatic</button><button data-del>Delete number</button></div>`;
+    const inp = this.menu.querySelector<HTMLInputElement>('[data-f=num]')!;
+    const apply = () => {
+      const v = inp.value.trim();
+      if (!v || v === t.text) return;
+      t.text = v;
+      t.auto = false;
+      this.commit();
+    };
+    inp.addEventListener('change', apply);
+    inp.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter') {
+        apply();
+        this.closeMenu();
+      }
+    });
+    this.menu.querySelector('[data-auto]')!.addEventListener('click', () => {
+      t.auto = true;
+      this.commit();
+      this.closeMenu();
+    });
+    this.menu.querySelector('[data-del]')!.addEventListener('click', () => {
+      this.closeMenu();
+      this.deleteItem({ type: 'text', id: t.id });
+    });
+    inp.focus();
+    inp.select();
+  }
+
+  /** Menu of a curved arrow: electron pair or single electron, bulge side, delete. */
+  private curveMenu(id: number): void {
+    const c = this.mol.curves.get(id)!;
+    const btn = (k: CurvedArrow['kind'], label: string, title: string) => `<button data-kind="${k}" class="${c.kind === k ? 'active' : ''}" title="${title}">${label}</button>`;
+    this.menu.innerHTML = `
+      <div class="row"><span>Curved arrow</span>${btn('pair', curveIconSvg('pair') + ' Pair', 'Full head: an electron pair moves')}${btn('single', curveIconSvg('single') + ' One e⁻', 'Half head (fishhook): one electron moves')}</div>
+      <div class="row"><span>Curve</span><button data-flip title="Bulge to the other side">Other side</button><button data-auto class="${c.bend === undefined ? 'active' : ''}" title="Bulge automatically to the side with more room">Automatic</button></div>
+      <div class="row"><button data-del>Delete arrow</button></div>`;
+    this.menu.querySelectorAll<HTMLButtonElement>('[data-kind]').forEach((b) =>
+      b.addEventListener('click', () => {
+        c.kind = b.dataset.kind as CurvedArrow['kind'];
+        this.curveKind = c.kind;
+        this.cb.onCurveKind?.(c.kind);
+        this.commit();
+        this.closeMenu();
+      }),
+    );
+    this.menu.querySelector('[data-flip]')!.addEventListener('click', () => {
+      c.bend = -(c.bend ?? curveGeometry(this.mol, c)?.bend ?? 0.45);
+      this.commit();
+      this.closeMenu();
+    });
+    this.menu.querySelector('[data-auto]')!.addEventListener('click', () => {
+      c.bend = undefined;
+      this.commit();
+      this.closeMenu();
+    });
+    this.menu.querySelector('[data-del]')!.addEventListener('click', () => {
+      this.closeMenu();
+      this.deleteItem({ type: 'curve', id, part: 'body' });
+    });
+  }
+
+  private openArrowMenu(id: number, clientX: number, clientY: number): void {
+    if (!this.mol.arrows.has(id)) return;
+    const wrap = this.svg.parentElement!.getBoundingClientRect();
+    this.menu.style.left = `${Math.min(clientX - wrap.left + 4, wrap.width - 300)}px`;
+    this.menu.style.top = `${clientY - wrap.top + 16}px`;
+    this.menu.hidden = false;
+    this.arrowMenu(id);
+  }
+
+  /**
+   * Menu of a scheme arrow: its kind, the conditions above and below (reagents, solvent,
+   * temperature, time, yield...; markup as in text boxes), delete. Text shows live; the arrow
+   * grows to fit its conditions when the menu closes.
+   */
+  private arrowMenu(id: number): void {
+    const ar = this.mol.arrows.get(id)!;
+    const before = JSON.stringify(ar);
+    const kindBtn = (k: ArrowKind) =>
+      `<button data-kind="${k}" class="${ar.kind === k ? 'active' : ''}" title="${ARROW_NAMES[k][1]}">${arrowIconSvg(k)}</button>`;
+    const vertical = Math.abs(ar.x2 - ar.x1) < Math.abs(ar.y2 - ar.y1) * 0.6;
+    const [upper, lower] = vertical ? ['Right', 'Left'] : ['Above', 'Below'];
+    this.menu.innerHTML = `
+      <div class="row arrow-kinds"><span>Arrow</span>${ARROW_KINDS.map(kindBtn).join('')}</div>
+      <div class="row text-format"><button data-wrap="_" title="Subscript (selection or next character): _{..}">x<sub>2</sub></button><button data-wrap="^" title="Superscript: ^{..}">x<sup>2</sup></button><button data-wrap="*" title="Italic: *..*"><i>I</i></button></div>
+      <div class="greek-pad">${TEXT_PAD.map((c) => `<button data-ins="${c}" title="Insert ${c}">${c}</button>`).join('')}</div>
+      <div class="row"><span>${upper}</span></div>
+      <textarea data-f="above" rows="2" cols="30" placeholder="Reagents, catalyst · e.g. Pd(PPh_3)_4, K_2CO_3" title="Conditions ${upper.toLowerCase()} the arrow. Enter: new line. Markup: _x subscript, ^x superscript, *italic*, \\alpha. Ctrl+Enter or Esc: done">${esc(ar.above ?? '')}</textarea>
+      <div class="row"><span>${lower}</span></div>
+      <textarea data-f="below" rows="2" cols="30" placeholder="Solvent, temperature, time, yield · e.g. THF, 60 \\deg C, 12 h" title="Conditions ${lower.toLowerCase()} the arrow">${esc(ar.below ?? '')}</textarea>
+      <div class="row"><button data-done>Done</button><button data-del>Delete arrow</button></div>`;
+    const areas = [...this.menu.querySelectorAll<HTMLTextAreaElement>('textarea')];
+    let active = areas[0];
+    const sync = () => {
+      for (const area of areas) {
+        const f = area.dataset.f as 'above' | 'below';
+        ar[f] = area.value.trim() ? area.value.replace(/\s+$/, '') : undefined;
+      }
+      this.render();
+    };
+    const edit = (pre: string, post: string) => {
+      const area = active;
+      const [s0, s1] = [area.selectionStart, area.selectionEnd];
+      const sel = area.value.slice(s0, s1);
+      area.value = area.value.slice(0, s0) + pre + sel + post + area.value.slice(s1);
+      const caret = s0 + pre.length + sel.length + (sel ? post.length : 0);
+      area.focus();
+      area.setSelectionRange(caret, caret);
+      sync();
+    };
+    this.menu.querySelectorAll<HTMLButtonElement>('[data-ins]').forEach((btn) => btn.addEventListener('click', () => edit(btn.dataset.ins!, '')));
+    this.menu.querySelectorAll<HTMLButtonElement>('[data-wrap]').forEach((btn) =>
+      btn.addEventListener('click', () => (btn.dataset.wrap === '*' ? edit('*', '*') : edit(`${btn.dataset.wrap}{`, '}'))),
+    );
+    for (const area of areas) {
+      area.addEventListener('focus', () => (active = area));
+      area.addEventListener('input', sync);
+      area.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Escape' || (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey))) {
+          ev.preventDefault();
+          ev.stopPropagation();
+          this.closeMenu();
+        }
+      });
+    }
+    this.menu.querySelectorAll<HTMLButtonElement>('[data-kind]').forEach((btn) =>
+      btn.addEventListener('click', () => {
+        ar.kind = btn.dataset.kind as ArrowKind;
+        this.arrowKind = ar.kind; // new arrows use the last kind picked
+        this.cb.onArrowKind?.(ar.kind);
+        this.menu.querySelectorAll('[data-kind]').forEach((b) => b.classList.toggle('active', b === btn));
+        this.render();
+      }),
+    );
+    this.menu.querySelector('[data-done]')!.addEventListener('click', () => this.closeMenu());
+    this.menu.querySelector('[data-del]')!.addEventListener('click', () => {
+      this.onMenuClose = null;
+      this.closeMenu();
+      this.deleteItem({ type: 'arrow', id, part: 'body' });
+    });
+    this.onMenuClose = () => {
+      if (!this.mol.arrows.has(id)) return;
+      fitArrowToText(ar, this.style);
+      if (JSON.stringify(ar) !== before) this.commit();
+      else this.render();
+    };
+    const focus = () => {
+      areas[0].focus();
+      areas[0].setSelectionRange(areas[0].value.length, areas[0].value.length);
+    };
+    focus();
+    window.setTimeout(focus, 0);
   }
 
   // ---------------------------------------------------------------- two-finger pan and zoom
@@ -1730,6 +2381,8 @@ export class Editor {
     if (!add) {
       this.selection.clear();
       this.textSelection.clear();
+      this.arrowSelection.clear();
+      this.shapeSelection.clear();
     }
     const length = pts.reduce((s, q, i) => (i ? s + dist(pts[i - 1], q) : 0), 0);
     if (length >= 0.15) {
@@ -1745,6 +2398,9 @@ export class Editor {
         const ex = this.textExtent(t);
         if (inside({ x: (ex.x1 + ex.x2) / 2, y: (ex.y1 + ex.y2) / 2 })) this.textSelection.add(t.id);
       }
+      for (const ar of this.mol.arrows.values()) if (inside({ x: (ar.x1 + ar.x2) / 2, y: (ar.y1 + ar.y2) / 2 })) this.arrowSelection.add(ar.id);
+      // A shape is selected when it lies wholly inside (a frame around the selection is not).
+      for (const sh of this.mol.shapes.values()) if (inside({ x: sh.x1, y: sh.y1 }) && inside({ x: sh.x2, y: sh.y2 })) this.shapeSelection.add(sh.id);
     }
     this.renderOverlay();
     this.emitChange();
@@ -1754,14 +2410,18 @@ export class Editor {
   selectAll(): void {
     this.selection = new Set(this.mol.atoms.keys());
     this.textSelection = new Set(this.mol.texts.keys());
+    this.arrowSelection = new Set(this.mol.arrows.keys());
+    this.shapeSelection = new Set(this.mol.shapes.keys());
     this.renderOverlay();
     this.emitChange();
   }
 
   clearSelection(): void {
-    if (!this.selection.size && !this.textSelection.size) return;
+    if (!this.selection.size && !this.textSelection.size && !this.arrowSelection.size && !this.shapeSelection.size) return;
     this.selection.clear();
     this.textSelection.clear();
+    this.arrowSelection.clear();
+    this.shapeSelection.clear();
     this.renderOverlay();
     this.emitChange();
   }
@@ -1926,6 +2586,9 @@ export class Editor {
     else if (h.type === 'bond') removeBondTidy(this.mol, h.id);
     else if (h.type === 'bracket') this.mol.brackets.delete(h.id);
     else if (h.type === 'text') this.mol.texts.delete(h.id);
+    else if (h.type === 'arrow') this.mol.arrows.delete(h.id);
+    else if (h.type === 'curve') this.mol.curves.delete(h.id);
+    else if (h.type === 'shape') this.mol.shapes.delete(h.id);
     else if (h.type === 'part') {
       const a = this.mol.atoms.get(h.id);
       if (a) a[PART_ANGLE[h.part]] = undefined;
@@ -1947,7 +2610,7 @@ export class Editor {
   private nudge(dir: Point, shift: boolean): void {
     const atoms = [...this.selection].filter((id) => this.mol.atoms.has(id));
     const STEP = 0.05;
-    if (shift && atoms.length === 1 && !this.textSelection.size && this.mol.neighbors(atoms[0]).length) {
+    if (shift && atoms.length === 1 && !this.textSelection.size && !this.arrowSelection.size && this.mol.neighbors(atoms[0]).length) {
       const a = this.mol.atom(atoms[0]);
       const q =
         swingOnBondGrid(this.mol, a.id, dir, this.style.snapAngle) ??
@@ -1967,9 +2630,17 @@ export class Editor {
       const br = this.mol.brackets.get(id)!;
       [br.x1, br.x2, br.y1, br.y2] = [br.x1 + dx, br.x2 + dx, br.y1 + dy, br.y2 + dy];
     }
-    for (const id of this.textSelection) {
+    for (const id of [...this.textSelection, ...this.numbersOf(atoms, [...this.textSelection])]) {
       const t = this.mol.texts.get(id);
       if (t) [t.x, t.y] = [t.x + dx, t.y + dy];
+    }
+    for (const id of this.arrowSelection) {
+      const ar = this.mol.arrows.get(id);
+      if (ar) [ar.x1, ar.x2, ar.y1, ar.y2] = [ar.x1 + dx, ar.x2 + dx, ar.y1 + dy, ar.y2 + dy];
+    }
+    for (const id of this.shapeSelection) {
+      const sh = this.mol.shapes.get(id);
+      if (sh) [sh.x1, sh.x2, sh.y1, sh.y2] = [sh.x1 + dx, sh.x2 + dx, sh.y1 + dy, sh.y2 + dy];
     }
     this.commit();
   }
@@ -2002,7 +2673,7 @@ export class Editor {
       this.clearSelection();
       return;
     }
-    if (e.key.startsWith('Arrow') && (this.selection.size || this.textSelection.size)) {
+    if (e.key.startsWith('Arrow') && (this.selection.size || this.textSelection.size || this.arrowSelection.size || this.shapeSelection.size)) {
       const dir = { ArrowLeft: { x: -1, y: 0 }, ArrowRight: { x: 1, y: 0 }, ArrowUp: { x: 0, y: -1 }, ArrowDown: { x: 0, y: 1 } }[e.key];
       if (dir) {
         e.preventDefault();
@@ -2011,11 +2682,15 @@ export class Editor {
       }
     }
     const h = this.hover;
-    if ((e.key === 'Delete' || e.key === 'Backspace') && (this.selection.size || this.textSelection.size)) {
+    if ((e.key === 'Delete' || e.key === 'Backspace') && (this.selection.size || this.textSelection.size || this.arrowSelection.size || this.shapeSelection.size)) {
       for (const id of this.selection) if (this.mol.atoms.has(id)) this.mol.removeAtom(id);
       for (const id of this.textSelection) this.mol.texts.delete(id);
+      for (const id of this.arrowSelection) this.mol.arrows.delete(id);
+      for (const id of this.shapeSelection) this.mol.shapes.delete(id);
+      this.shapeSelection.clear();
       this.selection.clear();
       this.textSelection.clear();
+      this.arrowSelection.clear();
       this.hover = null;
       this.commit();
       e.preventDefault();
@@ -2047,7 +2722,7 @@ export class Editor {
       this.commit();
       return;
     }
-    if (h?.type === 'haptic' || h?.type === 'bracket' || h?.type === 'text') return;
+    if (h?.type === 'haptic' || h?.type === 'bracket' || h?.type === 'text' || h?.type === 'arrow' || h?.type === 'curve' || h?.type === 'shape') return;
     if (h?.type === 'atom' && (e.key === '.' || e.key === ':')) {
       const a = this.mol.atom(h.id);
       if (e.key === '.') {
@@ -2130,6 +2805,9 @@ export class Editor {
     if (!h) this.ringMenu(ring!);
     else if (h.type === 'bracket') this.bracketMenu(h.id);
     else if (h.type === 'text') this.textMenu(h.id);
+    else if (h.type === 'arrow') this.arrowMenu(h.id);
+    else if (h.type === 'curve') this.curveMenu(h.id);
+    else if (h.type === 'shape') this.shapeMenu(h.id);
     else if (h.type === 'atom' || h.type === 'partial' || h.type === 'part') this.atomMenu(h.id);
     else if (h.type === 'bond') this.bondMenu(h.id);
     else this.hapticMenu(h.id);
@@ -2343,6 +3021,7 @@ export class Editor {
           : ''
       }</div>
       ${hasLabel(this.mol, a) ? this.highlightRow(a) : ''}
+      ${this.colorRow(a)}
       ${this.settings.colors === 'jmol' && !isBlack(elementColor(a.el, 'jmol')) ? `<div class="row"><span>Colored bond</span>${coloringButtons(a.colorBonds ?? this.settings.bondColoring ?? 'no', elementColor(a.el, 'jmol'), esc(a.el))}</div>` : ''}
       ${a.abbr && this.settings.colors === 'jmol' ? `<div class="row"><span>Label colours</span><button data-collab="" class="${a.colorLabel ? '' : 'active'}" title="Only the attachment atom in its element colour">head atom</button><button data-collab="1" class="${a.colorLabel ? 'active' : ''}" title="Every element in the label in its colour (O in CO2Et, Cl in CH2Cl)">all elements</button></div>` : ''}
       ${a.abbr && labelPartPositions(this.mol, a, this.style).length ? `<div class="row"><span>Label layout</span>${(
@@ -2446,6 +3125,20 @@ export class Editor {
         this.closeMenu();
       }),
     );
+    const own = this.menu.querySelector<HTMLInputElement>('[data-own-color]');
+    own?.addEventListener('input', () => {
+      this.setOwnColor(a, own.value);
+      this.render();
+    });
+    own?.addEventListener('change', () => {
+      this.setOwnColor(a, own.value);
+      this.commit();
+    });
+    this.menu.querySelector('[data-own-color-off]')?.addEventListener('click', () => {
+      this.setOwnColor(a, undefined);
+      this.commit();
+      this.closeMenu();
+    });
     this.menu.querySelector('[data-hl-toggle]')?.addEventListener('click', () => {
       a.highlight = a.highlight ? undefined : defaultHighlight(a.el);
       this.commit();

@@ -81,6 +81,8 @@ export interface Atom {
   colorLabel?: boolean;
   /** With element colours: colour this atom's half of its bonds (default: bonds stay black). */
   colorBonds?: BondColoring;
+  /** A colour of its own (#rrggbb) for the label, overriding the element colours (a marked part of a scheme). */
+  color?: string;
   /** Highlighter colour (#rrggbb) behind the atom's label. */
   highlight?: string;
   /** What the highlight covers: the whole label (default) or only the head atom, the one the bonds go to. */
@@ -178,6 +180,83 @@ export interface TextBox {
   x: number;
   y: number;
   text: string;
+  /**
+   * 'number': bold compound number centred under its structure; x is then the centre of the
+   * text, not its left edge. Unset = free text.
+   */
+  kind?: 'number';
+  /** Compound number set automatically (consecutive in reading order); typed numbers are kept. */
+  auto?: boolean;
+  /** An atom of the structure the number belongs to: the number moves with it. */
+  anchor?: number;
+}
+
+/**
+ * Arrows of reaction schemes (IUPAC 2008 graphical representation, GR-8):
+ * 'forward' → reaction, 'equilibrium' ⇌ (two half-headed arrows), 'resonance' ↔ (mesomeric
+ * structures, not an equilibrium), 'retro' ⇒ (retrosynthetic step), 'failed' → crossed out
+ * (reaction that does not take place), 'dashed' (assumed or planned step).
+ */
+export type ArrowKind = 'forward' | 'equilibrium' | 'resonance' | 'retro' | 'failed' | 'dashed';
+export const ARROW_KINDS: readonly ArrowKind[] = ['forward', 'equilibrium', 'resonance', 'retro', 'failed', 'dashed'];
+
+/**
+ * A straight scheme arrow from the tail (x1, y1) to the head (x2, y2), in model units. The
+ * reaction conditions are written above and below it (for a vertical arrow: to its right and
+ * left), centred on its middle. Text may use the label markup (_x, ^x, *italic*, \alpha).
+ */
+export interface Arrow {
+  id: number;
+  kind: ArrowKind;
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  above?: string;
+  below?: string;
+}
+
+/**
+ * A plain shape of a figure: a frame around part of a scheme, a highlight behind it, or a
+ * line. (x1, y1)–(x2, y2) are opposite corners (for a line: its ends), in model units.
+ */
+export type ShapeKind = 'rect' | 'roundrect' | 'ellipse' | 'line';
+export const SHAPE_KINDS: readonly ShapeKind[] = ['rect', 'roundrect', 'ellipse', 'line'];
+
+export interface Shape {
+  id: number;
+  kind: ShapeKind;
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  /** Dashed outline. */
+  dashed?: boolean;
+  /** Fill colour (#rrggbb) behind the drawing; unset = no fill. */
+  fill?: string;
+  /** Outline colour (#rrggbb); unset = black. */
+  color?: string;
+}
+
+/**
+ * Where a curved (electron-pushing) arrow starts or ends: at an atom (its lone pair, or the
+ * atom that receives the electrons), at a bond (its electrons, or a new π bond), or at a free
+ * point (model units). Anchored ends move with the drawing.
+ */
+export type CurveEnd = { atom: number } | { bond: number } | { x: number; y: number };
+
+/**
+ * Curved arrow of a reaction mechanism (IUPAC Gold Book "curly arrow"): 'pair' = full head,
+ * an electron pair moves; 'single' = half head (fishhook), one electron moves. `bend` is the
+ * signed bulge as a fraction of the distance between the ends (positive = left of the
+ * direction from start to end, on screen); unset = automatic, away from the atoms.
+ */
+export interface CurvedArrow {
+  id: number;
+  kind: 'pair' | 'single';
+  from: CurveEnd;
+  to: CurveEnd;
+  bend?: number;
 }
 
 /**
@@ -208,6 +287,9 @@ export class Molecule {
   brackets = new Map<number, Bracket>();
   texts = new Map<number, TextBox>();
   ringFills = new Map<number, RingFill>();
+  arrows = new Map<number, Arrow>();
+  curves = new Map<number, CurvedArrow>();
+  shapes = new Map<number, Shape>();
   private nextId = 1;
 
   newId(): number {
@@ -239,8 +321,10 @@ export class Molecule {
       this.atoms.set(id, { ...a, id, x: a.x + dx, y: a.y + dy });
       map.set(a.id, id);
     }
+    const bondMap = new Map<number, number>();
     for (const b of other.bonds.values()) {
       const id = this.newId();
+      bondMap.set(b.id, id);
       this.bonds.set(id, { ...b, id, a: map.get(b.a)!, b: map.get(b.b)!, ...(b.colorFrom !== undefined ? { colorFrom: map.get(b.colorFrom) } : {}) });
     }
     for (const h of other.haptics.values()) this.addHaptic(map.get(h.metal)!, h.atoms.map((x) => map.get(x)!));
@@ -250,11 +334,32 @@ export class Molecule {
     }
     for (const t of other.texts.values()) {
       const id = this.newId();
-      this.texts.set(id, { ...t, id, x: t.x + dx, y: t.y + dy });
+      const box: TextBox = { ...t, id, x: t.x + dx, y: t.y + dy };
+      if (t.anchor !== undefined) {
+        if (map.has(t.anchor)) box.anchor = map.get(t.anchor);
+        else delete box.anchor;
+      }
+      this.texts.set(id, box);
     }
     for (const f of other.ringFills.values()) {
       const id = this.newId();
       this.ringFills.set(id, { id, atoms: f.atoms.map((x) => map.get(x)!), color: f.color });
+    }
+    for (const a of other.arrows.values()) {
+      const id = this.newId();
+      this.arrows.set(id, { ...a, id, x1: a.x1 + dx, x2: a.x2 + dx, y1: a.y1 + dy, y2: a.y2 + dy });
+    }
+    for (const sh of other.shapes.values()) {
+      const id = this.newId();
+      this.shapes.set(id, { ...sh, id, x1: sh.x1 + dx, x2: sh.x2 + dx, y1: sh.y1 + dy, y2: sh.y2 + dy });
+    }
+    const end = (e: CurveEnd): CurveEnd | null =>
+      'atom' in e ? (map.has(e.atom) ? { atom: map.get(e.atom)! } : null) : 'bond' in e ? (bondMap.has(e.bond) ? { bond: bondMap.get(e.bond)! } : null) : { x: e.x + dx, y: e.y + dy };
+    for (const c of other.curves.values()) {
+      const [from, to] = [end(c.from), end(c.to)];
+      if (!from || !to) continue;
+      const id = this.newId();
+      this.curves.set(id, { ...c, id, from, to });
     }
     return [...map.values()];
   }
@@ -283,6 +388,34 @@ export class Molecule {
     return t;
   }
 
+  addArrow(kind: ArrowKind, x1: number, y1: number, x2: number, y2: number, extra: Partial<Arrow> = {}): Arrow {
+    const a: Arrow = { id: this.newId(), kind, x1, y1, x2, y2, ...extra };
+    this.arrows.set(a.id, a);
+    return a;
+  }
+
+  addShape(kind: ShapeKind, x1: number, y1: number, x2: number, y2: number, extra: Partial<Shape> = {}): Shape {
+    const sh: Shape = { id: this.newId(), kind, x1, y1, x2, y2, ...extra };
+    this.shapes.set(sh.id, sh);
+    return sh;
+  }
+
+  addCurve(kind: CurvedArrow['kind'], from: CurveEnd, to: CurveEnd, extra: Partial<CurvedArrow> = {}): CurvedArrow {
+    const c: CurvedArrow = { id: this.newId(), kind, from, to, ...extra };
+    this.curves.set(c.id, c);
+    return c;
+  }
+
+  /** Whether the atom or bond a curved arrow end refers to still exists. */
+  curveEndValid(e: CurveEnd): boolean {
+    return 'atom' in e ? this.atoms.has(e.atom) : 'bond' in e ? this.bonds.has(e.bond) : true;
+  }
+
+  /** Removes curved arrows whose atom or bond is gone. */
+  pruneCurves(): void {
+    for (const c of [...this.curves.values()]) if (!this.curveEndValid(c.from) || !this.curveEndValid(c.to)) this.curves.delete(c.id);
+  }
+
   /** Atoms inside a bracket's rectangle. */
   atomsInBracket(b: Bracket): number[] {
     return [...this.atoms.values()].filter((a) => a.x > b.x1 && a.x < b.x2 && a.y > b.y1 && a.y < b.y2).map((a) => a.id);
@@ -295,6 +428,14 @@ export class Molecule {
   }
 
   removeAtom(id: number): void {
+    // A compound number follows its structure: it moves to a neighbour of the removed atom, and
+    // goes when the structure's last atom goes.
+    for (const t of [...this.texts.values()]) {
+      if (t.anchor !== id) continue;
+      const next = this.neighbors(id)[0]?.id ?? this.hapticsOf(id)[0]?.atoms.find((x) => x !== id);
+      if (next !== undefined) t.anchor = next;
+      else this.texts.delete(t.id);
+    }
     for (const f of [...this.ringFills.values()]) if (f.atoms.includes(id)) this.ringFills.delete(f.id);
     for (const h of [...this.haptics.values()]) if (h.metal === id) this.removeHaptic(h.id);
     this.atoms.delete(id);
@@ -306,6 +447,7 @@ export class Molecule {
         if (h.atoms.length < 2) this.haptics.delete(h.id);
       }
     }
+    this.pruneCurves();
   }
 
   /**
@@ -344,6 +486,7 @@ export class Molecule {
 
   removeBond(id: number): void {
     this.bonds.delete(id);
+    this.pruneCurves();
   }
 
   bondBetween(a: number, b: number): Bond | undefined {
@@ -379,6 +522,9 @@ export class Molecule {
     for (const b of this.brackets.values()) m.brackets.set(b.id, { ...b });
     for (const t of this.texts.values()) m.texts.set(t.id, { ...t });
     for (const f of this.ringFills.values()) m.ringFills.set(f.id, { ...f, atoms: [...f.atoms] });
+    for (const a of this.arrows.values()) m.arrows.set(a.id, { ...a });
+    for (const c of this.curves.values()) m.curves.set(c.id, { ...c, from: { ...c.from }, to: { ...c.to } });
+    for (const sh of this.shapes.values()) m.shapes.set(sh.id, { ...sh });
     m.nextId = this.nextId;
     return m;
   }
@@ -402,6 +548,8 @@ export class Molecule {
       if (inside.length && inside.every((id) => keep.has(id))) m.brackets.set(b.id, { ...b });
     }
     for (const f of this.ringFills.values()) if (f.atoms.every((id) => keep.has(id))) m.ringFills.set(f.id, { ...f, atoms: [...f.atoms] });
+    // Curved arrows go along when both their ends do (free ends always).
+    for (const c of this.curves.values()) if (m.curveEndValid(c.from) && m.curveEndValid(c.to)) m.curves.set(c.id, { ...c, from: { ...c.from }, to: { ...c.to } });
     m.nextId = this.nextId;
     return m;
   }
@@ -409,7 +557,7 @@ export class Molecule {
   /** Ensures newly created ids never collide after loading external data. */
   syncNextId(): void {
     let max = 0;
-    for (const map of [this.atoms, this.bonds, this.haptics, this.brackets, this.texts, this.ringFills]) for (const k of map.keys()) max = Math.max(max, k);
+    for (const map of [this.atoms, this.bonds, this.haptics, this.brackets, this.texts, this.ringFills, this.arrows, this.curves, this.shapes]) for (const k of map.keys()) max = Math.max(max, k);
     this.nextId = max + 1;
   }
 

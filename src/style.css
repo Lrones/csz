@@ -1398,3 +1398,26 @@ section.collapsed > :not(h3) {
 .text-format button { min-width: 2.2em; }
 .greek-pad { display: grid; grid-template-columns: repeat(10, 1fr); gap: 2px; margin: 4px 0; }
 .greek-pad button { padding: 2px 0; min-width: 0; font-size: 0.95em; }
+
+/* Scheme arrow pictograms (tool bar and arrow menu), drawn in the text colour. */
+.arrow-icon {
+  display: inline-block;
+  vertical-align: middle;
+}
+.arrow-kinds button {
+  padding: 2px 3px;
+}
+#arrow-buttons [data-plus] {
+  font-size: 17px;
+  line-height: 1;
+}
+.row .swatch {
+  width: 22px;
+  min-width: 22px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid #c8ccd2;
+}
+.row .swatch.active {
+  outline: 2px solid #2563eb;
+}

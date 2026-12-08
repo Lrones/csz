@@ -65,18 +65,30 @@ describe('clean structure', () => {
     const sub = m.subset(small);
     for (const l of lengths(sub)) expect(l).toBeCloseTo(1, 1);
   });
-  it('keeps the shape around a metal centre as drawn (at most turned as a whole)', async () => {
+  it('sets a hand-drawn metal centre on its coordination template, then lays out the rest', async () => {
     const m = (await smilesToMolecule('CCC[Pt](Cl)(Cl)CCC'))!;
     jitter(m);
     const pt = [...m.atoms.values()].find((a) => a.el === 'Pt')!;
-    const shell = [pt, ...m.neighbors(pt.id)].map((a) => ({ id: a.id, x: a.x, y: a.y }));
-    const others = [...m.atoms.values()].filter((a) => !shell.some((s) => s.id === a.id)).map((a) => ({ id: a.id, x: a.x, y: a.y }));
-    const pairs = (get: (id: number) => { x: number; y: number }) =>
-      shell.flatMap((s, i) => shell.slice(i + 1).map((t) => Math.hypot(get(s.id).x - get(t.id).x, get(s.id).y - get(t.id).y)));
-    const before = pairs((id) => shell.find((s) => s.id === id)!);
     expect((await cleanStructure(m)).cleaned).toBe(1);
-    pairs((id) => m.atom(id)).forEach((d, i) => expect(d).toBeCloseTo(before[i], 9));
-    expect(others.some((o) => Math.hypot(m.atom(o.id).x - o.x, m.atom(o.id).y - o.y) > 0.05)).toBe(true);
+    // Square planar: the four bonds at right angles, horizontal and vertical, Pt–Cl longer than C–C.
+    for (const n of m.neighbors(pt.id)) {
+      const deg = (Math.atan2(n.y - pt.y, n.x - pt.x) * 180) / Math.PI;
+      expect(Math.abs(((deg % 90) + 90) % 90 - 45)).toBeGreaterThan(44);
+      if (n.el === 'Cl') expect(Math.hypot(n.x - pt.x, n.y - pt.y)).toBeGreaterThan(1.3);
+    }
+  });
+  it('treats the placeholder M as a metal: octahedral template', async () => {
+    const { Molecule } = await import('../src/model/molecule');
+    const { layoutCoordinationCentres } = await import('../src/model/coordination');
+    const m = new Molecule();
+    const M = m.addAtom('M', 0, 0);
+    [10, 80, 170, 200, 260, 330].forEach((d) => {
+      const t = (d * Math.PI) / 180;
+      m.addBond(M.id, m.addAtom('Cl', Math.cos(t), Math.sin(t)).id);
+    });
+    expect(layoutCoordinationCentres(m).has(M.id)).toBe(true);
+    const stereo = [...m.bonds.values()].map((b) => b.stereo).sort();
+    expect(stereo.filter((x) => x !== 'none').length).toBeGreaterThan(0);
   });
   it('with part of a ring selected, the atoms joining the rest of the ring stay put', async () => {
     const m = (await smilesToMolecule('C1CCCCC1'))!;

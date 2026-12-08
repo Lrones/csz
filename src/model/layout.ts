@@ -1,4 +1,5 @@
 import type { Molecule } from './molecule';
+import { PLACEHOLDERS, isMetal } from './elements';
 
 /** Connected parts of `ids` (bonds and η bonds between them count as connections). */
 export function components(mol: Molecule, ids: Iterable<number>): number[][] {
@@ -370,6 +371,179 @@ export function resolveOverlaps(mol: Molecule, ids: Iterable<number>, pinned: Re
     for (const [id, q] of chosen.pos) Object.assign(mol.atom(id), q);
     current = cost();
     moved = true;
+  }
+  return moved;
+}
+
+/** Distance (bond lengths) below which atoms that are not bonded or 1,3-neighbours count as crowded. */
+export const CROWD_DISTANCE = 1.2;
+/** Atoms closer than this (bond lengths) count as clearly crowded and start relieveCrowding. */
+export const CROWD_TRIGGER = 0.9;
+
+/**
+ * Gives crowded branches room, the way one draws by hand: substituents that come too close
+ * (the methyls of two neighbouring thiophenes, an aryl next to a ring) are turned slightly apart
+ * about the atom they hang on. Bond angles give way only a little (at most `maxDeg` per branch),
+ * every branch near the crowding shares the turn, and nothing far away moves. Branches = the
+ * smaller side of an acyclic single bond, or a single terminal atom. Branches holding a `pinned`
+ * atom, or bonds with wedges or hashes at the pivot, stay put. Returns whether anything moved.
+ *
+ * `flips` (automatic layouts: SMILES, Clean): first mirror branches across their bond (another
+ * conformation, the ideal bond angles and lengths kept, E/Z unchanged) wherever that helps;
+ * angles bend only for what crowding is left (Leon 2026-12-08). Without it (hand drawings) the
+ * drawn conformation is kept and only bends a little.
+ */
+export function relieveCrowding(mol: Molecule, ids: Iterable<number>, pinned: ReadonlySet<number> = new Set(), maxDeg = 30, flips = false): boolean {
+  const part = [...ids].filter((id) => mol.atoms.has(id));
+  const set = new Set(part);
+  if (part.length < 5) return false;
+  const adj = new Map<number, number[]>(part.map((id) => [id, []]));
+  const bonds = [...mol.bonds.values()].filter((b) => set.has(b.a) && set.has(b.b));
+  for (const b of bonds) {
+    adj.get(b.a)!.push(b.b);
+    adj.get(b.b)!.push(b.a);
+  }
+  const key = (x: number, y: number) => (x < y ? `${x}-${y}` : `${y}-${x}`);
+  const near = new Set<string>();
+  for (const id of part) for (const n of adj.get(id)!) {
+    near.add(key(id, n));
+    for (const m of adj.get(n)!) if (m !== id) near.add(key(id, m));
+  }
+  const pairs: [number, number][] = [];
+  for (let i = 0; i < part.length; i++) for (let j = i + 1; j < part.length; j++) if (!near.has(key(part[i], part[j]))) pairs.push([part[i], part[j]]);
+  const D = CROWD_DISTANCE;
+  const crowding = (only?: Set<number>) => {
+    let c = 0;
+    for (const [i, j] of pairs) {
+      if (only && !only.has(i) && !only.has(j)) continue;
+      const a = mol.atom(i);
+      const b = mol.atom(j);
+      const d = Math.hypot(a.x - b.x, a.y - b.y);
+      if (d < D) c += (D - d) ** 2;
+    }
+    return c;
+  };
+  // Only clear crowding starts it (atoms closer than CROWD_TRIGGER); the turn then aims at
+  // CROWD_DISTANCE. A drawing it has relieved once is left alone the next time.
+  const tight = pairs.some(([i, j]) => {
+    const a = mol.atom(i);
+    const b = mol.atom(j);
+    return Math.hypot(a.x - b.x, a.y - b.y) < CROWD_TRIGGER;
+  });
+  if (!tight) return false;
+  const ringBonds = new Set<string>();
+  for (const r of mol.rings()) for (let i = 0; i < r.length; i++) ringBonds.add(key(r[i], r[(i + 1) % r.length]));
+  const side = (from: number, block: number) => {
+    const seen = new Set([from]);
+    const stack = [from];
+    while (stack.length) {
+      const cur = stack.pop()!;
+      for (const n of adj.get(cur)!) {
+        if (seen.has(n) || (cur === from && n === block)) continue;
+        seen.add(n);
+        stack.push(n);
+      }
+    }
+    return seen;
+  };
+  interface Branch { pivot: number; axis: number; atoms: number[]; set: Set<number>; turn: number; weight: number; wedged: boolean }
+  const branches: Branch[] = [];
+  for (const b of bonds) {
+    if (b.order !== 1 || ringBonds.has(key(b.a, b.b)) || b.stereo === 'wedge' || b.stereo === 'hash' || b.kind === 'dative') continue;
+    const sb = side(b.b, b.a);
+    if (sb.has(b.a)) continue;
+    const sa = side(b.a, b.b);
+    const [atoms, pivot, axis] = sb.size <= sa.size ? [sb, b.a, b.b] : [sa, b.b, b.a];
+    // Half of the molecule never swings round; metal centres keep their template geometry.
+    if ([...atoms].some((id) => pinned.has(id)) || atoms.size > part.length * 0.4) continue;
+    const metal = (id: number) => isMetal(mol.atom(id).el) || PLACEHOLDERS.has(mol.atom(id).el);
+    if (metal(pivot) || [...atoms].some(metal)) continue;
+    // The pivot must keep at least one other bond: a branch is turned against the rest.
+    if (adj.get(pivot)!.length < 2) continue;
+    // A lone terminal atom (a methyl) bends reluctantly; a ring turns as a whole more willingly,
+    // the way it is drawn by hand.
+    // Mirroring a branch with wedges or hashes would change its configuration.
+    const wedged = [...mol.bonds.values()].some((x) => (x.stereo === 'wedge' || x.stereo === 'hash') && (atoms.has(x.a) || atoms.has(x.b)));
+    branches.push({ pivot, axis, atoms: [...atoms], set: atoms, turn: 0, weight: atoms.size === 1 ? 3 : 1 + 0.05 * atoms.size, wedged });
+  }
+  if (!branches.length) return false;
+  const W_CROWD = 10;
+  const W_TURN = 1;
+  const limit = (maxDeg * Math.PI) / 180;
+  const rotate = (br: Branch, t: number) => {
+    const p = mol.atom(br.pivot);
+    const [c, s] = [Math.cos(t), Math.sin(t)];
+    for (const id of br.atoms) {
+      const q = mol.atom(id);
+      const dx = q.x - p.x;
+      const dy = q.y - p.y;
+      q.x = p.x + dx * c - dy * s;
+      q.y = p.y + dx * s + dy * c;
+    }
+  };
+  let moved = false;
+  if (flips) {
+    const mirror = (br: Branch) => {
+      const p = mol.atom(br.pivot);
+      const ax = mol.atom(br.axis);
+      const ux = ax.x - p.x;
+      const uy = ax.y - p.y;
+      const ll = ux * ux + uy * uy || 1;
+      for (const id of br.atoms) {
+        const q = mol.atom(id);
+        const t = ((q.x - p.x) * ux + (q.y - p.y) * uy) / ll;
+        q.x = 2 * (p.x + t * ux) - q.x;
+        q.y = 2 * (p.y + t * uy) - q.y;
+      }
+    };
+    for (let round = 0; round < 10; round++) {
+      let best: Branch | null = null;
+      let bestGain = 1e-6;
+      const all = crowding();
+      for (const br of branches) {
+        if (br.atoms.length < 2 || br.wedged) continue;
+        mirror(br);
+        const gain = all - crowding();
+        mirror(br);
+        if (gain > bestGain) {
+          bestGain = gain;
+          best = br;
+        }
+      }
+      if (!best) break;
+      mirror(best);
+      moved = true;
+    }
+  }
+  // Coordinate descent in shrinking steps; every sweep visits all branches, so neighbouring
+  // branches share the turn instead of one of them taking it all.
+  for (const stepDeg of [8, 4, 2, 1]) {
+    const step = (stepDeg * Math.PI) / 180;
+    for (let sweep = 0; sweep < 30; sweep++) {
+      let improved = false;
+      for (const br of branches) {
+        const before = W_CROWD * crowding(br.set) + W_TURN * br.weight * br.turn ** 2;
+        let best = 0;
+        let bestCost = before - 1e-7;
+        for (const d of [step, -step]) {
+          const t = br.turn + d;
+          if (Math.abs(t) > limit) continue;
+          rotate(br, d);
+          const c = W_CROWD * crowding(br.set) + W_TURN * br.weight * t ** 2;
+          rotate(br, -d);
+          if (c < bestCost) {
+            bestCost = c;
+            best = d;
+          }
+        }
+        if (best) {
+          rotate(br, best);
+          br.turn += best;
+          improved = moved = true;
+        }
+      }
+      if (!improved) break;
+    }
   }
   return moved;
 }

@@ -5,6 +5,9 @@ import { markupSegs, textSegs, type Seg } from '../model/label-parser';
 import { elementColor, isElementSymbol, isMetal } from '../model/elements';
 import type { Atom, Bond, BondColoring, Bracket, Molecule, Point, TextBox } from '../model/molecule';
 import { capHeight, measureText, textHull } from './fonts';
+import { arrowExtent, arrowSvg } from './arrows';
+import { curveExtent, curveSvg } from './curves';
+import { shapeExtent, shapeSvg } from './shapes';
 import { HAS_DRAWN_SIGN, outlineText } from './outline';
 import { STYLES, type DrawingStyle } from './style';
 
@@ -62,8 +65,8 @@ export interface LabelBox {
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 /** Approximate advance widths (fraction of font size) for Arial/Helvetica. */
-function textWidth(s: string, size: number, italic = false): number {
-  return measureText(cur.fontFamily, s, size, italic);
+function textWidth(s: string, size: number, italic = false, bold = false): number {
+  return measureText(cur.fontFamily, s, size, italic, bold);
 }
 
 /**
@@ -454,6 +457,7 @@ interface Run {
   width: number;
   /** Own colour of this piece (element colours of the other atoms in a label). */
   fill?: string;
+  bold?: boolean;
 }
 
 /** Group names inside labels (Ph, Et, tBu...): written in black, never read as elements. */
@@ -648,7 +652,7 @@ export function placedGroupUnits(_mol: Molecule, atom: Atom, style: DrawingStyle
 
 export function groupLabel(mol: Molecule, atom: Atom, style: DrawingStyle): GroupLabel | null {
   const group = atom.abbr ? abbreviation(atom.abbr) : undefined;
-  if (!group) return null;
+  if (!group) return freeLabel(mol, atom, style);
   const fs = style.fontSize;
   const reversed = bondsFromRight(mol, atom);
   let segs: Seg[];
@@ -668,6 +672,31 @@ export function groupLabel(mol: Molecule, atom: Atom, style: DrawingStyle): Grou
   return layoutSegs(segs, fs);
 }
 
+/**
+ * A free text label on a terminal atom (p-Tol, Tol-p, Ar', [MCl4]): set like a group label, the
+ * bond attached at its first character (brackets skipped), or at its last character when the bond comes from the right
+ * (as in "p-Tol–N"). Italic markup (*p*-Tol) is read. Labels on more than one bond, element
+ * symbols and short placeholders (R, X, M) stay centred on the atom.
+ */
+function freeLabel(mol: Molecule, atom: Atom, style: DrawingStyle): GroupLabel | null {
+  if (isElementSymbol(atom.el) || atom.el.length < 3 || mol.bondsOf(atom.id).length !== 1) return null;
+  const segs = textSegs(atom.el);
+  const chars = segs.flatMap((sg, i) => [...sg.text].map((ch, j) => ({ ch, i, j })));
+  const visible = chars.filter((c) => !/[\s[\]()-]/.test(c.ch));
+  if (!visible.length) return null;
+  const reversed = bondsFromRight(mol, atom);
+  const pick = reversed ? visible[visible.length - 1] : visible[0];
+  const out: Seg[] = [];
+  segs.forEach((sg, i) => {
+    if (i !== pick.i) return void out.push(sg);
+    const t = [...sg.text];
+    if (pick.j > 0) out.push({ ...sg, text: t.slice(0, pick.j).join('') });
+    out.push({ ...sg, text: t[pick.j], anchor: true });
+    if (pick.j < t.length - 1) out.push({ ...sg, text: t.slice(pick.j + 1).join('') });
+  });
+  return layoutSegs(out, style.fontSize);
+}
+
 /** Widths of display segments and where the attachment (anchor) symbol sits. */
 export function layoutSegs(segs: Seg[], fs: number): GroupLabel {
   const runs: Run[] = [];
@@ -677,13 +706,13 @@ export function layoutSegs(segs: Seg[], fs: number): GroupLabel {
   let seen = false;
   for (const sg of segs) {
     const size = sg.kind === 'sub' || sg.kind === 'sup' ? subOf(fs) : fs;
-    const width = textWidth(sg.text, size, sg.kind === 'italic');
+    const width = textWidth(sg.text, size, sg.kind === 'italic', !!sg.bold);
     if (sg.anchor && !seen) {
       anchorX = x;
       anchorW = width;
       seen = true;
     }
-    runs.push({ text: sg.text, kind: sg.kind, width, anchor: sg.anchor });
+    runs.push({ text: sg.text, kind: sg.kind, width, anchor: sg.anchor, ...(sg.bold ? { bold: true } : {}) });
     x += width;
   }
   if (!seen && runs.length) anchorW = runs[0].width;
@@ -875,6 +904,7 @@ function drawRingCircle(ctx: Ctx, ring: number[]): void {
 }
 
 function color(ctx: Ctx, atom: Atom): string {
+  if (atom.color && /^#[0-9a-fA-F]{6}$/.test(atom.color)) return atom.color;
   return elementColor(atom.el, ctx.o.colors);
 }
 
@@ -964,8 +994,10 @@ function doubleBondSide(ctx: Ctx, bond: Bond): number {
   const others = [...mol.neighbors(a.id).filter((n) => n.id !== b.id), ...mol.neighbors(b.id).filter((n) => n.id !== a.id)];
   const degA = mol.neighbors(a.id).length;
   const degB = mol.neighbors(b.id).length;
-  // Terminal heteroatom (C=O) or both ends branched symmetrically: centre the bond.
-  if ((degA === 1 && hasLabel(mol, a)) || (degB === 1 && hasLabel(mol, b))) return 0;
+  // Terminal heteroatom (C=O) or both ends branched symmetrically: centre the bond. An
+  // aldehyde (the other end has just one more bond) is the exception: the second line goes on
+  // the inner side, towards that bond, so that the corner closes without a gap (Leon 2026-12-08).
+  if ((degA === 1 && hasLabel(mol, a) && degB !== 2) || (degB === 1 && hasLabel(mol, b) && degA !== 2)) return 0;
   if (degA === 1 && degB === 1) return 0;
   if (degA === 3 || degB === 3) {
     if ((degA === 3 && degB !== 2) || (degB === 3 && degA !== 2)) return 0;
@@ -975,6 +1007,8 @@ function doubleBondSide(ctx: Ctx, bond: Bond): number {
     const pn = ctx.pos(n);
     side += Math.sign((pn.x - pa.x) * nx + (pn.y - pa.y) * ny);
   }
+  // A terminal heteroatom in line with the other bond (O=C=O, nitrile-like): centred.
+  if (side === 0 && ((degA === 1 && hasLabel(mol, a)) || (degB === 1 && hasLabel(mol, b)))) return 0;
   return side >= 0 ? 1 : -1;
 }
 
@@ -1544,7 +1578,7 @@ function chargeText(mol: Molecule, atom: Atom): string {
 }
 
 /** tspans for label runs: subscripts lowered, superscripts raised, isomer prefixes italic. */
-function segTspans(runs: Run[], fs: number, anchorFill?: string): string {
+export function segTspans(runs: Run[], fs: number, anchorFill?: string): string {
   let dy = 0;
   return runs
     .map((r) => {
@@ -1554,6 +1588,7 @@ function segTspans(runs: Run[], fs: number, anchorFill?: string): string {
         shift ? `dy="${fmt(shift)}"` : '',
         r.kind === 'sub' || r.kind === 'sup' ? `font-size="${fmt(subOf(fs))}"` : '',
         r.kind === 'italic' ? 'font-style="italic"' : '',
+        r.bold ? 'font-weight="bold"' : '',
         anchorFill && r.anchor ? `fill="${anchorFill}"` : r.fill ? `fill="${r.fill}"` : '',
       ].filter(Boolean);
       return `<tspan${attrs.length ? ' ' + attrs.join(' ') : ''}>${esc(r.text)}</tspan>`;
@@ -1567,7 +1602,9 @@ function drawGroupLabel(ctx: Ctx, atom: Atom, g: GroupLabel): void {
   const p = ctx.pos(atom);
   const col = color(ctx, atom);
   // Only the attachment atom carries the element colour (like the H of NH2); the rest is black.
-  const colorize = (r: Run[]) => (atom.colorLabel && ctx.o.colors === 'jmol' ? colorRuns(r, ctx.o.colors, !!atom.colorH) : r);
+  // A label with a colour of its own is coloured as a whole.
+  const colorize = (r: Run[]) =>
+    atom.color ? r.map((x) => ({ ...x, fill: col })) : atom.colorLabel && ctx.o.colors === 'jmol' ? colorRuns(r, ctx.o.colors, !!atom.colorH) : r;
   const placed = placedGroupUnits(ctx.mol, atom, s);
   if (placed) {
     // Turned label: each unit upright, set round the head.
@@ -1593,7 +1630,7 @@ function drawGroupLabel(ctx: Ctx, atom: Atom, g: GroupLabel): void {
   const y2 = p.y + fs * 0.5;
   ctx.ext?.set(atom.id, { x1: p.x + g.startX, x2: p.x + g.startX + g.width, y1, y2, head: { x1: p.x - g.anchorW / 2, x2: p.x + g.anchorW / 2, y1, y2 } });
   ctx.out.push(
-    `<text x="${fmt(p.x + g.startX)}" y="${fmt(p.y + capHalf(fs))}" font-size="${fmt(fs)}" font-family="${s.fontFamily}" fill="#000" data-abbr="${esc(atom.abbr!)}">${spans.join('')}</text>`,
+    `<text x="${fmt(p.x + g.startX)}" y="${fmt(p.y + capHalf(fs))}" font-size="${fmt(fs)}" font-family="${s.fontFamily}" fill="#000"${atom.abbr ? ` data-abbr="${esc(atom.abbr)}"` : ''}>${spans.join('')}</text>`,
   );
 }
 
@@ -1672,7 +1709,7 @@ function drawLabel(ctx: Ctx, atom: Atom): void {
   if (h > 0) {
     // By default only the element symbol carries the element colour; the attached H stays
     // black unless the atom asks for it (colorH).
-    const hCol = atom.colorH ? col : '#000';
+    const hCol = atom.colorH || atom.color ? col : '#000';
     const hText = `<tspan>H</tspan>${h > 1 ? `<tspan font-size="${fmt(sub)}" dy="${fmt(fs * 0.22)}">${h}</tspan>` : ''}`;
     const hW = textWidth('H', fs) + (h > 1 ? textWidth(String(h), sub) : 0);
     const free = freeHAngle(atom);
@@ -1750,20 +1787,34 @@ export function electronAngles(taken: number[], n: number): number[] {
   return out;
 }
 
-function drawElectrons(ctx: Ctx, atom: Atom): void {
-  const { mol, o } = ctx;
-  const s = o.style;
-  const mode = o.lonePairs ?? 'off';
-  const showPairs = atom.lonePairs ?? mode !== 'off';
+/** Whether a curved arrow starts at this atom (its electrons move: the pairs are shown). */
+function isCurveSource(mol: Molecule, id: number): boolean {
+  for (const c of mol.curves.values()) if ('atom' in c.from && c.from.atom === id) return true;
+  return false;
+}
+
+/** An unpaired electron or a lone pair drawn at an atom: its centre (pt) and direction from the atom. */
+interface ElectronSpot {
+  kind: 'pair' | 'single';
+  x: number;
+  y: number;
+  ux: number;
+  uy: number;
+}
+
+function electronSpots(mol: Molecule, atom: Atom, s: DrawingStyle, mode: 'off' | 'dots' | 'bar', k: number): ElectronSpot[] {
+  // Pairs are shown with the view setting, by the atom's own choice, or where a curved arrow
+  // starts: electrons that move are drawn, and the arrow leaves from them.
+  const showPairs = atom.lonePairs ?? (mode !== 'off' || isCurveSource(mol, atom.id));
   const pairs = showPairs ? lonePairCount(mol, atom) : 0;
   const singles = atom.radical ?? 0;
-  if (!pairs && !singles) return;
-  const p = ctx.pos(atom);
+  if (!pairs && !singles) return [];
+  const p = { x: atom.x * k, y: atom.y * k };
   const fs = s.fontSize;
   const labelled = hasLabel(mol, atom);
   // Directions already taken (screen angles, y down).
   const taken: number[] = [];
-  for (const n of mol.neighbors(atom.id)) taken.push(Math.atan2(ctx.pos(n).y - p.y, ctx.pos(n).x - p.x));
+  for (const n of mol.neighbors(atom.id)) taken.push(Math.atan2(n.y - atom.y, n.x - atom.x));
   for (const h of mol.hapticsOf(atom.id)) {
     const c = mol.centroid(h.atoms);
     taken.push(Math.atan2(c.y - atom.y, c.x - atom.x));
@@ -1778,19 +1829,41 @@ function drawElectrons(ctx: Ctx, atom: Atom): void {
   if (atom.partial) taken.push((partialPosition(mol, atom, s).angle * Math.PI) / 180);
   const items: ('pair' | 'single')[] = [...Array(singles).fill('single'), ...Array(pairs).fill('pair')];
   const angles = electronAngles(taken, items.length);
-  items.forEach((item, idx) => {
-    const best = angles[idx];
-    const ux = Math.cos(best);
-    const uy = Math.sin(best);
+  return items.map((kind, idx) => {
+    const ux = Math.cos(angles[idx]);
+    const uy = Math.sin(angles[idx]);
     // Outside the symbol box (wider than high), or close to a bare vertex.
     const box = labelled ? { hw: textWidth(atom.el, fs) / 2, hh: capHalf(fs) } : { hw: s.lineWidth, hh: s.lineWidth };
     const t = Math.min(Math.abs(ux) > 1e-6 ? box.hw / Math.abs(ux) : Infinity, Math.abs(uy) > 1e-6 ? box.hh / Math.abs(uy) : Infinity);
     const r = t + fs * 0.2;
-    const c = { x: p.x + ux * r, y: p.y + uy * r };
+    return { kind, x: p.x + ux * r, y: p.y + uy * r, ux, uy };
+  });
+}
+
+/**
+ * Lone pairs drawn at an atom (model units), for curved arrows that start at one of them. Empty
+ * when the atom shows none.
+ */
+export function lonePairSpots(mol: Molecule, atom: Atom, style: DrawingStyle, mode: 'off' | 'dots' | 'bar' = 'off'): Point[] {
+  cur = style;
+  const k = style.bondLength;
+  return electronSpots(mol, atom, style, mode, k)
+    .filter((e) => e.kind === 'pair')
+    .map((e) => ({ x: e.x / k, y: e.y / k }));
+}
+
+function drawElectrons(ctx: Ctx, atom: Atom): void {
+  const { mol, o } = ctx;
+  const s = o.style;
+  const mode = o.lonePairs ?? 'off';
+  const fs = s.fontSize;
+  for (const e of electronSpots(mol, atom, s, mode, s.bondLength)) {
+    const c = { x: e.x, y: e.y };
+    const [ux, uy] = [e.ux, e.uy];
     const dot = s.lineWidth * 0.95;
     const gap = fs * 0.14;
-    if (item === 'single' || mode !== 'bar') {
-      const offsets = item === 'single' ? [0] : [-gap, gap];
+    if (e.kind === 'single' || mode !== 'bar') {
+      const offsets = e.kind === 'single' ? [0] : [-gap, gap];
       for (const k of offsets) ctx.out.push(`<circle cx="${fmt(c.x - uy * k)}" cy="${fmt(c.y + ux * k)}" r="${fmt(dot)}" fill="#000"/>`);
     } else {
       const half = fs * 0.24;
@@ -1798,7 +1871,7 @@ function drawElectrons(ctx: Ctx, atom: Atom): void {
         `<line x1="${fmt(c.x - uy * half)}" y1="${fmt(c.y + ux * half)}" x2="${fmt(c.x + uy * half)}" y2="${fmt(c.y - ux * half)}" stroke="#000" stroke-width="${fmt(s.lineWidth)}" stroke-linecap="round"/>`,
       );
     }
-  });
+  }
 }
 
 /** Shortest angle between two directions, in degrees (0..180). */
@@ -2028,6 +2101,8 @@ export function renderBody(mol: Molecule, o: RenderOptions): string {
   ctx.ext = new Map();
   for (const a of mol.atoms.values()) if (boxes.get(a.id)) drawLabel(ctx, a);
   const labels = ctx.out.splice(0);
+  // Shapes of the figure (frames, highlights, lines) under everything else.
+  for (const sh of mol.shapes.values()) ctx.out.push(shapeSvg(sh, o.style));
   // Ring fills at the very bottom, under highlights and bonds. A fill whose ring was broken
   // (a bond removed) is not drawn.
   for (const f of mol.ringFills.values()) {
@@ -2081,6 +2156,8 @@ export function renderBody(mol: Molecule, o: RenderOptions): string {
   drawAnnotations(ctx);
   for (const br of mol.brackets.values()) drawBracket(ctx, br);
   for (const t of mol.texts.values()) ctx.out.push(textBoxSvg(t, o.style));
+  for (const a of mol.arrows.values()) ctx.out.push(arrowSvg(a, o.style));
+  for (const c of mol.curves.values()) ctx.out.push(curveSvg(mol, c, o.style));
   // Signs the fonts lack (⊕ ⊖, arrows) are drawn as outlines, the same as in an exported SVG.
   return outlineText(ctx.out.join('\n'), HAS_DRAWN_SIGN);
 }
@@ -2143,9 +2220,20 @@ export function bracketSvg(b: Bracket, style: DrawingStyle, color = '#000', mol?
 /** Line height of text boxes, as a multiple of the font size. */
 const TEXT_LINE = 1.25;
 
+/** Width of a compound number (bold) in pt. */
+function numberWidth(t: TextBox, style: DrawingStyle): number {
+  return Math.max(style.fontSize * 0.3, measureText(style.fontFamily, t.text, style.fontSize, false, true));
+}
+
 /** Extent of a text box in pt (top left corner, width, height). */
 export function textBoxExtent(t: TextBox, style: DrawingStyle): { x1: number; y1: number; x2: number; y2: number } {
   const fs = style.fontSize;
+  if (t.kind === 'number') {
+    const w = numberWidth(t, style);
+    const cx = t.x * style.bondLength;
+    const y1 = t.y * style.bondLength;
+    return { x1: cx - w / 2, y1, x2: cx + w / 2, y2: y1 + fs * TEXT_LINE };
+  }
   const lines = t.text.split('\n');
   const w = Math.max(fs * 0.3, ...lines.map((l) => layoutSegs(textSegs(l), fs).width));
   const x1 = t.x * style.bondLength;
@@ -2153,11 +2241,13 @@ export function textBoxExtent(t: TextBox, style: DrawingStyle): { x1: number; y1
   return { x1, y1, x2: x1 + w, y2: y1 + lines.length * fs * TEXT_LINE };
 }
 
-/** A free text box: one <text> per line, label markup for sub- and superscripts. */
+/** A free text box: one <text> per line, label markup for sub- and superscripts. A compound number: bold, centred. */
 export function textBoxSvg(t: TextBox, style: DrawingStyle, color = '#000'): string {
   const fs = style.fontSize;
   const x = t.x * style.bondLength;
   const y = t.y * style.bondLength;
+  if (t.kind === 'number')
+    return `<text class="compound-number" x="${fmt(x)}" y="${fmt(y + fs * 0.95)}" font-size="${fmt(fs)}" font-family="${style.fontFamily}" font-weight="bold" text-anchor="middle" fill="${color}">${esc(t.text)}</text>`;
   return t.text
     .split('\n')
     .map((line, i) => {
@@ -2268,7 +2358,7 @@ function dist(a: { x: number; y: number }, b: { x: number; y: number }): number 
 export function bounds(mol: Molecule, style: DrawingStyle): { x: number; y: number; w: number; h: number } {
   mol = drawnMolecule(mol) ?? mol;
   cur = style;
-  if (mol.atoms.size === 0 && mol.brackets.size === 0 && mol.texts.size === 0) return { x: 0, y: 0, w: 0, h: 0 };
+  if (mol.atoms.size === 0 && mol.brackets.size === 0 && mol.texts.size === 0 && mol.arrows.size === 0 && mol.shapes.size === 0) return { x: 0, y: 0, w: 0, h: 0 };
   let minX = Infinity;
   let minY = Infinity;
   let maxX = -Infinity;
@@ -2281,8 +2371,22 @@ export function bounds(mol: Molecule, style: DrawingStyle): { x: number; y: numb
     minY = Math.min(minY, b.y1 * k - style.fontSize * 0.5);
     maxY = Math.max(maxY, b.y2 * k + style.fontSize * 0.6);
   }
-  for (const t of mol.texts.values()) {
-    const e = textBoxExtent(t, style);
+  for (const c of mol.curves.values()) {
+    const e = curveExtent(mol, c);
+    if (!e) continue;
+    const k = style.bondLength;
+    const r = style.lineWidth * 4;
+    minX = Math.min(minX, e.x1 * k - r);
+    maxX = Math.max(maxX, e.x2 * k + r);
+    minY = Math.min(minY, e.y1 * k - r);
+    maxY = Math.max(maxY, e.y2 * k + r);
+  }
+  const extents = [
+    ...[...mol.texts.values()].map((t) => textBoxExtent(t, style)),
+    ...[...mol.arrows.values()].map((a) => arrowExtent(a, style)),
+    ...[...mol.shapes.values()].map((sh) => shapeExtent(sh, style)),
+  ];
+  for (const e of extents) {
     minX = Math.min(minX, e.x1);
     maxX = Math.max(maxX, e.x2);
     minY = Math.min(minY, e.y1);

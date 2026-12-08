@@ -11,6 +11,7 @@ describe('text box formatting', () => {
   it('turns \\name into Greek letters and signs', () => {
     expect(expandSymbols('\\alpha-D-glucose, \\Delta, 25 \\degC')).toBe('α-D-glucose, Δ, 25 °C');
     expect(expandSymbols('\\unknown stays')).toBe('\\unknown stays');
+    expect(expandSymbols('80 \\deg C, \\deg F')).toBe('80 °C, °F');
   });
   it('reads *italic* next to sub- and superscripts; a lone star stays', () => {
     expect(textSegs('*n*-Bu_4N^+')).toEqual([

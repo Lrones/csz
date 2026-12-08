@@ -11,6 +11,10 @@ import tinosLatin from '@fontsource/tinos/files/tinos-latin-400-normal.woff?inli
 import tinosGreek from '@fontsource/tinos/files/tinos-greek-400-normal.woff?inline';
 import tinosLatinI from '@fontsource/tinos/files/tinos-latin-400-italic.woff?inline';
 import tinosGreekI from '@fontsource/tinos/files/tinos-greek-400-italic.woff?inline';
+import arimoLatinB from '@fontsource/arimo/files/arimo-latin-700-normal.woff?inline';
+import arimoGreekB from '@fontsource/arimo/files/arimo-greek-700-normal.woff?inline';
+import tinosLatinB from '@fontsource/tinos/files/tinos-latin-700-normal.woff?inline';
+import tinosGreekB from '@fontsource/tinos/files/tinos-greek-700-normal.woff?inline';
 
 /**
  * Fonts built into CSZ (SIL Open Font License 1.1, from Fontsource). Drawings use only these,
@@ -36,14 +40,17 @@ const LATIN_EXT = 'U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U
 const GREEK = 'U+0370-0377,U+037A-037F,U+0384-038A,U+038C,U+038E-03A1,U+03A3-03FF';
 
 /** Font files per family and style, in fallback order, each with its Unicode range. */
-const FILES: Record<string, { normal: [string, string][]; italic: [string, string][] }> = {
+/** Bold (compound numbers) has Latin and Greek only; other letters fall back to the regular face. */
+const FILES: Record<string, { normal: [string, string][]; italic: [string, string][]; bold: [string, string][] }> = {
   Arimo: {
     normal: [[arimoLatin, LATIN], [arimoExt, LATIN_EXT], [arimoGreek, GREEK]],
     italic: [[arimoLatinI, LATIN], [arimoExtI, LATIN_EXT], [arimoGreekI, GREEK]],
+    bold: [[arimoLatinB, LATIN], [arimoGreekB, GREEK], [arimoExt, LATIN_EXT]],
   },
   Tinos: {
     normal: [[tinosLatin, LATIN], [tinosExt, LATIN_EXT], [tinosGreek, GREEK]],
     italic: [[tinosLatinI, LATIN], [tinosExtI, LATIN_EXT], [tinosGreekI, GREEK]],
+    bold: [[tinosLatinB, LATIN], [tinosGreekB, GREEK], [tinosExt, LATIN_EXT]],
   },
 };
 
@@ -65,13 +72,13 @@ function bytes(dataUrl: string): ArrayBuffer {
 
 const parsed = new Map<string, Font[]>();
 
-/** Parsed font files of a family and style, in fallback order. */
-export function fontFaces(family: string, italic = false): Font[] {
-  const key = `${family}/${italic ? 'i' : 'n'}`;
+/** Parsed font files of a family and style, in fallback order (bold wins over italic). */
+export function fontFaces(family: string, italic = false, bold = false): Font[] {
+  const key = `${family}/${bold ? 'b' : italic ? 'i' : 'n'}`;
   let fonts = parsed.get(key);
   if (!fonts) {
     const set = FILES[builtinFont(family).family];
-    fonts = (italic ? set.italic : set.normal).map(([url]) => parse(bytes(url)));
+    fonts = (bold ? set.bold : italic ? set.italic : set.normal).map(([url]) => parse(bytes(url)));
     parsed.set(key, fonts);
   }
   return fonts;
@@ -90,8 +97,8 @@ export function glyphOf(fonts: Font[], ch: string): { font: Font; glyph: Glyph }
 }
 
 /** Advance width of a text in a built-in font, in the units of `size` (kerning included). */
-export function measureText(family: string, text: string, size: number, italic = false): number {
-  const fonts = fontFaces(family, italic);
+export function measureText(family: string, text: string, size: number, italic = false, bold = false): number {
+  const fonts = fontFaces(family, italic, bold);
   let w = 0;
   let prev: { font: Font; glyph: Glyph } | null = null;
   for (const ch of text) {
@@ -115,9 +122,9 @@ export function registerFonts(): void {
   if (registered || typeof FontFace === 'undefined' || typeof document === 'undefined') return;
   registered = true;
   for (const [family, set] of Object.entries(FILES)) {
-    for (const [style, files] of [['normal', set.normal], ['italic', set.italic]] as const) {
+    for (const [style, weight, files] of [['normal', '400', set.normal], ['italic', '400', set.italic], ['normal', '700', set.bold.slice(0, 2)]] as const) {
       for (const [url, range] of files) {
-        const face = new FontFace(family, bytes(url), { style, weight: '400', unicodeRange: range });
+        const face = new FontFace(family, bytes(url), { style, weight, unicodeRange: range });
         document.fonts.add(face);
         face.load().catch(() => undefined);
       }

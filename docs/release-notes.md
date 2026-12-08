@@ -4,6 +4,17 @@ Firefox, Safari; PC or tablet). It is one self-contained file, works offline and
 Please read the [notes for testers](https://github.com/Lrones/csz/blob/main/docs/beta-testing.md) for a quick
 tour, known limitations and how to give feedback.
 
+New in beta 3:
+- Metal complexes from SMILES drawn on coordination templates (square planar, tetrahedral, octahedral…) with wedges, longer M–L bonds and exact vertical/horizontal ligands; chelates kept cis
+- Wedge-shaped dative bonds (D, then W or H on a bond); η2 bonds drawn by hand (freehand line from the metal to the middle of a double or triple bond) and ending just before that bond
+- Cages and bridged bicycles: adamantane and cubane from templates, norbornane/bicyclooctane as six-ring plus bridge, camphor-type bicycles in perspective
+- Crossing bonds with a gap in the lower one (bond menu: in front / auto / behind); perspective rings with wedges running back
+- Bold bonds meet other lines in one clean corner, rounded or sharp following the line-end setting
+- Charge separation switchable per group (nitro, N-oxides, sulfoxides, ylides, azides…); H labels, charges and mass numbers can be dragged around their atom
+- Groups can be collapsed to a text label and expanded again; label colours for hetero atoms in groups
+- Selection: double click selects a ring or chain, triple click the whole molecule; Shift+Align turns only the selected part
+- Library structures come in upright; bulky ligands (Wilkinson's catalyst) laid out without overlaps, also after Clean
+
 New in beta 2:
 - Wavy bonds (key Y), radicals (.) and lone pairs (:) from the keyboard; valence warnings
 - Ring fills (right-click in a ring), your own element colour schemes (saved with the drawing)

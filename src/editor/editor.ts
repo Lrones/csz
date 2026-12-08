@@ -1019,7 +1019,8 @@ export class Editor {
       return;
     }
     if (this.tool === 'align') {
-      // Align tool: a click on a bond turns it to the nearest grid angle; shift turns the whole structure.
+      // Align tool: a click on a bond turns it to the nearest grid angle; shift turns the whole
+      // structure, or only the selected part when the bond lies in the selection.
       this.gesture = null;
       if (this.hover?.type === 'bond') this.alignBondTo(this.hover.id, e.shiftKey, 0);
       return;
@@ -1756,7 +1757,7 @@ export class Editor {
   }
 
   private alignBondTo(id: number, whole: boolean, turn: 0 | 1 | -1): void {
-    if (alignBond(this.mol, id, this.style.snapAngle, whole, turn)) this.commit();
+    if (alignBond(this.mol, id, this.style.snapAngle, whole, turn, this.selection)) this.commit();
   }
 
   private onWheel(e: WheelEvent): void {

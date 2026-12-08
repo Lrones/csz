@@ -193,8 +193,8 @@ export async function smilesToMolecule(smiles: string): Promise<Molecule | null>
 export async function cleanStructure(mol: Molecule, ids?: Iterable<number>): Promise<{ cleaned: number; skipped: number }> {
   const R = await loadRDKit();
   const sel = new Set([...(ids ?? mol.atoms.keys())].filter((id) => mol.atoms.has(id)));
-  // RDKit lays out each whole connected part, so that a partly selected ring keeps its ring
-  // shape; only the movable atoms take the new positions.
+  // Each connected part touched by the selection is cleaned; with a partial selection RDKit lays
+  // out only the selected atoms, and only the movable ones take the new positions.
   const parts = components(mol, mol.atoms.keys()).filter((p) => p.some((id) => sel.has(id)));
   let cleaned = 0;
   let skipped = 0;
@@ -232,7 +232,12 @@ export async function cleanStructure(mol: Molecule, ids?: Iterable<number>): Pro
       skipped++;
       continue;
     }
-    const sub = mol.subset(part);
+    // Only the selection is laid out (Leon 2026-12-08): unselected parts of the molecule do not
+    // shape the new layout. The unselected atoms bonded directly to the selection come along as
+    // anchors (they say which way the selection points), nothing further out.
+    const shell = new Set(part.filter((id) => sel.has(id)));
+    for (const id of [...shell]) for (const n of mol.neighbors(id)) shell.add(n.id);
+    const sub = mol.subset(whole ? part : part.filter((id) => shell.has(id)));
     // RDKit has no η bonds: the rings are laid out on their own and only serve as anchors.
     sub.haptics.clear();
     // Hydrogen bonds and other dashed/dotted bonds are not part of the structure.
@@ -264,7 +269,7 @@ export async function cleanStructure(mol: Molecule, ids?: Iterable<number>): Pro
       // A group hanging on one pinned atom (a ligand's phenyls on its P, bound to the metal) is
       // turned so that the anchor's bonds to other pinned atoms keep their direction: the group
       // then points away from the metal as in the fresh layout, instead of into it.
-      const outer = anchors.length === 1 ? mol.neighbors(anchors[0]).map((a) => a.id).filter((n) => pinned.has(n) && set.has(n) && !group.includes(n)) : [];
+      const outer = anchors.length === 1 ? mol.neighbors(anchors[0]).map((a) => a.id).filter((n) => pinned.has(n) && set.has(n) && !group.includes(n) && freshPos.has(n)) : [];
       const fitIds = anchors.length >= 2 ? anchors : outer.length ? [...anchors, ...outer] : [...group, ...anchors];
       const tryMirror = anchors.length >= 2 || outer.length > 0;
       let best: { pos: Map<number, { x: number; y: number }>; err: number; mirror: boolean } | null = null;

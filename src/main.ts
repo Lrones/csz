@@ -2,7 +2,7 @@ import './style.css';
 import { expandAbbreviations, smilesToMolecule } from './chem/rdkit';
 import { Editor, type Tool } from './editor/editor';
 import type { BondTool } from './editor/sketch';
-import { ferrocene, SMILES_EXAMPLES, zeise } from './examples';
+import { arrangeWilkinson, ferrocene, SMILES_EXAMPLES, zeise } from './examples';
 import { buildGeometry, GEOMETRIES, geometryIcon } from './templates';
 import { hotkeysHtml } from './hotkeys';
 import { makeDraggable } from './editor/draggable';
@@ -652,6 +652,7 @@ $<HTMLSelectElement>('#tpl-molecule').addEventListener('change', async (e) => {
   else {
     statusEl.textContent = 'Loading chemistry core…';
     mol = await smilesToMolecule(SMILES_EXAMPLES[name]);
+    if (mol && name === 'wilkinson') arrangeWilkinson(mol);
     statusEl.textContent = '';
   }
   if (mol) editor.insertTemplate(mol);

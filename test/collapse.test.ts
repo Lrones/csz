@@ -142,3 +142,23 @@ describe('group names in collapsed labels', () => {
     expect(plan, JSON.stringify(plan)).toMatchObject({ label: 'P(tBu)_2' });
   });
 });
+
+describe('ligands on dative bonds', () => {
+  it('collapses PPh3 bound to a metal by a dative bond', async () => {
+    const m = await load('Cl[Rh](<-P(c1ccccc1)(c1ccccc1)c1ccccc1)(<-P(c1ccccc1)(c1ccccc1)c1ccccc1)<-P(c1ccccc1)(c1ccccc1)c1ccccc1');
+    const p = [...m.atoms.values()].find((a) => a.el === 'P')!;
+    const ids = new Set([p.id]);
+    const todo = [p.id];
+    while (todo.length) {
+      const id = todo.pop()!;
+      for (const n of m.neighbors(id)) if (n.el !== 'Rh' && !ids.has(n.id)) (ids.add(n.id), todo.push(n.id));
+    }
+    const plan = await planCollapse(m, ids);
+    expect(plan).toMatchObject({ head: p.id });
+    expect((plan as { label: string }).label.replace('_', '')).toBe('PPh3');
+    applyCollapse(m, plan as Exclude<typeof plan, { error: string }>);
+    expect(formula(m).formula).toContain('Rh');
+    expect(m.bonds.size).toBeGreaterThan(0);
+    expect([...m.bonds.values()].some((b) => b.kind === 'dative' && b.a === p.id)).toBe(true);
+  });
+});

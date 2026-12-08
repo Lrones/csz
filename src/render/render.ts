@@ -1787,20 +1787,34 @@ export function electronAngles(taken: number[], n: number): number[] {
   return out;
 }
 
-function drawElectrons(ctx: Ctx, atom: Atom): void {
-  const { mol, o } = ctx;
-  const s = o.style;
-  const mode = o.lonePairs ?? 'off';
-  const showPairs = atom.lonePairs ?? mode !== 'off';
+/** Whether a curved arrow starts at this atom (its electrons move: the pairs are shown). */
+function isCurveSource(mol: Molecule, id: number): boolean {
+  for (const c of mol.curves.values()) if ('atom' in c.from && c.from.atom === id) return true;
+  return false;
+}
+
+/** An unpaired electron or a lone pair drawn at an atom: its centre (pt) and direction from the atom. */
+interface ElectronSpot {
+  kind: 'pair' | 'single';
+  x: number;
+  y: number;
+  ux: number;
+  uy: number;
+}
+
+function electronSpots(mol: Molecule, atom: Atom, s: DrawingStyle, mode: 'off' | 'dots' | 'bar', k: number): ElectronSpot[] {
+  // Pairs are shown with the view setting, by the atom's own choice, or where a curved arrow
+  // starts: electrons that move are drawn, and the arrow leaves from them.
+  const showPairs = atom.lonePairs ?? (mode !== 'off' || isCurveSource(mol, atom.id));
   const pairs = showPairs ? lonePairCount(mol, atom) : 0;
   const singles = atom.radical ?? 0;
-  if (!pairs && !singles) return;
-  const p = ctx.pos(atom);
+  if (!pairs && !singles) return [];
+  const p = { x: atom.x * k, y: atom.y * k };
   const fs = s.fontSize;
   const labelled = hasLabel(mol, atom);
   // Directions already taken (screen angles, y down).
   const taken: number[] = [];
-  for (const n of mol.neighbors(atom.id)) taken.push(Math.atan2(ctx.pos(n).y - p.y, ctx.pos(n).x - p.x));
+  for (const n of mol.neighbors(atom.id)) taken.push(Math.atan2(n.y - atom.y, n.x - atom.x));
   for (const h of mol.hapticsOf(atom.id)) {
     const c = mol.centroid(h.atoms);
     taken.push(Math.atan2(c.y - atom.y, c.x - atom.x));
@@ -1815,19 +1829,41 @@ function drawElectrons(ctx: Ctx, atom: Atom): void {
   if (atom.partial) taken.push((partialPosition(mol, atom, s).angle * Math.PI) / 180);
   const items: ('pair' | 'single')[] = [...Array(singles).fill('single'), ...Array(pairs).fill('pair')];
   const angles = electronAngles(taken, items.length);
-  items.forEach((item, idx) => {
-    const best = angles[idx];
-    const ux = Math.cos(best);
-    const uy = Math.sin(best);
+  return items.map((kind, idx) => {
+    const ux = Math.cos(angles[idx]);
+    const uy = Math.sin(angles[idx]);
     // Outside the symbol box (wider than high), or close to a bare vertex.
     const box = labelled ? { hw: textWidth(atom.el, fs) / 2, hh: capHalf(fs) } : { hw: s.lineWidth, hh: s.lineWidth };
     const t = Math.min(Math.abs(ux) > 1e-6 ? box.hw / Math.abs(ux) : Infinity, Math.abs(uy) > 1e-6 ? box.hh / Math.abs(uy) : Infinity);
     const r = t + fs * 0.2;
-    const c = { x: p.x + ux * r, y: p.y + uy * r };
+    return { kind, x: p.x + ux * r, y: p.y + uy * r, ux, uy };
+  });
+}
+
+/**
+ * Lone pairs drawn at an atom (model units), for curved arrows that start at one of them. Empty
+ * when the atom shows none.
+ */
+export function lonePairSpots(mol: Molecule, atom: Atom, style: DrawingStyle, mode: 'off' | 'dots' | 'bar' = 'off'): Point[] {
+  cur = style;
+  const k = style.bondLength;
+  return electronSpots(mol, atom, style, mode, k)
+    .filter((e) => e.kind === 'pair')
+    .map((e) => ({ x: e.x / k, y: e.y / k }));
+}
+
+function drawElectrons(ctx: Ctx, atom: Atom): void {
+  const { mol, o } = ctx;
+  const s = o.style;
+  const mode = o.lonePairs ?? 'off';
+  const fs = s.fontSize;
+  for (const e of electronSpots(mol, atom, s, mode, s.bondLength)) {
+    const c = { x: e.x, y: e.y };
+    const [ux, uy] = [e.ux, e.uy];
     const dot = s.lineWidth * 0.95;
     const gap = fs * 0.14;
-    if (item === 'single' || mode !== 'bar') {
-      const offsets = item === 'single' ? [0] : [-gap, gap];
+    if (e.kind === 'single' || mode !== 'bar') {
+      const offsets = e.kind === 'single' ? [0] : [-gap, gap];
       for (const k of offsets) ctx.out.push(`<circle cx="${fmt(c.x - uy * k)}" cy="${fmt(c.y + ux * k)}" r="${fmt(dot)}" fill="#000"/>`);
     } else {
       const half = fs * 0.24;
@@ -1835,7 +1871,7 @@ function drawElectrons(ctx: Ctx, atom: Atom): void {
         `<line x1="${fmt(c.x - uy * half)}" y1="${fmt(c.y + ux * half)}" x2="${fmt(c.x + uy * half)}" y2="${fmt(c.y - ux * half)}" stroke="#000" stroke-width="${fmt(s.lineWidth)}" stroke-linecap="round"/>`,
       );
     }
-  });
+  }
 }
 
 /** Shortest angle between two directions, in degrees (0..180). */

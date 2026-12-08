@@ -115,3 +115,33 @@ describe('curved arrows', () => {
     expect(m.curves.size).toBe(0);
   });
 });
+
+describe('curved arrows from lone pairs', () => {
+  it('shows the lone pairs of the source atom and starts the arrow at one of them', async () => {
+    const { Molecule } = await import('../src/model/molecule');
+    const { renderBody, lonePairSpots } = await import('../src/render/render');
+    const { curveGeometry } = await import('../src/render/curves');
+    const { STYLES } = await import('../src/render/style');
+    const style = STYLES[0];
+    const m = new Molecule();
+    const c = m.addAtom('C', 0, 0);
+    const o = m.addAtom('O', 1, 0, { charge: -1 });
+    const c2 = m.addAtom('C', -0.5, 0.866);
+    m.addBond(c.id, o.id);
+    m.addBond(c.id, c2.id);
+    const plain = renderBody(m, { style, colors: 'mono', dativeArrows: true });
+    expect(plain).not.toContain('<circle');
+    const arrow = m.addCurve('pair', { atom: o.id }, { bond: m.bondBetween(c.id, o.id)!.id });
+    const svg = renderBody(m, { style, colors: 'mono', dativeArrows: true });
+    // Three lone pairs on O−: six dots.
+    expect(svg.match(/<circle/g)?.length).toBe(6);
+    const spots = lonePairSpots(m, o, style);
+    expect(spots.length).toBe(3);
+    const g = curveGeometry(m, arrow, style)!;
+    const nearest = Math.min(...spots.map((q) => Math.hypot(q.x - g.p0.x, q.y - g.p0.y)));
+    expect(nearest).toBeLessThan(0.15);
+    // An atom told to hide its pairs keeps them hidden.
+    o.lonePairs = false;
+    expect(renderBody(m, { style, colors: 'mono', dativeArrows: true })).not.toContain('<circle');
+  });
+});

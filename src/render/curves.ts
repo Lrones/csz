@@ -1,6 +1,6 @@
 import type { CurveEnd, CurvedArrow, Molecule, Point } from '../model/molecule';
 import { arrowMetrics } from './arrows';
-import { hasLabel } from './render';
+import { hasLabel, lonePairSpots } from './render';
 import type { DrawingStyle } from './style';
 
 /**
@@ -153,8 +153,8 @@ function subCurve(g: Cubic, t0: number, t1: number): Cubic {
 }
 
 /** Geometry of a curved arrow, or null when one of its ends is gone. */
-export function curveGeometry(mol: Molecule, c: CurvedArrow): CurveGeometry | null {
-  const s = curveEndPoint(mol, c.from);
+export function curveGeometry(mol: Molecule, c: CurvedArrow, style: DrawingStyle | null = lastStyle): CurveGeometry | null {
+  let s = curveEndPoint(mol, c.from);
   const e = curveEndPoint(mol, c.to);
   if (!s || !e) return null;
   const span = len(sub(e, s)) || 1e-9;
@@ -162,10 +162,23 @@ export function curveGeometry(mol: Molecule, c: CurvedArrow): CurveGeometry | nu
   const raw = bend * span;
   const h = Math.abs(raw) < MIN_BULGE ? (raw < 0 ? -MIN_BULGE : MIN_BULGE) : raw;
   let { c1, c2 } = controls(s, e, h);
+  // From an atom the arrow leaves from one of its lone pairs (they are drawn when an arrow
+  // starts there): the pair nearest the way the curve sets off.
+  let sourceGap = endGap(mol, c.from, false);
+  if ('atom' in c.from && style) {
+    const atom = mol.atoms.get(c.from.atom);
+    const spots = atom ? lonePairSpots(mol, atom, style) : [];
+    if (spots.length) {
+      const lead = c1;
+      s = spots.reduce((best, q) => (len(sub(q, lead)) < len(sub(best, lead)) ? q : best));
+      ({ c1, c2 } = controls(s, e, h));
+      sourceGap = PAIR_GAP;
+    }
+  }
   // Ends trimmed along the curve itself (the part between t0 and t1), so the tangents and the
   // head keep the curve's direction: off the source, short of the sink.
   const full = { p0: s, c1, c2, p3: e };
-  const t0 = trimParam(full, s, endGap(mol, c.from, false), false);
+  const t0 = trimParam(full, s, sourceGap, false);
   const t1 = trimParam(full, e, endGap(mol, c.to, true), true);
   const part = subCurve(full, t0, Math.max(t1, t0 + 0.05));
   const { p0, p3 } = part;
@@ -187,9 +200,16 @@ export function bendThrough(mol: Molecule, c: CurvedArrow, p: Point): number | n
   return Math.abs(b) < 0.08 ? (b < 0 ? -0.08 : 0.08) : Math.max(-4, Math.min(4, b));
 }
 
+/** Gap (bond lengths) between a lone pair and the tail of the arrow that leaves from it. */
+const PAIR_GAP = 0.1;
+
+/** Style of the last drawing: hit tests between renders use the same lone-pair positions. */
+let lastStyle: DrawingStyle | null = null;
+
 /** The curved arrow as SVG (pt). */
 export function curveSvg(mol: Molecule, c: CurvedArrow, style: DrawingStyle, color = '#000'): string {
-  const g = curveGeometry(mol, c);
+  lastStyle = style;
+  const g = curveGeometry(mol, c, style);
   if (!g) return '';
   const k = style.bondLength;
   // Heads of curved arrows a little smaller than those of scheme arrows: the curves are short.

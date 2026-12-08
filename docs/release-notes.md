@@ -4,6 +4,11 @@ Firefox, Safari; PC or tablet). It is one self-contained file, works offline and
 Please read the [notes for testers](https://github.com/Lrones/csz/blob/main/docs/beta-testing.md) for a quick
 tour, known limitations and how to give feedback.
 
+New in beta 4:
+- Wilkinson's catalyst from the library drawn symmetrically (PPh3 above, left and right, phenyl rings fanned out without overlap)
+- Clean with a selection rearranges only the selected atoms; the rest of the molecule no longer influences the result
+- "Structure to label" also works for ligands on dative bonds (PPh3 at a metal); the dative arrow stays
+
 New in beta 3:
 - Metal complexes from SMILES drawn on coordination templates (square planar, tetrahedral, octahedral…) with wedges, longer M–L bonds and exact vertical/horizontal ligands; chelates kept cis
 - Wedge-shaped dative bonds (D, then W or H on a bond); η2 bonds drawn by hand (freehand line from the metal to the middle of a double or triple bond) and ending just before that bond

@@ -7,7 +7,7 @@ import { Molecule } from '../model/molecule';
 import { fromMolfileV3000, toMolfileV3000 } from '../io/molfile';
 import { abbreviation, isParsed } from '../model/abbreviations';
 import { isMetal, isPlaceholder } from '../model/elements';
-import { clearMassNumbers, components, straightenCumulated, lineUpParts, resolveOverlaps, rigidTransform, rotateAtoms, separateParts, straightenAngle } from '../model/layout';
+import { clearMassNumbers, components, straightenCumulated, lineUpParts, relieveCrowding, resolveOverlaps, rigidTransform, rotateAtoms, separateParts, straightenAngle } from '../model/layout';
 import { layoutCoordinationCentres, metallacyclopropanesToEta2 } from '../model/coordination';
 import { layoutCages } from '../model/cages';
 
@@ -168,6 +168,7 @@ export async function smilesToMolecule(smiles: string): Promise<Molecule | null>
       // Branches that run into each other (phenyls of neighbouring PPh3) are turned apart; the
       // metals and their donor atoms keep the template geometry.
       resolveOverlaps(mol, part, metalShell(mol, part));
+      relieveCrowding(mol, part, metalShell(mol, part));
       if (part.some((id) => laidOut.has(id))) continue;
       rotateAtoms(mol, part, straightenAngle(mol, part));
     }
@@ -330,6 +331,7 @@ export async function cleanStructure(mol: Molecule, ids?: Iterable<number>): Pro
     }
     // Overlaps left after the layout (bulky ligands on a pinned metal centre) are turned apart.
     resolveOverlaps(mol, part, new Set([...pinned, ...metalShell(mol, part)]));
+    relieveCrowding(mol, part, new Set([...pinned, ...metalShell(mol, part)]));
     straighten();
     cleaned++;
   }

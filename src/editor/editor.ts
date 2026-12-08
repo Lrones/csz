@@ -1,3 +1,4 @@
+import { components, relieveCrowding } from '../model/layout';
 import { hapticRing, isPerspective, setPerspective } from '../model/perspective';
 import { applyCollapse, expandLabel, planCollapse } from '../chem/collapse';
 import { analyse, cleanStructure, isRDKitLoaded, loadRDKit } from '../chem/rdkit';
@@ -172,6 +173,8 @@ export class Editor {
   /** Kind of new shapes. */
   shapeKind: ShapeKind = 'rect';
   template: Template = { kind: 'bond' };
+  /** Atoms present at the last commit: newer ones were just drawn (see commit). */
+  private knownAtoms = new Set<number>();
   settings: ViewSettings = {
     style: 'acs',
     colors: 'jmol',
@@ -306,7 +309,7 @@ export class Editor {
 
   setMolecule(mol: Molecule, fit = true): void {
     this.mol = mol;
-    this.commit();
+    this.commit(false);
     if (fit) this.fit();
   }
 
@@ -338,7 +341,7 @@ export class Editor {
     }
     for (const b of other.bonds.values()) this.mol.addBond(map.get(b.a)!, map.get(b.b)!, b.order, { kind: b.kind, stereo: b.stereo });
     for (const h of other.haptics.values()) this.mol.addHaptic(map.get(h.metal)!, h.atoms.map((x) => map.get(x)!));
-    this.commit();
+    this.commit(false);
     this.fit();
   }
 
@@ -388,7 +391,7 @@ export class Editor {
     this.textSelection.clear();
     this.arrowSelection.clear();
     this.hover = null;
-    this.commit();
+    this.commit(false);
     return true;
   }
 
@@ -421,7 +424,7 @@ export class Editor {
     this.arrowSelection = new Set([...this.mol.arrows.keys()].filter((id) => !arrows0.has(id)));
     this.shapeSelection = new Set([...this.mol.shapes.keys()].filter((id) => !shapes0.has(id)));
     this.hover = null;
-    this.commit();
+    this.commit(false);
     this.cb.onStatus?.(`Pasted ${ids.length} atom${ids.length === 1 ? '' : 's'} · drag to move`);
     return true;
   }
@@ -448,7 +451,7 @@ export class Editor {
     const ids = this.mol.merge(part, dx, dy);
     this.selection = new Set(ids);
     this.hover = null;
-    this.commit();
+    this.commit(false);
     this.fit();
   }
 
@@ -518,7 +521,20 @@ export class Editor {
     return serializeCsz(this.mol, { ...this.settings });
   }
 
-  commit(): void {
+  /**
+   * Records the drawing as a step of the history and redraws. `relieve`: atoms added since the
+   * last step (a ring or bond drawn by hand) get room where they crowd their neighbours
+   * (relieveCrowding); off for pasted, inserted and loaded drawings, which keep their layout.
+   */
+  commit(relieve = true): void {
+    if (relieve) {
+      const fresh = [...this.mol.atoms.keys()].filter((id) => !this.knownAtoms.has(id));
+      if (fresh.length && fresh.length < this.mol.atoms.size) {
+        const isFresh = new Set(fresh);
+        for (const part of components(this.mol, this.mol.atoms.keys())) if (part.some((id) => isFresh.has(id))) relieveCrowding(this.mol, part);
+      }
+    }
+    this.knownAtoms = new Set(this.mol.atoms.keys());
     renumber(this.mol, this.style); // compound numbers stay consecutive in reading order
     const snap = serializeCsz(this.mol);
     if (snap !== this.history[this.historyIndex]) {
@@ -555,6 +571,7 @@ export class Editor {
   }
 
   private afterHistory(): void {
+    this.knownAtoms = new Set(this.mol.atoms.keys());
     this.hover = null;
     this.atomCip.clear();
     this.bondCip.clear();

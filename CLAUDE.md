@@ -14,8 +14,8 @@ Full scope and requirements (v1.1, German): Claude Doc "CSZ Umfang" (https://cla
 5. **UI language:** English first; architecture must allow localization later.
 
 ## Priorities (Muss = first public version, Soll = second stage, Kann = later)
-- Muss: easy, intuitive drawing; freehand sketch → structure recognition; hover + key to set element (two-key for Cl/Br); right-click atom menu (charge, partial charge, isotope…); optional classic toolbar; SMILES input; reaction schemes and mechanism arrows; mass / exact mass / isotope pattern; element colour schemes, bond colours, filled rings; journal styles (Angewandte, Nature, JACS); save + export incl. binary CDX.
-- Soll: name → structure (OPSIN, local); shapes and text boxes; tablet use (tap = element, long press = context menu, stylus freehand).
+- Muss: easy, intuitive drawing; freehand sketch → structure recognition; hover + key to set element (two-key for Cl/Br); right-click atom menu (charge, partial charge, isotope…); optional classic toolbar; SMILES input; reaction schemes and mechanism arrows; mass / exact mass / isotope pattern; element colour schemes, bond colours, filled rings; journal styles (Angewandte, Nature, JACS); save + export incl. CDXML (ChemDraw XML).
+- Soll: binary CDX export; name → structure (OPSIN, local); shapes and text boxes; tablet use (tap = element, long press = context menu, stylus freehand).
 - Kann: Office clipboard, more UI languages, smartphone viewing / small edits.
 - Chemical scope: organic, organometallic, coordination complexes. Not polymers or biomolecules.
 

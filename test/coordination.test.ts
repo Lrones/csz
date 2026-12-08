@@ -198,3 +198,24 @@ describe('Wilkinson template', () => {
         if (!near(atoms[i].id, atoms[j].id)) expect(Math.hypot(atoms[i].x - atoms[j].x, atoms[i].y - atoms[j].y)).toBeGreaterThan(0.6);
   });
 });
+
+describe('symmetry of equal ligands', () => {
+  it('lays out a complex with equal ligands mirror-symmetrically', async () => {
+    // (fac-[CoCl3(NH3)3] has no mirror-symmetric picture in this projection, so it is not listed.)
+    for (const smi of ['N->[Co](<-N)(<-N)(<-N)(Cl)Cl', 'Cl[Ti](Cl)(Cl)Cl', 'O=C=[Ni](=C=O)(<-P)<-P', 'Cl[Pd](Cl)(<-P)<-P', 'Cl[Ru](Cl)(<-P)(<-P)(<-P)']) {
+      const m = (await smilesToMolecule(smi))!;
+      const metal = [...m.atoms.values()].find((a) => ['Co', 'Ti', 'Ni', 'Pd', 'Ru'].includes(a.el))!;
+      const ligs = m.bondsOf(metal.id).map((b) => {
+        const o = m.atom(b.a === metal.id ? b.b : b.a);
+        return { el: o.el, d: deg(m, metal.id, o), st: b.stereo };
+      });
+      const swap = (st: string) => (st === 'wedge' ? 'hash' : st === 'hash' ? 'wedge' : st);
+      const mirrorOk = [0, 45, 90, 135].some((ax) =>
+        [false, true].some((sw) =>
+          ligs.every((l) => ligs.some((q) => q.el === l.el && q.st === (sw ? swap(l.st) : l.st) && Math.abs((((2 * ax - l.d - q.d) % 360) + 540) % 360 - 180) < 1)),
+        ),
+      );
+      expect(mirrorOk, `${smi}: ${JSON.stringify(ligs)}`).toBe(true);
+    }
+  });
+});

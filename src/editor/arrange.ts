@@ -1,4 +1,4 @@
-import type { Molecule, Point } from '../model/molecule';
+import { moveArrow, type Molecule, type Point } from '../model/molecule';
 import { arrowExtent } from '../render/arrows';
 import { bounds, textBoxExtent } from '../render/render';
 import type { DrawingStyle } from '../render/style';
@@ -10,6 +10,10 @@ import { alignNumbers, numberOf, structuresOf } from './numbers';
  * (arrows keep their length, structures their shape). Rows are recognised by vertical
  * overlap; each is arranged on its own, from its leftmost part. Compound numbers move with
  * their structure. Vertical and slanted arrows stay where they are.
+ *
+ * Reference atoms: when some atoms of a structure (not all) are given as `ref`, the structure
+ * sits with the middle of those atoms on the centre line instead of its own middle. So the
+ * reacting centre stays on one height while the molecules round it grow or shrink.
  */
 
 interface Item {
@@ -20,6 +24,8 @@ interface Item {
   y1: number;
   x2: number;
   y2: number;
+  /** Height that goes on the row's centre line. */
+  cy: number;
 }
 
 /** The space between neighbouring parts of a row, in bond lengths. */
@@ -27,24 +33,32 @@ export const SCHEME_GAP = 0.6;
 /** The least space between two rows of a scheme, in bond lengths. */
 export const ROW_GAP = 1;
 
-function items(mol: Molecule, style: DrawingStyle, atoms: number[] | null, arrows: Set<number> | null, texts: Set<number> | null): Item[] {
+function items(mol: Molecule, style: DrawingStyle, atoms: number[] | null, arrows: Set<number> | null, texts: Set<number> | null, ref: Set<number>): Item[] {
   const k = style.bondLength;
   const out: Item[] = [];
   for (const comp of structuresOf(mol, atoms ?? undefined)) {
     const part = mol.subset(comp);
     const b = bounds(part, style);
-    out.push({ kind: 'structure', ids: comp, x1: b.x / k, y1: b.y / k, x2: (b.x + b.w) / k, y2: (b.y + b.h) / k });
+    const it: Item = { kind: 'structure', ids: comp, x1: b.x / k, y1: b.y / k, x2: (b.x + b.w) / k, y2: (b.y + b.h) / k, cy: (b.y + b.h / 2) / k };
+    const marked = comp.filter((id) => ref.has(id));
+    if (marked.length && marked.length < comp.length) {
+      const ys = marked.map((id) => mol.atom(id).y);
+      it.cy = (Math.min(...ys) + Math.max(...ys)) / 2;
+    }
+    out.push(it);
   }
   for (const a of mol.arrows.values()) {
     if (arrows && !arrows.has(a.id)) continue;
-    if (Math.abs(a.y2 - a.y1) > Math.abs(a.x2 - a.x1) * 0.1) continue; // only (nearly) horizontal arrows
-    // A nearly horizontal arrow is made exactly horizontal, keeping its length and middle.
-    const len = Math.hypot(a.x2 - a.x1, a.y2 - a.y1);
-    const [mx, my] = [(a.x1 + a.x2) / 2, (a.y1 + a.y2) / 2];
-    const dir = a.x2 >= a.x1 ? 1 : -1;
-    [a.x1, a.x2, a.y1, a.y2] = [mx - (dir * len) / 2, mx + (dir * len) / 2, my, my];
+    if (Math.abs(a.y2 - a.y1) > Math.abs(a.x2 - a.x1) * 0.1) continue; // only (nearly) horizontal arrows (by their chord)
+    if (!a.via?.length) {
+      // A nearly horizontal straight arrow is made exactly horizontal, keeping its length and middle.
+      const len = Math.hypot(a.x2 - a.x1, a.y2 - a.y1);
+      const [mx, my] = [(a.x1 + a.x2) / 2, (a.y1 + a.y2) / 2];
+      const dir = a.x2 >= a.x1 ? 1 : -1;
+      [a.x1, a.x2, a.y1, a.y2] = [mx - (dir * len) / 2, mx + (dir * len) / 2, my, my];
+    }
     const e = arrowExtent({ ...a, above: undefined, below: undefined }, style);
-    out.push({ kind: 'arrow', ids: [a.id], x1: e.x1 / k, y1: e.y1 / k, x2: e.x2 / k, y2: e.y2 / k });
+    out.push({ kind: 'arrow', ids: [a.id], x1: e.x1 / k, y1: e.y1 / k, x2: e.x2 / k, y2: e.y2 / k, cy: (a.y1 + a.y2) / 2 });
   }
   for (const t of mol.texts.values()) {
     if ((texts && !texts.has(t.id)) || t.kind === 'number' || t.text.trim() !== '+') continue;
@@ -52,7 +66,7 @@ function items(mol: Molecule, style: DrawingStyle, atoms: number[] | null, arrow
     // The sign's own middle (on the maths axis), not the line box.
     const cy = (e.y1 + style.fontSize * 0.62) / k;
     const half = style.fontSize * 0.3 / k;
-    out.push({ kind: 'plus', ids: [t.id], x1: e.x1 / k, y1: cy - half, x2: e.x2 / k, y2: cy + half });
+    out.push({ kind: 'plus', ids: [t.id], x1: e.x1 / k, y1: cy - half, x2: e.x2 / k, y2: cy + half, cy });
   }
   return out;
 }
@@ -72,21 +86,28 @@ function shift(mol: Molecule, it: Item, d: Point): void {
       if (inside.length && inside.every((id) => it.ids.includes(id))) [b.x1, b.x2, b.y1, b.y2] = [b.x1 + d.x, b.x2 + d.x, b.y1 + d.y, b.y2 + d.y];
     }
   } else if (it.kind === 'arrow') {
-    const a = mol.arrows.get(it.ids[0])!;
-    [a.x1, a.x2, a.y1, a.y2] = [a.x1 + d.x, a.x2 + d.x, a.y1 + d.y, a.y2 + d.y];
+    moveArrow(mol.arrows.get(it.ids[0])!, d.x, d.y);
   } else {
     const t = mol.texts.get(it.ids[0])!;
     [t.x, t.y] = [t.x + d.x, t.y + d.y];
   }
-  [it.x1, it.x2, it.y1, it.y2] = [it.x1 + d.x, it.x2 + d.x, it.y1 + d.y, it.y2 + d.y];
+  [it.x1, it.x2, it.y1, it.y2, it.cy] = [it.x1 + d.x, it.x2 + d.x, it.y1 + d.y, it.y2 + d.y, it.cy + d.y];
 }
 
 /**
  * Arranges the selected parts (atoms, arrows and text boxes given), or the whole drawing when
- * all three are null. Returns the number of rows arranged (0 = nothing to do).
+ * all three are null. `ref`: reference atoms (see above). Returns the number of rows arranged
+ * (0 = nothing to do).
  */
-export function arrangeScheme(mol: Molecule, style: DrawingStyle, atoms: number[] | null = null, arrows: Set<number> | null = null, texts: Set<number> | null = null): number {
-  const all = items(mol, style, atoms, arrows, texts);
+export function arrangeScheme(
+  mol: Molecule,
+  style: DrawingStyle,
+  atoms: number[] | null = null,
+  arrows: Set<number> | null = null,
+  texts: Set<number> | null = null,
+  ref: Set<number> = new Set(),
+): number {
+  const all = items(mol, style, atoms, arrows, texts, ref);
   if (all.length < 2) return 0;
   // Rows: structures whose vertical extents overlap form a row; arrows and signs then join
   // the row their middle lies in.
@@ -112,11 +133,11 @@ export function arrangeScheme(mol: Molecule, style: DrawingStyle, atoms: number[
     if (row.items.length < 2) continue;
     const list = row.items.sort((p, q) => p.x1 + p.x2 - (q.x1 + q.x2));
     // Common centre line: the middle of the row's first structure (else of its first part).
-    const ref = list.find((it) => it.kind === 'structure') ?? list[0];
-    const axis = (ref.y1 + ref.y2) / 2;
+    const first = list.find((it) => it.kind === 'structure') ?? list[0];
+    const axis = first.cy;
     let x = list[0].x1;
     for (const it of list) {
-      shift(mol, it, { x: x - it.x1, y: axis - (it.y1 + it.y2) / 2 });
+      shift(mol, it, { x: x - it.x1, y: axis - it.cy });
       x = it.x2 + SCHEME_GAP;
     }
     // Compound numbers of the row on one line, under its lowest structure.

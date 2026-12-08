@@ -1,6 +1,6 @@
-import type { CurveEnd, CurvedArrow, Molecule, Point } from '../model/molecule';
+import { Molecule, type CurveEnd, type CurvedArrow, type Point } from '../model/molecule';
 import { arrowMetrics } from './arrows';
-import { hasLabel, lonePairSpots } from './render';
+import { hasLabel, labelExtentOf, lonePairSpots } from './render';
 import type { DrawingStyle } from './style';
 
 /**
@@ -131,6 +131,46 @@ function trimParam(g: Cubic, at: Point, gap: number, fromEnd: boolean): number {
   return outside;
 }
 
+/**
+ * Parameter where the curve leaves the rectangle r (model units), walking in from its end (or
+ * its start): the arrow stops at a fixed margin around an atom label, like a bond.
+ */
+function trimRect(g: Cubic, r: { x1: number; y1: number; x2: number; y2: number }, fromEnd: boolean): number {
+  const out = (t: number) => {
+    const p = bezierAt(g, t);
+    return p.x < r.x1 || p.x > r.x2 || p.y < r.y1 || p.y > r.y2;
+  };
+  let inside = fromEnd ? 1 : 0;
+  let outside = inside;
+  const N = 64;
+  for (let i = 1; i <= N; i++) {
+    const t = fromEnd ? 1 - i / N : i / N;
+    if (out(t)) {
+      outside = t;
+      break;
+    }
+    inside = t;
+  }
+  if (outside === inside) return fromEnd ? 0.6 : 0.4;
+  for (let i = 0; i < 20; i++) {
+    const mid = (inside + outside) / 2;
+    if (out(mid)) outside = mid;
+    else inside = mid;
+  }
+  return outside;
+}
+
+/** Where an end at a labelled atom stops: its label's extent plus a margin (model units), or null. */
+function labelStop(mol: Molecule, e: CurveEnd, style: DrawingStyle | null, head: boolean): { x1: number; y1: number; x2: number; y2: number } | null {
+  if (!style || !('atom' in e)) return null;
+  const a = mol.atoms.get(e.atom);
+  if (!a || !hasLabel(mol, a)) return null;
+  const r = labelExtentOf(mol, a, style);
+  if (!r) return null;
+  const m = (style.margin + style.lineWidth * (head ? 2 : 1.5)) / style.bondLength;
+  return { x1: r.x1 - m, y1: r.y1 - m, x2: r.x2 + m, y2: r.y2 + m };
+}
+
 const lerp = (p: Point, q: Point, t: number) => ({ x: p.x + (q.x - p.x) * t, y: p.y + (q.y - p.y) * t });
 
 /** The part of a cubic between t0 and t1 (de Casteljau). */
@@ -178,8 +218,10 @@ export function curveGeometry(mol: Molecule, c: CurvedArrow, style: DrawingStyle
   // Ends trimmed along the curve itself (the part between t0 and t1), so the tangents and the
   // head keep the curve's direction: off the source, short of the sink.
   const full = { p0: s, c1, c2, p3: e };
-  const t0 = trimParam(full, s, sourceGap, false);
-  const t1 = trimParam(full, e, endGap(mol, c.to, true), true);
+  const fromLabel = sourceGap === PAIR_GAP ? null : labelStop(mol, c.from, style, false);
+  const toLabel = labelStop(mol, c.to, style, true);
+  const t0 = fromLabel ? trimRect(full, fromLabel, false) : trimParam(full, s, sourceGap, false);
+  const t1 = toLabel ? trimRect(full, toLabel, true) : trimParam(full, e, endGap(mol, c.to, true), true);
   const part = subCurve(full, t0, Math.max(t1, t0 + 0.05));
   const { p0, p3 } = part;
   ({ c1, c2 } = part);
@@ -216,14 +258,16 @@ export function curveSvg(mol: Molecule, c: CurvedArrow, style: DrawingStyle, col
   const m0 = arrowMetrics(style);
   const m = { ...m0, head: m0.head * 0.85, center: m0.center * 0.85, width: m0.width * 0.9 };
   const P = (p: Point) => `${fmt(p.x * k)} ${fmt(p.y * k)}`;
-  // Head along the tangent at the end; the shaft ends in its notch.
-  const dir = unit(sub(g.p3, g.c2));
-  const n = { x: -dir.y, y: dir.x };
+  // The head points from the notch to the tip, the notch lying on the curve: the shaft runs
+  // straight into the middle of the head's back.
   const tip = { x: g.p3.x * k, y: g.p3.y * k };
+  const tN = trimParam(g, g.p3, m.center / k, true);
+  const nq = bezierAt(g, tN);
+  const notch = { x: nq.x * k, y: nq.y * k };
+  const dir = unit(sub(tip, notch));
+  const n = { x: -dir.y, y: dir.x };
   const back = add(tip, dir, -m.head);
-  const notch = add(tip, dir, -m.center);
-  // The shaft is the curve cut back to the notch (along the curve, so it keeps its direction).
-  const shaft = subCurve(g, 0, trimParam(g, g.p3, m.center / k, true));
+  const shaft = subCurve(g, 0, tN);
   // The barb of a fishhook sits on the outer (convex) side of the curve: the side it bulges to.
   const chord = sub(g.p3, g.p0);
   const bulge = unit({ x: chord.y * g.side, y: -chord.x * g.side });
@@ -231,12 +275,17 @@ export function curveSvg(mol: Molecule, c: CurvedArrow, style: DrawingStyle, col
   const outerSign = left.x * bulge.x + left.y * bulge.y >= 0 ? 1 : -1;
   const Q = (p: Point) => `${fmt(p.x)} ${fmt(p.y)}`;
   const corner = (s: number) => add(back, n, s * m.width);
+  const lw = style.lineWidth;
+  const out = { x: left.x * outerSign, y: left.y * outerSign };
+  const inn = { x: -out.x, y: -out.y };
+  // Fishhook: a half head in the proportions of a full one, its tip on the shaft's inner edge,
+  // so that the line runs out into the point.
   const head =
     c.kind === 'pair'
       ? `M${Q(tip)}L${Q(corner(1))}L${Q(notch)}L${Q(corner(-1))}Z`
-      : `M${Q(tip)}L${Q(add(back, left, outerSign * m.width * 1.3))}L${Q(notch)}Z`;
+      : `M${Q(add(tip, inn, lw / 2))}L${Q(add(back, out, m.width))}L${Q(add(notch, out, lw / 2))}L${Q(add(notch, inn, lw / 2))}Z`;
   return (
-    `<g class="curved-arrow"><path d="M${P(shaft.p0)}C${P(shaft.c1)} ${P(shaft.c2)} ${P(shaft.p3)}" fill="none" stroke="${color}" stroke-width="${fmt(style.lineWidth)}" stroke-linecap="butt"/>` +
+    `<g class="curved-arrow"><path d="M${P(shaft.p0)}C${P(shaft.c1)} ${P(shaft.c2)} ${P(shaft.p3)}" fill="none" stroke="${color}" stroke-width="${fmt(style.lineWidth)}" stroke-linecap="${style.lineCap ?? 'butt'}"/>` +
     `<path d="${head}" fill="${color}"/></g>`
   );
 }
@@ -271,6 +320,11 @@ export function curveExtent(mol: Molecule, c: CurvedArrow): { x1: number; y1: nu
 
 /** Small picture of a curved arrow for menus and the tool bar (24 × 14 px). */
 export function curveIconSvg(kind: CurvedArrow['kind']): string {
-  const head = kind === 'pair' ? 'M20.3 11.6L16.6 7.3L19.1 7.8L21 5.9Z' : 'M20.3 11.6L21.4 5.7L19.1 7.8Z';
-  return `<svg class="arrow-icon" viewBox="0 0 24 14" width="24" height="14" aria-hidden="true"><path d="M3 11.5C5 1 16.5 1 19.1 7.8" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="${head}" fill="currentColor"/></svg>`;
+  // Drawn like the real arrow (same head and fishhook), larger line and head for icon size.
+  const m = new Molecule();
+  const c = m.addCurve(kind, { x: 0.35, y: 1.15 }, { x: 2.05, y: 1.05 });
+  c.bend = 0.55;
+  const style = { bondLength: 10, lineWidth: 1.3, fontSize: 10, fontFamily: 'Arimo', lineCap: 'round', margin: 1 } as DrawingStyle;
+  const body = curveSvg(m, c, style, 'currentColor');
+  return `<svg class="arrow-icon" viewBox="0 0 24 14" width="24" height="14" aria-hidden="true">${body}</svg>`;
 }

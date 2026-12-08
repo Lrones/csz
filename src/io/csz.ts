@@ -1,4 +1,4 @@
-import { ARROW_KINDS, BRACKET_KINDS, Molecule, type Arrow, type CurveEnd, type CurvedArrow, type Shape, SHAPE_KINDS, type Atom, type Bond, type BondColoring, type Bracket, type Haptic, type RingFill, type TextBox } from '../model/molecule';
+import { ARROW_KINDS, BRACKET_KINDS, Molecule, type Arrow, type CurveEnd, type CurvedArrow, type Shape, SHAPE_KINDS, legacyRadius, type Atom, type Bond, type BondColoring, type Bracket, type Haptic, type RingFill, type TextBox } from '../model/molecule';
 
 /**
  * The .csz format: plain JSON, the source of truth for every drawing.
@@ -118,13 +118,26 @@ function arrowOut(a: Arrow): Arrow {
   const out: Arrow = { id: a.id, kind: ARROW_KINDS.includes(a.kind) ? a.kind : 'forward', x1: round(a.x1), y1: round(a.y1), x2: round(a.x2), y2: round(a.y2) };
   if (a.above) out.above = String(a.above);
   if (a.below) out.below = String(a.below);
+  const num = (v: unknown) => typeof v === 'number' && Number.isFinite(v);
+  if (Array.isArray(a.via)) {
+    const via = a.via
+      .filter((v) => v && num(v.x) && num(v.y))
+      .map((v) => ({ x: round(v.x), y: round(v.y), ...(num(v.hx) && num(v.hy) ? { hx: round(v.hx!), hy: round(v.hy!) } : {}) }));
+    if (via.length) out.via = via;
+  }
+  if (out.kind === 'equilibrium' && num(a.bias) && a.bias) out.bias = Math.max(-0.5, Math.min(0.5, round(a.bias)));
   return out;
 }
 
 const HEX = /^#[0-9a-f]{6}$/i;
 
 function shapeOut(sh: Shape): Shape {
-  const out: Shape = { id: sh.id, kind: SHAPE_KINDS.includes(sh.kind) ? sh.kind : 'rect', x1: round(sh.x1), y1: round(sh.y1), x2: round(sh.x2), y2: round(sh.y2) };
+  // Old files: a rounded rectangle kind becomes a rectangle with its corner radius.
+  const legacy = sh.kind === 'roundrect';
+  const kind = legacy || !SHAPE_KINDS.includes(sh.kind) ? 'rect' : sh.kind;
+  const out: Shape = { id: sh.id, kind, x1: round(sh.x1), y1: round(sh.y1), x2: round(sh.x2), y2: round(sh.y2) };
+  const radius = legacy && sh.radius === undefined ? legacyRadius(sh) : sh.radius;
+  if (kind === 'rect' && typeof radius === 'number' && Number.isFinite(radius) && radius > 0) out.radius = round(radius);
   if (sh.dashed === true) out.dashed = true;
   if (typeof sh.fill === 'string' && HEX.test(sh.fill)) out.fill = sh.fill.toLowerCase();
   if (typeof sh.color === 'string' && HEX.test(sh.color)) out.color = sh.color.toLowerCase();

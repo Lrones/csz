@@ -30,6 +30,59 @@ export function isPlaceholder(symbol: string): boolean {
   return PLACEHOLDERS.has(symbol) || !BY_SYMBOL.has(symbol);
 }
 
+/**
+ * Mark (a private-use character, never drawn) that keeps a generic group from being read as the
+ * element with the same symbol: "Ar" + mark is an aryl group, plain "Ar" is argon.
+ */
+export const GENERIC_MARK = '\uE000';
+
+/** The symbol as written on the drawing (without the generic mark). */
+export function shownSymbol(el: string): string {
+  return el.includes(GENERIC_MARK) ? el.split(GENERIC_MARK).join('') : el;
+}
+
+export interface GenericGroup {
+  /** What goes into Atom.el. */
+  el: string;
+  /** Meaning, for tooltips. */
+  title: string;
+}
+
+/**
+ * Generic groups and pseudo-atoms of structure diagrams and mechanisms (IUPAC 2008, GR-2.3 and
+ * GR-6): substituents R, aryl Ar, halogen X, nucleophile Nu, leaving group LG... They carry no
+ * hydrogens and no mass. Symbols that are also elements (Ar, Y) are marked.
+ */
+export const GENERIC_GROUPS: readonly GenericGroup[] = [
+  { el: 'R', title: 'R: any substituent (alkyl, aryl, H...)' },
+  { el: 'R′', title: 'R′: a second, different substituent' },
+  { el: 'R″', title: 'R″: a third substituent' },
+  { el: 'R^1', title: 'R¹: numbered substituent' },
+  { el: 'R^2', title: 'R²: numbered substituent' },
+  { el: 'R^3', title: 'R³: numbered substituent' },
+  { el: 'R^4', title: 'R⁴: numbered substituent' },
+  { el: `Ar${GENERIC_MARK}`, title: 'Ar: aryl group (not argon)' },
+  { el: 'Ar′', title: 'Ar′: a second aryl group' },
+  { el: 'Het', title: 'Het: heteroaryl or heterocyclic group' },
+  { el: 'X', title: 'X: halogen, or any heteroatom group' },
+  { el: 'Hal', title: 'Hal: halogen' },
+  { el: `Y${GENERIC_MARK}`, title: 'Y: generic heteroatom or group (not yttrium)' },
+  { el: 'Z', title: 'Z: generic group (often electron-withdrawing)' },
+  { el: 'Nu', title: 'Nu: nucleophile' },
+  { el: 'E', title: 'E: electrophile' },
+  { el: 'LG', title: 'LG: leaving group' },
+  { el: 'PG', title: 'PG: protecting group' },
+  { el: 'EWG', title: 'EWG: electron-withdrawing group' },
+  { el: 'EDG', title: 'EDG: electron-donating group' },
+  { el: 'L', title: 'L: ligand (placeholder)' },
+  { el: 'M', title: 'M: metal (placeholder)' },
+];
+
+/** Typed label → generic group where the text alone would mean an element ("Ar" → aryl). */
+export function genericFromTyped(text: string): string | undefined {
+  return text === 'Ar' ? `Ar${GENERIC_MARK}` : undefined;
+}
+
 export function isElementSymbol(s: string): boolean {
   return BY_SYMBOL.has(s);
 }

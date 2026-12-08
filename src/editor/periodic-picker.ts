@@ -1,4 +1,4 @@
-import { allowedValences, element, isMetal } from '../model/elements';
+import { GENERIC_GROUPS, allowedValences, element, isMetal, shownSymbol } from '../model/elements';
 import { formatOxidationStates, oxidationStates } from '../model/oxidation-states';
 import { CELLS, ELEMENT_NAMES, placement, type Category } from './periodic';
 
@@ -69,6 +69,22 @@ export class PeriodicPicker {
       m.style.gridColumn = '3';
       m.textContent = text;
       grid.appendChild(m);
+    }
+    // Generic groups (R, Ar, X, Nu, LG...): a click picks them like an element.
+    const generic = root.querySelector('#periodic-generic');
+    if (generic) {
+      generic.innerHTML = '<span class="periodic-generic-title">Generic groups</span>';
+      for (const g of GENERIC_GROUPS) {
+        const b = document.createElement('button');
+        b.className = 'generic-tile';
+        b.innerHTML = shownSymbol(g.el).replace(/\^(\d)/, '<sup>$1</sup>');
+        b.title = `${g.title} · click to pick`;
+        b.addEventListener('click', () => {
+          this.onPick(g.el);
+          this.close();
+        });
+        generic.appendChild(b);
+      }
     }
     root.querySelector('#periodic-legend')!.innerHTML = (Object.keys(LABELS) as Category[])
       .map((k) => `<span><i class="cat-${k}"></i>${LABELS[k]}</span>`)

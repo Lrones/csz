@@ -35,101 +35,262 @@ export function arrowMetrics(style: DrawingStyle): ArrowMetrics {
 interface Frame {
   t: Point;
   h: Point;
-  /** Unit vector from tail to head. */
+  /** Unit vector from tail to head (the chord). */
   d: Point;
   /** Unit normal towards the "above" side (screen up; for a vertical arrow: right). */
   n: Point;
   len: number;
+  /** +1 / −1: n is d turned this way; curved arrows turn their local tangents the same way. */
+  turn: number;
 }
 
-/** Direction, normal and length of an arrow in pt. */
+/** Chord direction, normal and length of an arrow in pt. */
 function frame(a: Arrow, k: number): Frame {
   const t = { x: a.x1 * k, y: a.y1 * k };
   const h = { x: a.x2 * k, y: a.y2 * k };
   const len = Math.hypot(h.x - t.x, h.y - t.y) || 1e-9;
   const d = { x: (h.x - t.x) / len, y: (h.y - t.y) / len };
   let n = { x: d.y, y: -d.x };
-  if (n.y > 1e-6 || (Math.abs(n.y) <= 1e-6 && n.x < 0)) n = { x: -n.x, y: -n.y };
-  return { t, h, d, n, len };
+  let turn = 1;
+  if (n.y > 1e-6 || (Math.abs(n.y) <= 1e-6 && n.x < 0)) {
+    n = { x: -n.x, y: -n.y };
+    turn = -1;
+  }
+  return { t, h, d, n, len, turn };
 }
 
 const at = (p: Point, d: Point, s: number, n?: Point, u = 0): Point => ({ x: p.x + d.x * s + (n ? n.x * u : 0), y: p.y + d.y * s + (n ? n.y * u : 0) });
 const pt = (p: Point) => `${fmt(p.x)} ${fmt(p.y)}`;
+const unit = (x: number, y: number): Point => {
+  const l = Math.hypot(x, y) || 1e-9;
+  return { x: x / l, y: y / l };
+};
 
-/**
- * Filled arrowhead with its tip at `tip`, pointing along d. side 0 = full head, ±1 = half
- * head (harpoon) with its barb on the side of ±n.
- */
-function headPath(tip: Point, d: Point, n: Point, m: ArrowMetrics, side: 0 | 1 | -1): string {
-  const back = at(tip, d, -m.head);
-  const notch = at(tip, d, -m.center);
-  if (side === 0) return `M${pt(tip)}L${pt(at(back, n, 0, n, m.width))}L${pt(notch)}L${pt(at(back, n, 0, n, -m.width))}Z`;
-  // A half head is a little wider than half of a full one, so the barb reads at small sizes.
-  return `M${pt(tip)}L${pt(at(back, n, 0, n, side * m.width * 1.3))}L${pt(notch)}Z`;
+export interface Cubic {
+  p0: Point;
+  c1: Point;
+  c2: Point;
+  p3: Point;
 }
 
-/** Stroked straight line. */
-function seg(p: Point, q: Point, color: string, lw: number, dash = ''): string {
-  return `<line x1="${fmt(p.x)}" y1="${fmt(p.y)}" x2="${fmt(q.x)}" y2="${fmt(q.y)}" stroke="${color}" stroke-width="${fmt(lw)}" stroke-linecap="butt"${dash ? ` stroke-dasharray="${dash}"` : ''}/>`;
+/**
+ * The arrow's centre line as cubic Bézier segments (model units): one straight segment, or a
+ * smooth curve through the `via` points (Catmull-Rom tangents unless a point has a handle).
+ */
+export function arrowBeziers(a: Arrow): Cubic[] {
+  const P: Point[] = [{ x: a.x1, y: a.y1 }, ...(a.via ?? []).map((v) => ({ x: v.x, y: v.y })), { x: a.x2, y: a.y2 }];
+  if (P.length === 2) {
+    const [p0, p3] = P;
+    return [{ p0, c1: { x: p0.x + (p3.x - p0.x) / 3, y: p0.y + (p3.y - p0.y) / 3 }, c2: { x: p0.x + ((p3.x - p0.x) * 2) / 3, y: p0.y + ((p3.y - p0.y) * 2) / 3 }, p3 }];
+  }
+  // Outgoing handle of every point: the point's own, or a third of the Catmull-Rom tangent.
+  const handle = (i: number): Point => {
+    const v = i > 0 && i < P.length - 1 ? a.via![i - 1] : undefined;
+    if (v && v.hx !== undefined && v.hy !== undefined) return { x: v.hx, y: v.hy };
+    const prev = P[Math.max(0, i - 1)];
+    const next = P[Math.min(P.length - 1, i + 1)];
+    const f = i === 0 || i === P.length - 1 ? 1 / 3 : 1 / 6;
+    return { x: (next.x - prev.x) * f, y: (next.y - prev.y) * f };
+  };
+  const out: Cubic[] = [];
+  for (let i = 0; i < P.length - 1; i++) {
+    const h0 = handle(i);
+    const h1 = handle(i + 1);
+    out.push({ p0: P[i], c1: { x: P[i].x + h0.x, y: P[i].y + h0.y }, c2: { x: P[i + 1].x - h1.x, y: P[i + 1].y - h1.y }, p3: P[i + 1] });
+  }
+  return out;
+}
+
+const bez = (c: Cubic, t: number): Point => {
+  const u = 1 - t;
+  const [a, b, cc, d] = [u * u * u, 3 * u * u * t, 3 * u * t * t, t * t * t];
+  return { x: a * c.p0.x + b * c.c1.x + cc * c.c2.x + d * c.p3.x, y: a * c.p0.y + b * c.c1.y + cc * c.c2.y + d * c.p3.y };
+};
+
+/** The centre line as a dense polyline (pt) with arc lengths, for drawing and measuring. */
+export interface ArrowLine {
+  pts: Point[];
+  cum: number[];
+  len: number;
+  curved: boolean;
+}
+
+export function arrowLine(a: Arrow, k: number): ArrowLine {
+  const curved = !!a.via?.length;
+  const pts: Point[] = [];
+  if (!curved) pts.push({ x: a.x1 * k, y: a.y1 * k }, { x: a.x2 * k, y: a.y2 * k });
+  else
+    for (const [i, c] of arrowBeziers(a).entries()) {
+      const N = 48;
+      for (let j = i === 0 ? 0 : 1; j <= N; j++) {
+        const q = bez(c, j / N);
+        pts.push({ x: q.x * k, y: q.y * k });
+      }
+    }
+  const cum = [0];
+  for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y));
+  return { pts, cum, len: cum[cum.length - 1] || 1e-9, curved };
+}
+
+/** Point and unit tangent at arc length s. */
+function along(l: ArrowLine, s: number): { p: Point; d: Point } {
+  s = Math.max(0, Math.min(l.len, s));
+  let i = 1;
+  while (i < l.pts.length - 1 && l.cum[i] < s) i++;
+  const a = l.pts[i - 1];
+  const b = l.pts[i];
+  const seg = l.cum[i] - l.cum[i - 1] || 1e-9;
+  const f = (s - l.cum[i - 1]) / seg;
+  return { p: { x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f }, d: unit(b.x - a.x, b.y - a.y) };
+}
+
+/** The part of the line between arc lengths s0 and s1, shifted sideways by `off` (pt). */
+function part(l: ArrowLine, s0: number, s1: number, off: number, turn: number): Point[] {
+  const out: Point[] = [];
+  const push = (s: number) => {
+    const { p, d } = along(l, s);
+    const n = { x: d.y * turn, y: -d.x * turn };
+    out.push({ x: p.x + n.x * off, y: p.y + n.y * off });
+  };
+  push(s0);
+  for (let i = 1; i < l.pts.length - 1; i++) if (l.cum[i] > s0 && l.cum[i] < s1) push(l.cum[i]);
+  push(s1);
+  return out;
+}
+
+/** Filled full arrowhead: tip, back corners and the notch where the shaft ends. */
+function headPath(tip: Point, notch: Point, m: ArrowMetrics): string {
+  const d = unit(tip.x - notch.x, tip.y - notch.y);
+  const n = { x: -d.y, y: d.x };
+  const back = at(tip, d, -m.head);
+  return `M${pt(tip)}L${pt(at(back, n, 0, n, m.width))}L${pt(notch)}L${pt(at(back, n, 0, n, -m.width))}Z`;
+}
+
+/**
+ * Filled half head (harpoon) in the same proportions as a full one: the barb on the side `out`
+ * (unit normal), the tip on the shaft's inner edge, so the line runs out into the point.
+ */
+export function harpoonPath(tip: Point, notch: Point, out: Point, m: ArrowMetrics, lw: number): string {
+  const d = unit(tip.x - notch.x, tip.y - notch.y);
+  const back = at(tip, d, -m.head);
+  const inn = { x: -out.x, y: -out.y };
+  return `M${pt(at(tip, inn, lw / 2))}L${pt(at(back, out, m.width))}L${pt(at(notch, out, lw / 2))}L${pt(at(notch, inn, lw / 2))}Z`;
+}
+
+/** Stroked polyline; the ends get the style's line cap (the head end is hidden in the head). */
+function stroke(points: Point[], color: string, style: DrawingStyle, dash = ''): string {
+  const d = points.map((p, i) => `${i ? 'L' : 'M'}${pt(p)}`).join('');
+  return `<path d="${d}" fill="none" stroke="${color}" stroke-width="${fmt(style.lineWidth)}" stroke-linecap="${style.lineCap ?? 'butt'}" stroke-linejoin="round"${dash ? ` stroke-dasharray="${dash}"` : ''}/>`;
 }
 
 /** How far the drawn arrow reaches to either side of its centre line (pt). */
 function halfThickness(a: Arrow, style: DrawingStyle): number {
   const m = arrowMetrics(style);
-  if (a.kind === 'equilibrium') return m.eqGap / 2 + m.width * 1.3;
+  if (a.kind === 'equilibrium') return m.eqGap / 2 + m.width;
   if (a.kind === 'retro') return m.retroHalf * 2.2;
-  if (a.kind === 'failed') return style.bondLength * 0.22;
+  if (a.kind === 'failed' || a.kind === 'blocked') return style.bondLength * 0.22;
   return m.width;
 }
 
+/** How far a curved arrow's line bows out from its chord to the side of n (pt, ≥ 0). */
+function bow(a: Arrow, k: number, n: Point): number {
+  if (!a.via?.length) return 0;
+  const f = frame(a, k);
+  let m = 0;
+  for (const p of arrowLine(a, k).pts) m = Math.max(m, (p.x - f.t.x) * n.x + (p.y - f.t.y) * n.y);
+  return m;
+}
+
+/** Options for drawing (icons draw their marks larger). */
+interface ShapeOptions {
+  markScale?: number;
+}
+
 /** The arrow itself (no text) as SVG. */
-export function arrowShapeSvg(a: Arrow, style: DrawingStyle, color = '#000'): string {
+export function arrowShapeSvg(a: Arrow, style: DrawingStyle, color = '#000', opt: ShapeOptions = {}): string {
   const m = arrowMetrics(style);
   const lw = style.lineWidth;
-  const { t, h, d, n, len } = frame(a, style.bondLength);
+  const k = style.bondLength;
+  const f = frame(a, k);
+  const line = arrowLine(a, k);
+  const L = line.len;
   const fill = (path: string) => `<path d="${path}" fill="${color}"/>`;
   // Heads never take more than the arrow's length.
-  const shrink = Math.min(1, len / (m.head * 2.2));
+  const shrink = Math.min(1, L / (m.head * 2.2));
   const mm: ArrowMetrics = { ...m, head: m.head * shrink, center: m.center * shrink, width: m.width * Math.max(shrink, 0.6) };
+  const P = (s: number, off = 0) => part(line, s, s, off, f.turn)[0];
   switch (a.kind) {
     case 'equilibrium': {
       const g = m.eqGap / 2;
       // Upper arrow to the head (barb outwards, above), lower arrow back to the tail (barb below).
-      const t1 = at(t, n, 0, n, g);
-      const h1 = at(h, n, 0, n, g);
-      const t2 = at(t, n, 0, n, -g);
-      const h2 = at(h, n, 0, n, -g);
+      // bias > 0: the back arrow is shorter (equilibrium on the product side), < 0 the other way.
+      const b = Math.max(-0.5, Math.min(0.5, a.bias ?? 0));
+      const cutUp = b < 0 ? (-b * L) / 2 : 0;
+      const cutLo = b > 0 ? (b * L) / 2 : 0;
+      const nUp = (s: number) => {
+        const d = along(line, s).d;
+        return { x: d.y * f.turn, y: -d.x * f.turn };
+      };
+      const up0 = cutUp;
+      const up1 = L - cutUp;
+      const lo0 = cutLo;
+      const lo1 = L - cutLo;
+      const upTip = P(up1, g);
+      const upNotch = P(up1 - mm.center, g);
+      const loTip = P(lo0, -g);
+      const loNotch = P(lo0 + mm.center, -g);
+      const nu = nUp(up1);
+      const nl = nUp(lo0);
       return [
-        seg(t1, at(h1, d, -lw * 1.2), color, lw),
-        fill(headPath(h1, d, n, mm, 1)),
-        seg(at(t2, d, lw * 1.2), h2, color, lw),
-        fill(headPath(t2, { x: -d.x, y: -d.y }, n, mm, -1)),
+        stroke(part(line, up0, up1 - mm.center, g, f.turn), color, style),
+        fill(harpoonPath(upTip, upNotch, nu, mm, lw)),
+        stroke(part(line, lo0 + mm.center, lo1, -g, f.turn), color, style),
+        fill(harpoonPath(loTip, loNotch, { x: -nl.x, y: -nl.y }, mm, lw)),
       ].join('');
     }
     case 'resonance':
-      return [seg(at(t, d, mm.center), at(h, d, -mm.center), color, lw), fill(headPath(h, d, n, mm, 0)), fill(headPath(t, { x: -d.x, y: -d.y }, n, mm, 0))].join('');
+      return [stroke(part(line, mm.center, L - mm.center, 0, f.turn), color, style), fill(headPath(P(L), P(L - mm.center), mm)), fill(headPath(P(0), P(mm.center), mm))].join('');
     case 'retro': {
       // Two parallel lines ending in an open chevron (⇒), corners mitred.
       const r = m.retroHalf;
       const arm = r * 2.2;
-      const p1 = at(h, d, -arm, n, arm);
-      const p2 = at(h, d, -arm, n, -arm);
+      const tip = P(L);
+      const d = unit(tip.x - P(L - arm).x, tip.y - P(L - arm).y);
+      const n = { x: d.y * f.turn, y: -d.x * f.turn };
+      const p1 = at(tip, d, -arm, n, arm);
+      const p2 = at(tip, d, -arm, n, -arm);
       return (
-        `<path d="M${pt(at(t, n, 0, n, r))}L${pt(at(h, d, -r, n, r))}M${pt(at(t, n, 0, n, -r))}L${pt(at(h, d, -r, n, -r))}" fill="none" stroke="${color}" stroke-width="${fmt(lw)}" stroke-linecap="butt"/>` +
-        `<path d="M${pt(p1)}L${pt(h)}L${pt(p2)}" fill="none" stroke="${color}" stroke-width="${fmt(lw)}" stroke-linecap="butt" stroke-linejoin="miter" stroke-miterlimit="4"/>`
+        stroke(part(line, 0, L - r, r, f.turn), color, style) +
+        stroke(part(line, 0, L - r, -r, f.turn), color, style) +
+        `<path d="M${pt(p1)}L${pt(tip)}L${pt(p2)}" fill="none" stroke="${color}" stroke-width="${fmt(lw)}" stroke-linecap="butt" stroke-linejoin="miter" stroke-miterlimit="4"/>`
       );
     }
     default: {
-      const k = style.bondLength;
       const dash = a.kind === 'dashed' ? `${fmt(k * 0.14)} ${fmt(k * 0.09)}` : '';
-      let out = seg(t, at(h, d, -mm.center), color, lw, dash) + fill(headPath(h, d, n, mm, 0));
-      if (a.kind === 'failed') {
-        // A cross over the middle of the arrow: the reaction does not take place.
-        const c = at(t, d, len / 2);
-        const s = k * 0.22;
-        const u = { x: (d.x + n.x) * Math.SQRT1_2, y: (d.y + n.y) * Math.SQRT1_2 };
-        const v = { x: (d.x - n.x) * Math.SQRT1_2, y: (d.y - n.y) * Math.SQRT1_2 };
-        out += seg(at(c, u, -s), at(c, u, s), color, lw) + seg(at(c, v, -s), at(c, v, s), color, lw);
+      let out = stroke(part(line, 0, L - mm.center, 0, f.turn), color, style, dash) + fill(headPath(P(L), P(L - mm.center), mm));
+      if (a.kind === 'failed' || a.kind === 'blocked') {
+        // Over the middle of the arrow, with a white margin so that the mark lies on top of it:
+        // a cross (the reaction does not take place) or two strokes (//, blocked).
+        const { p: c, d } = along(line, L / 2);
+        const n = { x: d.y * f.turn, y: -d.x * f.turn };
+        const s = k * 0.22 * (opt.markScale ?? 1);
+        const strokes: [Point, Point][] = [];
+        if (a.kind === 'failed') {
+          const u = { x: (d.x + n.x) * Math.SQRT1_2, y: (d.y + n.y) * Math.SQRT1_2 };
+          const v = { x: (d.x - n.x) * Math.SQRT1_2, y: (d.y - n.y) * Math.SQRT1_2 };
+          strokes.push([at(c, u, -s), at(c, u, s)], [at(c, v, -s), at(c, v, s)]);
+        } else {
+          // Two parallel strokes leaning forwards (about 60° to the arrow), a little apart.
+          const lean = { x: d.x * 0.5 + n.x * 0.866, y: d.y * 0.5 + n.y * 0.866 };
+          const gap = s * 0.45;
+          for (const o of [-gap, gap]) {
+            const m0 = at(c, d, o);
+            strokes.push([at(m0, lean, -s), at(m0, lean, s)]);
+          }
+        }
+        const halo = lw * 3.2 * Math.max(1, (opt.markScale ?? 1) * 0.7);
+        for (const [p, q] of strokes) out += `<line x1="${fmt(p.x)}" y1="${fmt(p.y)}" x2="${fmt(q.x)}" y2="${fmt(q.y)}" stroke="#fff" stroke-width="${fmt(halo)}" stroke-linecap="round" class="halo"/>`;
+        for (const [p, q] of strokes) out += `<line x1="${fmt(p.x)}" y1="${fmt(p.y)}" x2="${fmt(q.x)}" y2="${fmt(q.y)}" stroke="${color}" stroke-width="${fmt(lw)}" stroke-linecap="${style.lineCap ?? 'butt'}"/>`;
       }
       return out;
     }
@@ -152,7 +313,6 @@ export function conditionBoxes(a: Arrow, style: DrawingStyle): ConditionBox[] {
   const fs = style.fontSize;
   const { t, d, n, len } = frame(a, style.bondLength);
   const mid = at(t, d, len / 2);
-  const clear = halfThickness(a, style) + fs * 0.2;
   const out: ConditionBox[] = [];
   for (const side of ['above', 'below'] as const) {
     const text = a[side];
@@ -161,6 +321,8 @@ export function conditionBoxes(a: Arrow, style: DrawingStyle): ConditionBox[] {
     const w = Math.max(fs * 0.3, ...lines.map((l) => layoutSegs(textSegs(l), fs).width));
     const hgt = lines.length * fs * LINE;
     const nn = side === 'above' ? n : { x: -n.x, y: -n.y };
+    // Centred on the chord; a curved arrow bowing to this side pushes the text out past the bow.
+    const clear = halfThickness(a, style) + fs * 0.2 + bow(a, style.bondLength, nn);
     const off = clear + Math.abs(nn.x) * (w / 2) + Math.abs(nn.y) * (hgt / 2);
     const c = at(mid, nn, off);
     // Beside a (nearly) vertical arrow the text is set flush towards the arrow.
@@ -190,6 +352,13 @@ export function arrowExtent(a: Arrow, style: DrawingStyle): { x1: number; y1: nu
   const k = style.bondLength;
   const r = halfThickness(a, style);
   const e = { x1: Math.min(a.x1, a.x2) * k - r, y1: Math.min(a.y1, a.y2) * k - r, x2: Math.max(a.x1, a.x2) * k + r, y2: Math.max(a.y1, a.y2) * k + r };
+  if (a.via?.length)
+    for (const p of arrowLine(a, k).pts) {
+      e.x1 = Math.min(e.x1, p.x - r);
+      e.y1 = Math.min(e.y1, p.y - r);
+      e.x2 = Math.max(e.x2, p.x + r);
+      e.y2 = Math.max(e.y2, p.y + r);
+    }
   for (const b of conditionBoxes(a, style)) {
     e.x1 = Math.min(e.x1, b.x1);
     e.y1 = Math.min(e.y1, b.y1);
@@ -205,6 +374,7 @@ export function arrowExtent(a: Arrow, style: DrawingStyle): { x1: number; y1: nu
  */
 export function fitArrowToText(a: Arrow, style: DrawingStyle): boolean {
   const k = style.bondLength;
+  if (a.via?.length) return false;
   const { d, len } = frame(a, k);
   let need = 0;
   for (const b of conditionBoxes(a, style)) need = Math.max(need, Math.abs(d.x) * (b.x2 - b.x1) + Math.abs(d.y) * (b.y2 - b.y1));
@@ -219,18 +389,85 @@ export function fitArrowToText(a: Arrow, style: DrawingStyle): boolean {
   return true;
 }
 
+/** Distance (model units) from p to the arrow's centre line. */
+export function distToArrow(a: Arrow, p: Point): number {
+  const l = arrowLine(a, 1);
+  let best = Infinity;
+  for (let i = 1; i < l.pts.length; i++) {
+    const q0 = l.pts[i - 1];
+    const q1 = l.pts[i];
+    const dx = q1.x - q0.x;
+    const dy = q1.y - q0.y;
+    const l2 = dx * dx + dy * dy || 1e-12;
+    const t = Math.max(0, Math.min(1, ((p.x - q0.x) * dx + (p.y - q0.y) * dy) / l2));
+    best = Math.min(best, Math.hypot(p.x - q0.x - dx * t, p.y - q0.y - dy * t));
+  }
+  return best;
+}
+
+/** Arc-length position (0…1) of the point of the centre line nearest p, and that point. */
+export function nearestOnArrow(a: Arrow, p: Point): { f: number; x: number; y: number } {
+  const l = arrowLine(a, 1);
+  let best = { d: Infinity, s: 0, x: a.x1, y: a.y1 };
+  for (let i = 1; i < l.pts.length; i++) {
+    const q0 = l.pts[i - 1];
+    const q1 = l.pts[i];
+    const dx = q1.x - q0.x;
+    const dy = q1.y - q0.y;
+    const l2 = dx * dx + dy * dy || 1e-12;
+    const t = Math.max(0, Math.min(1, ((p.x - q0.x) * dx + (p.y - q0.y) * dy) / l2));
+    const x = q0.x + dx * t;
+    const y = q0.y + dy * t;
+    const d = Math.hypot(p.x - x, p.y - y);
+    if (d < best.d) best = { d, s: l.cum[i - 1] + Math.sqrt(l2) * t, x, y };
+  }
+  return { f: best.s / l.len, x: best.x, y: best.y };
+}
+
+/**
+ * Inserts a through point at p (model units) between the existing points, in order along the
+ * arrow. Returns its index in `via`.
+ */
+export function addArrowPoint(a: Arrow, p: Point): number {
+  // Order along the arrow as it is drawn now.
+  const g = nearestOnArrow(a, p).f;
+  const via = (a.via ??= []);
+  const fs = via.map((v) => nearestOnArrow(a, v).f);
+  let i = 0;
+  while (i < via.length && fs[i] < g) i++;
+  via.splice(i, 0, { x: p.x, y: p.y });
+  return i;
+}
+
+/** Removes through point i; the arrow is straight again when none is left. */
+export function removeArrowPoint(a: Arrow, i: number): void {
+  a.via?.splice(i, 1);
+  if (a.via && !a.via.length) delete a.via;
+}
+
+/** Outgoing handle (absolute, model units) of every through point, as the curve uses it. */
+export function arrowHandles(a: Arrow): Point[] {
+  const segs = arrowBeziers(a);
+  return (a.via ?? []).map((_, i) => segs[i + 1].c1);
+}
+
+/** The through point (index) or its handle under p, if any. */
+export function arrowPointAt(a: Arrow, p: Point, reach = 0.15): { index: number; handle: boolean } | null {
+  for (const [i, v] of (a.via ?? []).entries()) {
+    if (v.hx !== undefined && v.hy !== undefined && Math.hypot(p.x - v.x - v.hx, p.y - v.y - v.hy) < reach) return { index: i, handle: true };
+    if (Math.hypot(p.x - v.x, p.y - v.y) < reach) return { index: i, handle: false };
+  }
+  return null;
+}
+
 /** Arrow end or body under p (model units): 'tail', 'head' or 'body', or null. */
 export function arrowPartAt(a: Arrow, p: Point, style: DrawingStyle, reach = 0.18): 'tail' | 'head' | 'body' | null {
   const end = Math.max(reach, 0.16);
   if (Math.hypot(p.x - a.x2, p.y - a.y2) < end) return 'head';
   if (Math.hypot(p.x - a.x1, p.y - a.y1) < end) return 'tail';
-  const dx = a.x2 - a.x1;
-  const dy = a.y2 - a.y1;
-  const l2 = dx * dx + dy * dy || 1e-9;
-  const s = Math.max(0, Math.min(1, ((p.x - a.x1) * dx + (p.y - a.y1) * dy) / l2));
   const k = style.bondLength;
   const thick = halfThickness(a, style) / k;
-  if (Math.hypot(p.x - (a.x1 + dx * s), p.y - (a.y1 + dy * s)) < reach + thick) return 'body';
+  if (distToArrow(a, p) < reach + thick) return 'body';
   // The conditions belong to the arrow too.
   for (const b of conditionBoxes(a, style)) if (p.x * k >= b.x1 && p.x * k <= b.x2 && p.y * k >= b.y1 && p.y * k <= b.y2) return 'body';
   return null;
@@ -238,8 +475,9 @@ export function arrowPartAt(a: Arrow, p: Point, style: DrawingStyle, reach = 0.1
 
 /** Small picture of an arrow kind for menus and the tool bar (28 × 14 px). */
 export function arrowIconSvg(kind: Arrow['kind']): string {
-  const style = { bondLength: 10, lineWidth: 1.2, fontSize: 10, fontFamily: 'Arimo' } as DrawingStyle;
-  const shape = arrowShapeSvg({ id: 0, kind, x1: 0.25, y1: 0.7, x2: 2.55, y2: 0.7 }, style, 'currentColor');
+  const style = { bondLength: 10, lineWidth: 1.2, fontSize: 10, fontFamily: 'Arimo', lineCap: 'round' } as DrawingStyle;
+  // The marks of the struck-out arrows drawn larger, so that they read at icon size.
+  const shape = arrowShapeSvg({ id: 0, kind, x1: 0.25, y1: 0.7, x2: 2.55, y2: 0.7 }, style, 'currentColor', { markScale: 2.1 }).replace(/stroke="#fff"/g, 'stroke="var(--icon-bg, #fff)"');
   return `<svg class="arrow-icon" viewBox="0 0 28 14" width="28" height="14" aria-hidden="true">${shape}</svg>`;
 }
 
@@ -249,6 +487,7 @@ export const ARROW_NAMES: Record<Arrow['kind'], [string, string]> = {
   equilibrium: ['Equilibrium', 'Equilibrium ⇌ (two half-headed arrows)'],
   resonance: ['Resonance', 'Resonance ↔ between mesomeric structures (not an equilibrium)'],
   retro: ['Retrosynthesis', 'Retrosynthetic arrow ⇒ (target ⇒ precursors)'],
-  failed: ['No reaction', 'Crossed-out arrow: the reaction does not take place'],
+  failed: ['No reaction (x)', 'Crossed-out arrow (x): the reaction does not take place'],
+  blocked: ['No reaction (//)', 'Arrow struck through twice (//): the reaction does not take place'],
   dashed: ['Dashed', 'Dashed arrow: assumed, planned or several-step transformation'],
 };

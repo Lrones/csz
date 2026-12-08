@@ -1,3 +1,4 @@
+import { GENERIC_MARK, isElementSymbol, shownSymbol } from '../model/elements';
 import { Molecule, type BondOrder, type BondStereo } from '../model/molecule';
 
 /**
@@ -19,7 +20,9 @@ export function toMolfileV3000(mol: Molecule, title = ''): string {
   for (const a of mol.atoms.values()) {
     index.set(a.id, index.size + 1);
     // Free text labels with blanks are quoted (V3000: "" inside a quoted string).
-    const sym = /[\s"]/.test(a.el) ? `"${a.el.replace(/"/g, '""')}"` : a.el;
+    // A generic group named like an element (Ar = aryl) is quoted, so that it is not read as the element.
+    const shown = shownSymbol(a.el);
+    const sym = /[\s"]/.test(a.el) || shown !== a.el ? `"${shown.replace(/"/g, '""')}"` : a.el;
     let line = `M  V30 ${index.size} ${sym} ${fmt(a.x * SCALE)} ${fmt(-a.y * SCALE)} 0 0`;
     if (a.charge) line += ` CHG=${a.charge}`;
     if (a.isotope) line += ` MASS=${a.isotope}`;
@@ -115,7 +118,8 @@ export function fromMolfileV3000(text: string): Molecule {
     const t = tokens(line);
     if (section === 'ATOM') {
       const [idx, raw, x, y] = t;
-      const el = raw.startsWith('"') ? raw.slice(1, -1).replace(/""/g, '"') : raw;
+      const quoted = raw.startsWith('"') ? raw.slice(1, -1).replace(/""/g, '"') : null;
+      const el = quoted === null ? raw : isElementSymbol(quoted) ? `${quoted}${GENERIC_MARK}` : quoted;
       const p = props(t.slice(6));
       const n = Number(idx);
       coords.set(n, { x: Number(x), y: -Number(y) });

@@ -178,3 +178,23 @@ describe('library structures', () => {
     }
   });
 });
+
+describe('Wilkinson template', () => {
+  it('is mirror-symmetric with PPh3 on exact axes and no overlapping atoms', async () => {
+    const { arrangeWilkinson, SMILES_EXAMPLES } = await import('../src/examples');
+    const m = (await smilesToMolecule(SMILES_EXAMPLES.wilkinson))!;
+    arrangeWilkinson(m);
+    const rh = metalOf(m, 'Rh');
+    const ps = m.neighbors(rh.id).filter((a) => a.el === 'P');
+    expect(ps.map((p) => deg(m, rh.id, p)).sort((a, b) => a - b)).toEqual([0, 180, 270]);
+    const atoms = [...m.atoms.values()];
+    for (const a of atoms) {
+      const mirror = atoms.find((b) => b.el === a.el && Math.abs(b.x - rh.x + (a.x - rh.x)) < 1e-6 && Math.abs(b.y - a.y) < 1e-6);
+      expect(mirror).toBeDefined();
+    }
+    const near = (a: number, b: number) => m.bondBetween(a, b) || m.neighbors(a).some((n) => m.bondBetween(n.id, b));
+    for (let i = 0; i < atoms.length; i++)
+      for (let j = i + 1; j < atoms.length; j++)
+        if (!near(atoms[i].id, atoms[j].id)) expect(Math.hypot(atoms[i].x - atoms[j].x, atoms[i].y - atoms[j].y)).toBeGreaterThan(0.6);
+  });
+});

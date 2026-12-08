@@ -165,3 +165,31 @@ function offGrid(m: Molecule): number {
   }
   return worst;
 }
+
+describe('Clean with a selection', () => {
+  it('lays out only the selected atoms; the unselected rest does not change the result', async () => {
+    const build = (extra: boolean) => {
+      const m = new Molecule();
+      const ring = [0, 1, 2, 3, 4, 5].map((i) => m.addAtom('C', Math.cos((i * Math.PI) / 3), Math.sin((i * Math.PI) / 3)));
+      ring.forEach((a, i) => m.addBond(a.id, ring[(i + 1) % 6].id, i % 2 === 0 ? 2 : 1));
+      // Far from the selection: a substituent opposite to it, which must not matter.
+      if (extra) m.addBond(ring[3].id, m.addAtom('Br', -2, 0).id);
+      // A crooked side chain on ring atom 0.
+      const chain = [m.addAtom('C', 1.8, 0.3), m.addAtom('C', 2.2, 1.4), m.addAtom('O', 3.5, 1.1)];
+      m.addBond(ring[0].id, chain[0].id);
+      m.addBond(chain[0].id, chain[1].id);
+      m.addBond(chain[1].id, chain[2].id);
+      return { m, ring, chain };
+    };
+    const a = build(false);
+    const b = build(true);
+    await cleanStructure(a.m, [a.ring[0].id, ...a.chain.map((x) => x.id)]);
+    await cleanStructure(b.m, [b.ring[0].id, ...b.chain.map((x) => x.id)]);
+    a.chain.forEach((x, i) => {
+      expect(x.x).toBeCloseTo(b.chain[i].x, 3);
+      expect(x.y).toBeCloseTo(b.chain[i].y, 3);
+    });
+    // Unselected ring atoms stay where they were.
+    expect(a.ring[3].x).toBeCloseTo(-1, 9);
+  });
+});

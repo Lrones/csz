@@ -47,9 +47,11 @@ async function canonicaliser(): Promise<{ fromMolfile: Canon; fromSmiles: (s: st
 const abbrCanon = new Map<string, string | null>();
 
 /** Canonical SMILES of a group written with "*" for the bond to the drawing. */
-async function groupCanon(label: string, smiles: string, fromSmiles: (s: string) => Promise<string | null>): Promise<string | null> {
-  if (!abbrCanon.has(label)) abbrCanon.set(label, await fromSmiles(`*${smiles}`));
-  return abbrCanon.get(label)!;
+async function groupCanon(label: string, smiles: string, fromSmiles: (s: string) => Promise<string | null>, ligand = false): Promise<string | null> {
+  // A ligand on a dative bond (PPh3 at a metal) is a whole molecule: compared without the "*".
+  const k = ligand ? `${label}|ligand` : label;
+  if (!abbrCanon.has(k)) abbrCanon.set(k, await fromSmiles(ligand ? smiles : `*${smiles}`));
+  return abbrCanon.get(k)!;
 }
 
 /**
@@ -81,8 +83,11 @@ export async function planCollapse(mol: Molecule, selected: Iterable<number>): P
     return { error: crossing.length ? 'The selection must be joined to the rest by exactly one bond.' : 'Select a substituent of a larger structure, not a whole molecule.' };
   }
   const link = crossing[0];
-  if (link.kind !== 'covalent' || link.order !== 1) return { error: 'A label can only hang on a single covalent bond.' };
+  // A ligand bound by a dative bond (PPh3, NH3 at a metal) can be a label too.
+  const ligand = link.kind === 'dative' && link.order === 1;
+  if ((link.kind !== 'covalent' && !ligand) || link.order !== 1) return { error: 'A label can only hang on a single covalent or dative bond.' };
   const head = ids.has(link.a) ? link.a : link.b;
+  if (ligand && link.a !== head) return { error: 'Only the donor side of a dative bond can be written as a label.' };
   const outside = head === link.a ? link.b : link.a;
   for (const h of mol.haptics.values()) if (ids.has(h.metal) || h.atoms.some((x) => ids.has(x))) return { error: 'Groups with η bonds cannot be written as a label.' };
   const inner = [...mol.bonds.values()].filter((b) => ids.has(b.a) && ids.has(b.b));
@@ -99,22 +104,23 @@ export async function planCollapse(mol: Molecule, selected: Iterable<number>): P
   if (seen.size !== ids.size) return { error: 'The selected atoms must form one connected group.' };
 
   const { fromMolfile, fromSmiles } = await canonicaliser();
-  const frag = await expandAbbreviations(fragment(mol, ids, head, outside));
+  const frag = await expandAbbreviations(fragment(mol, ids, head, ligand ? null : outside));
   const target = await fromMolfile(toMolfileV3000(frag));
   if (!target) return { error: 'RDKit could not read the selected group.' };
+  const star = (smiles: string) => (ligand ? smiles : `*${smiles}`);
   const remove = [...ids].filter((id) => id !== head);
-  for (const a of ABBREVIATIONS) if ((await groupCanon(a.label, a.smiles, fromSmiles)) === target) return { head, label: a.label, remove };
+  for (const a of ABBREVIATIONS) if ((await groupCanon(a.label, a.smiles, fromSmiles, ligand)) === target) return { head, label: a.label, remove };
   // The label the group was expanded from, when it still says what is drawn.
   const before = mol.atom(head).expandedFrom;
   if (before) {
     const g = abbreviation(before);
-    if (g && (await fromSmiles(`*${g.smiles}`)) === target) return { head, label: before, remove };
+    if (g && (await fromSmiles(star(g.smiles))) === target) return { head, label: before, remove };
   }
   // Group names (Me, Ph, Ac...) where they fit, else written out as formulas.
   for (const names of [true, false]) {
     const label = await condensedLabel(mol, ids, head, fromMolfile, fromSmiles, names);
     const p = label ? parsedLabel(label) : null;
-    if (p && (await fromSmiles(`*${p.smiles}`)) === target) return { head, label: label!, remove };
+    if (p && (await fromSmiles(star(p.smiles))) === target) return { head, label: label!, remove };
   }
   return { error: 'No text label says exactly what this group is (rings and some branches cannot be written); it stays drawn.' };
 }

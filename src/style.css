@@ -1407,3 +1407,17 @@ section.collapsed > :not(h3) {
 .arrow-kinds button {
   padding: 2px 3px;
 }
+#arrow-buttons [data-plus] {
+  font-size: 17px;
+  line-height: 1;
+}
+.row .swatch {
+  width: 22px;
+  min-width: 22px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid #c8ccd2;
+}
+.row .swatch.active {
+  outline: 2px solid #2563eb;
+}

@@ -18,6 +18,8 @@ import { cszMetadata, extractCszFromSvg } from './io/svg-embed';
 import { renderSvgDocument } from './render/render';
 import { ARROW_NAMES, arrowIconSvg } from './render/arrows';
 import { curveIconSvg } from './render/curves';
+import { SHAPE_NAMES, shapeIconSvg } from './render/shapes';
+import { SHAPE_KINDS, type ShapeKind } from './model/molecule';
 import { ARROW_KINDS, type ArrowKind } from './model/molecule';
 import { registerFonts } from './render/fonts';
 import { missingGlyphs, outlineText } from './render/outline';
@@ -257,14 +259,31 @@ const arrowButtons = $('#arrow-buttons');
 arrowButtons.innerHTML =
   ARROW_KINDS.map((k) => `<button data-arrow="${k}" title="${ARROW_NAMES[k][1]} · drag to draw, click for a standard arrow">${arrowIconSvg(k)}</button>`).join('') +
   `<button data-curve="pair" title="Curved arrow, electron pair (full head): drag from the electrons (an atom's lone pair or a bond) to where they go (an atom or a bond)">${curveIconSvg('pair')}</button>` +
-  `<button data-curve="single" title="Fishhook arrow, one electron (half head): drag from the electron to where it goes">${curveIconSvg('single')}</button>`;
+  `<button data-curve="single" title="Fishhook arrow, one electron (half head): drag from the electron to where it goes">${curveIconSvg('single')}</button>` +
+  `<button data-plus title="Plus sign between structures: click where it goes">+</button>` +
+  SHAPE_KINDS.map((k) => `<button data-shape="${k}" title="${SHAPE_NAMES[k]}: drag to draw (Shift: ${k === 'line' ? 'angle grid' : k === 'ellipse' ? 'circle' : 'square'}); right-click for dashed outline and fill">${shapeIconSvg(k)}</button>`).join('') +
+  `<button data-arrange title="Arrange scheme: line up the selected structures, arrows and + signs (or everything) on one centre line per row, with even gaps">⇹ Arrange</button>` +
+  `<button data-numbers title="Compound numbers: a bold number under each selected structure (or every structure), consecutive in reading order; right-click a number to type your own (3a)"><b>1</b>, <b>2</b></button>`;
 function markArrowKind(): void {
   arrowButtons.querySelectorAll<HTMLButtonElement>('[data-arrow]').forEach((b) => b.classList.toggle('active', editor.tool === 'arrow' && b.dataset.arrow === editor.arrowKind));
   arrowButtons.querySelectorAll<HTMLButtonElement>('[data-curve]').forEach((b) => b.classList.toggle('active', editor.tool === 'curve' && b.dataset.curve === editor.curveKind));
+  arrowButtons.querySelector('[data-plus]')?.classList.toggle('active', editor.tool === 'plus');
+  arrowButtons.querySelectorAll<HTMLButtonElement>('[data-shape]').forEach((b) => b.classList.toggle('active', editor.tool === 'shape' && b.dataset.shape === editor.shapeKind));
 }
-arrowButtons.querySelectorAll<HTMLButtonElement>('[data-arrow], [data-curve]').forEach((btn) =>
+arrowButtons.querySelector('[data-numbers]')!.addEventListener('click', () => editor.addCompoundNumbers());
+arrowButtons.querySelector('[data-arrange]')!.addEventListener('click', () => editor.arrange());
+arrowButtons.querySelector('[data-plus]')!.addEventListener('click', (e) => {
+  editor.tool = 'plus';
+  document.querySelectorAll('[data-tool]').forEach((b) => b.classList.remove('active'));
+  markArrowKind();
+  (e.currentTarget as HTMLElement).classList.add('active');
+});
+arrowButtons.querySelectorAll<HTMLButtonElement>('[data-arrow], [data-curve], [data-shape]').forEach((btn) =>
   btn.addEventListener('click', () => {
-    if (btn.dataset.arrow) {
+    if (btn.dataset.shape) {
+      editor.tool = 'shape';
+      editor.shapeKind = btn.dataset.shape as ShapeKind;
+    } else if (btn.dataset.arrow) {
       editor.tool = 'arrow';
       editor.arrowKind = btn.dataset.arrow as ArrowKind;
     } else {

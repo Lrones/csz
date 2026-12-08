@@ -1,4 +1,4 @@
-import { ARROW_KINDS, BRACKET_KINDS, Molecule, type Arrow, type CurveEnd, type CurvedArrow, type Atom, type Bond, type BondColoring, type Bracket, type Haptic, type RingFill, type TextBox } from '../model/molecule';
+import { ARROW_KINDS, BRACKET_KINDS, Molecule, type Arrow, type CurveEnd, type CurvedArrow, type Shape, SHAPE_KINDS, type Atom, type Bond, type BondColoring, type Bracket, type Haptic, type RingFill, type TextBox } from '../model/molecule';
 
 /**
  * The .csz format: plain JSON, the source of truth for every drawing.
@@ -24,6 +24,8 @@ export interface CszDocument {
     arrows?: Arrow[];
     /** Curved (electron-pushing) arrows of mechanisms (optional). */
     curves?: CurvedArrow[];
+    /** Frames, ellipses and lines of a figure (optional). */
+    shapes?: Shape[];
   };
   /** Free-form view settings (style, colour scheme...). */
   settings?: Record<string, unknown>;
@@ -102,13 +104,29 @@ function bracketOut(b: Bracket): Bracket {
 }
 
 function textOut(t: TextBox): TextBox {
-  return { id: t.id, x: round(t.x), y: round(t.y), text: String(t.text) };
+  const out: TextBox = { id: t.id, x: round(t.x), y: round(t.y), text: String(t.text) };
+  if (t.kind === 'number') {
+    out.kind = 'number';
+    if (t.auto === true) out.auto = true;
+    if (typeof t.anchor === 'number') out.anchor = t.anchor;
+  }
+  return out;
 }
 
 function arrowOut(a: Arrow): Arrow {
   const out: Arrow = { id: a.id, kind: ARROW_KINDS.includes(a.kind) ? a.kind : 'forward', x1: round(a.x1), y1: round(a.y1), x2: round(a.x2), y2: round(a.y2) };
   if (a.above) out.above = String(a.above);
   if (a.below) out.below = String(a.below);
+  return out;
+}
+
+const HEX = /^#[0-9a-f]{6}$/i;
+
+function shapeOut(sh: Shape): Shape {
+  const out: Shape = { id: sh.id, kind: SHAPE_KINDS.includes(sh.kind) ? sh.kind : 'rect', x1: round(sh.x1), y1: round(sh.y1), x2: round(sh.x2), y2: round(sh.y2) };
+  if (sh.dashed === true) out.dashed = true;
+  if (typeof sh.fill === 'string' && HEX.test(sh.fill)) out.fill = sh.fill.toLowerCase();
+  if (typeof sh.color === 'string' && HEX.test(sh.color)) out.color = sh.color.toLowerCase();
   return out;
 }
 
@@ -139,6 +157,7 @@ export function toCsz(mol: Molecule, settings?: Record<string, unknown>): CszDoc
       ...(mol.texts.size ? { texts: [...mol.texts.values()].map(textOut) } : {}),
       ...(mol.ringFills.size ? { ringFills: [...mol.ringFills.values()].map((f) => ({ id: f.id, atoms: [...f.atoms], color: f.color })) } : {}),
       ...(mol.arrows.size ? { arrows: [...mol.arrows.values()].map(arrowOut) } : {}),
+      ...(mol.shapes.size ? { shapes: [...mol.shapes.values()].map(shapeOut) } : {}),
       ...(mol.curves.size ? { curves: [...mol.curves.values()].map(curveOut).filter((c): c is CurvedArrow => c !== null) } : {}),
     },
     ...(settings ? { settings } : {}),
@@ -182,6 +201,10 @@ export function parseCsz(text: string): { molecule: Molecule; settings?: Record<
   for (const a of doc.molecule.arrows ?? []) {
     if (typeof a.id !== 'number' || ![a.x1, a.y1, a.x2, a.y2].every((v) => typeof v === 'number' && Number.isFinite(v))) throw new Error('Invalid arrow');
     mol.arrows.set(a.id, arrowOut(a));
+  }
+  for (const sh of doc.molecule.shapes ?? []) {
+    if (typeof sh.id !== 'number' || ![sh.x1, sh.y1, sh.x2, sh.y2].every((v) => typeof v === 'number' && Number.isFinite(v))) throw new Error('Invalid shape');
+    mol.shapes.set(sh.id, shapeOut(sh));
   }
   for (const c of doc.molecule.curves ?? []) {
     const out = curveOut(c);

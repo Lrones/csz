@@ -7,6 +7,7 @@ import type { Atom, Bond, BondColoring, Bracket, Molecule, Point, TextBox } from
 import { capHeight, measureText, textHull } from './fonts';
 import { arrowExtent, arrowSvg } from './arrows';
 import { curveExtent, curveSvg } from './curves';
+import { shapeExtent, shapeSvg } from './shapes';
 import { HAS_DRAWN_SIGN, outlineText } from './outline';
 import { STYLES, type DrawingStyle } from './style';
 
@@ -2030,6 +2031,8 @@ export function renderBody(mol: Molecule, o: RenderOptions): string {
   ctx.ext = new Map();
   for (const a of mol.atoms.values()) if (boxes.get(a.id)) drawLabel(ctx, a);
   const labels = ctx.out.splice(0);
+  // Shapes of the figure (frames, highlights, lines) under everything else.
+  for (const sh of mol.shapes.values()) ctx.out.push(shapeSvg(sh, o.style));
   // Ring fills at the very bottom, under highlights and bonds. A fill whose ring was broken
   // (a bond removed) is not drawn.
   for (const f of mol.ringFills.values()) {
@@ -2147,9 +2150,20 @@ export function bracketSvg(b: Bracket, style: DrawingStyle, color = '#000', mol?
 /** Line height of text boxes, as a multiple of the font size. */
 const TEXT_LINE = 1.25;
 
+/** Width of a compound number (bold) in pt. */
+function numberWidth(t: TextBox, style: DrawingStyle): number {
+  return Math.max(style.fontSize * 0.3, measureText(style.fontFamily, t.text, style.fontSize, false, true));
+}
+
 /** Extent of a text box in pt (top left corner, width, height). */
 export function textBoxExtent(t: TextBox, style: DrawingStyle): { x1: number; y1: number; x2: number; y2: number } {
   const fs = style.fontSize;
+  if (t.kind === 'number') {
+    const w = numberWidth(t, style);
+    const cx = t.x * style.bondLength;
+    const y1 = t.y * style.bondLength;
+    return { x1: cx - w / 2, y1, x2: cx + w / 2, y2: y1 + fs * TEXT_LINE };
+  }
   const lines = t.text.split('\n');
   const w = Math.max(fs * 0.3, ...lines.map((l) => layoutSegs(textSegs(l), fs).width));
   const x1 = t.x * style.bondLength;
@@ -2157,11 +2171,13 @@ export function textBoxExtent(t: TextBox, style: DrawingStyle): { x1: number; y1
   return { x1, y1, x2: x1 + w, y2: y1 + lines.length * fs * TEXT_LINE };
 }
 
-/** A free text box: one <text> per line, label markup for sub- and superscripts. */
+/** A free text box: one <text> per line, label markup for sub- and superscripts. A compound number: bold, centred. */
 export function textBoxSvg(t: TextBox, style: DrawingStyle, color = '#000'): string {
   const fs = style.fontSize;
   const x = t.x * style.bondLength;
   const y = t.y * style.bondLength;
+  if (t.kind === 'number')
+    return `<text class="compound-number" x="${fmt(x)}" y="${fmt(y + fs * 0.95)}" font-size="${fmt(fs)}" font-family="${style.fontFamily}" font-weight="bold" text-anchor="middle" fill="${color}">${esc(t.text)}</text>`;
   return t.text
     .split('\n')
     .map((line, i) => {
@@ -2272,7 +2288,7 @@ function dist(a: { x: number; y: number }, b: { x: number; y: number }): number 
 export function bounds(mol: Molecule, style: DrawingStyle): { x: number; y: number; w: number; h: number } {
   mol = drawnMolecule(mol) ?? mol;
   cur = style;
-  if (mol.atoms.size === 0 && mol.brackets.size === 0 && mol.texts.size === 0 && mol.arrows.size === 0) return { x: 0, y: 0, w: 0, h: 0 };
+  if (mol.atoms.size === 0 && mol.brackets.size === 0 && mol.texts.size === 0 && mol.arrows.size === 0 && mol.shapes.size === 0) return { x: 0, y: 0, w: 0, h: 0 };
   let minX = Infinity;
   let minY = Infinity;
   let maxX = -Infinity;
@@ -2295,8 +2311,12 @@ export function bounds(mol: Molecule, style: DrawingStyle): { x: number; y: numb
     minY = Math.min(minY, e.y1 * k - r);
     maxY = Math.max(maxY, e.y2 * k + r);
   }
-  for (const t of [...mol.texts.values(), ...mol.arrows.values()]) {
-    const e = 'text' in t ? textBoxExtent(t, style) : arrowExtent(t, style);
+  const extents = [
+    ...[...mol.texts.values()].map((t) => textBoxExtent(t, style)),
+    ...[...mol.arrows.values()].map((a) => arrowExtent(a, style)),
+    ...[...mol.shapes.values()].map((sh) => shapeExtent(sh, style)),
+  ];
+  for (const e of extents) {
     minX = Math.min(minX, e.x1);
     maxX = Math.max(maxX, e.x2);
     minY = Math.min(minY, e.y1);

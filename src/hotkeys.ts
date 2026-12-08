@@ -38,6 +38,8 @@ export const HOTKEYS: HotkeyGroup[] = [
       { keys: ['Del'], action: 'Delete the arrow under the pointer' },
       { keys: ['Drag'], action: 'With a curved arrow (Scheme): from the electrons (atom with lone pair, or bond) to where they go (atom or bond); the arrow stays attached' },
       { keys: ['Drag curve'], action: 'Bend a curved arrow, or pull it to the other side; drag its ends onto other atoms or bonds' },
+      { keys: ['1, 2'], action: 'Scheme button: bold compound numbers under the selected (or all) structures, renumbered in reading order' },
+      { keys: ['Arrange'], action: 'Scheme button: line up structures, arrows and + signs of each row with even gaps' },
     ],
   },
   {

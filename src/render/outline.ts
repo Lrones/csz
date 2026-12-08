@@ -13,6 +13,7 @@ interface Run {
   size: number;
   dy: number;
   italic: boolean;
+  bold: boolean;
   fill: string;
 }
 
@@ -30,12 +31,14 @@ const fmt = (n: number) => String(Math.round(n * 100) / 100);
 function runsOf(open: string, body: string): Run[] {
   const size = num(attr(open, 'font-size'), 10);
   const italic = attr(open, 'font-style') === 'italic';
+  const isBold = (w: string | undefined) => w === 'bold' || Number(w) >= 600;
+  const bold = isBold(attr(open, 'font-weight'));
   const fill = attr(open, 'fill') ?? '#000';
   const runs: Run[] = [];
   const re = /<tspan([^>]*)>([\s\S]*?)<\/tspan>|([^<]+)/g;
   for (let m; (m = re.exec(body)); ) {
     if (m[3] !== undefined) {
-      runs.push({ text: unescape(m[3]), size, dy: 0, italic, fill });
+      runs.push({ text: unescape(m[3]), size, dy: 0, italic, bold, fill });
       continue;
     }
     const t = m[1];
@@ -44,6 +47,7 @@ function runsOf(open: string, body: string): Run[] {
       size: num(attr(t, 'font-size'), size),
       dy: num(attr(t, 'dy'), 0),
       italic: (attr(t, 'font-style') ?? (italic ? 'italic' : 'normal')) === 'italic',
+      bold: attr(t, 'font-weight') !== undefined ? isBold(attr(t, 'font-weight')) : bold,
       fill: attr(t, 'fill') ?? fill,
     });
   }
@@ -138,7 +142,7 @@ export function pathData(cmds: readonly { type: string; x?: number; y?: number; 
 
 /** Width and outline of one text run starting at (x, y). */
 function layoutRun(family: string, r: Run, x: number, y: number, draw: boolean): { width: number; d: string; missing: string } {
-  const fonts = fontFaces(family, r.italic);
+  const fonts = fontFaces(family, r.italic, r.bold);
   let d = '';
   let missing = '';
   let w = 0;

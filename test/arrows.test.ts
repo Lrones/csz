@@ -117,3 +117,33 @@ describe('scheme arrows', () => {
     expect(svg).not.toContain('NaN');
   });
 });
+
+describe('double bond placement', () => {
+  it('puts the second line of an aldehyde C=O on the inner side, keeps ketones and CO2 centred', async () => {
+    const { Molecule } = await import('../src/model/molecule');
+    const { doubleBondPlacement } = await import('../src/render/render');
+    // R–CH=O: ring carbon below, C=O up and to the right.
+    const m = new Molecule();
+    const r = m.addAtom('C', 0, 1);
+    const c = m.addAtom('C', 0, 0);
+    const o = m.addAtom('O', 0.866, -0.5);
+    m.addBond(r.id, c.id);
+    const co = m.addBond(c.id, o.id, 2);
+    const side = doubleBondPlacement(m, co);
+    expect(side).not.toBe(0);
+    // Same side as the other bond, seen along C→O.
+    const nx = -(o.y - c.y);
+    const ny = o.x - c.x;
+    expect(Math.sign((r.x - c.x) * nx + (r.y - c.y) * ny)).toBe(side);
+    // Ketone: centred.
+    m.addBond(c.id, m.addAtom('C', -0.866, -0.5).id);
+    expect(doubleBondPlacement(m, co)).toBe(0);
+    // CO2: centred.
+    const k = new Molecule();
+    const o1 = k.addAtom('O', -1, 0);
+    const c2 = k.addAtom('C', 0, 0);
+    const o2 = k.addAtom('O', 1, 0);
+    k.addBond(o1.id, c2.id, 2);
+    expect(doubleBondPlacement(k, k.addBond(c2.id, o2.id, 2))).toBe(0);
+  });
+});

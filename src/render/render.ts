@@ -994,8 +994,10 @@ function doubleBondSide(ctx: Ctx, bond: Bond): number {
   const others = [...mol.neighbors(a.id).filter((n) => n.id !== b.id), ...mol.neighbors(b.id).filter((n) => n.id !== a.id)];
   const degA = mol.neighbors(a.id).length;
   const degB = mol.neighbors(b.id).length;
-  // Terminal heteroatom (C=O) or both ends branched symmetrically: centre the bond.
-  if ((degA === 1 && hasLabel(mol, a)) || (degB === 1 && hasLabel(mol, b))) return 0;
+  // Terminal heteroatom (C=O) or both ends branched symmetrically: centre the bond. An
+  // aldehyde (the other end has just one more bond) is the exception: the second line goes on
+  // the inner side, towards that bond, so that the corner closes without a gap (Leon 2026-12-08).
+  if ((degA === 1 && hasLabel(mol, a) && degB !== 2) || (degB === 1 && hasLabel(mol, b) && degA !== 2)) return 0;
   if (degA === 1 && degB === 1) return 0;
   if (degA === 3 || degB === 3) {
     if ((degA === 3 && degB !== 2) || (degB === 3 && degA !== 2)) return 0;
@@ -1005,6 +1007,8 @@ function doubleBondSide(ctx: Ctx, bond: Bond): number {
     const pn = ctx.pos(n);
     side += Math.sign((pn.x - pa.x) * nx + (pn.y - pa.y) * ny);
   }
+  // A terminal heteroatom in line with the other bond (O=C=O, nitrile-like): centred.
+  if (side === 0 && ((degA === 1 && hasLabel(mol, a)) || (degB === 1 && hasLabel(mol, b)))) return 0;
   return side >= 0 ? 1 : -1;
 }
 

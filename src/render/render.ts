@@ -5,6 +5,7 @@ import { markupSegs, textSegs, type Seg } from '../model/label-parser';
 import { elementColor, isElementSymbol, isMetal } from '../model/elements';
 import type { Atom, Bond, BondColoring, Bracket, Molecule, Point, TextBox } from '../model/molecule';
 import { capHeight, measureText, textHull } from './fonts';
+import { arrowExtent, arrowSvg } from './arrows';
 import { HAS_DRAWN_SIGN, outlineText } from './outline';
 import { STYLES, type DrawingStyle } from './style';
 
@@ -1544,7 +1545,7 @@ function chargeText(mol: Molecule, atom: Atom): string {
 }
 
 /** tspans for label runs: subscripts lowered, superscripts raised, isomer prefixes italic. */
-function segTspans(runs: Run[], fs: number, anchorFill?: string): string {
+export function segTspans(runs: Run[], fs: number, anchorFill?: string): string {
   let dy = 0;
   return runs
     .map((r) => {
@@ -2081,6 +2082,7 @@ export function renderBody(mol: Molecule, o: RenderOptions): string {
   drawAnnotations(ctx);
   for (const br of mol.brackets.values()) drawBracket(ctx, br);
   for (const t of mol.texts.values()) ctx.out.push(textBoxSvg(t, o.style));
+  for (const a of mol.arrows.values()) ctx.out.push(arrowSvg(a, o.style));
   // Signs the fonts lack (⊕ ⊖, arrows) are drawn as outlines, the same as in an exported SVG.
   return outlineText(ctx.out.join('\n'), HAS_DRAWN_SIGN);
 }
@@ -2268,7 +2270,7 @@ function dist(a: { x: number; y: number }, b: { x: number; y: number }): number 
 export function bounds(mol: Molecule, style: DrawingStyle): { x: number; y: number; w: number; h: number } {
   mol = drawnMolecule(mol) ?? mol;
   cur = style;
-  if (mol.atoms.size === 0 && mol.brackets.size === 0 && mol.texts.size === 0) return { x: 0, y: 0, w: 0, h: 0 };
+  if (mol.atoms.size === 0 && mol.brackets.size === 0 && mol.texts.size === 0 && mol.arrows.size === 0) return { x: 0, y: 0, w: 0, h: 0 };
   let minX = Infinity;
   let minY = Infinity;
   let maxX = -Infinity;
@@ -2281,8 +2283,8 @@ export function bounds(mol: Molecule, style: DrawingStyle): { x: number; y: numb
     minY = Math.min(minY, b.y1 * k - style.fontSize * 0.5);
     maxY = Math.max(maxY, b.y2 * k + style.fontSize * 0.6);
   }
-  for (const t of mol.texts.values()) {
-    const e = textBoxExtent(t, style);
+  for (const t of [...mol.texts.values(), ...mol.arrows.values()]) {
+    const e = 'text' in t ? textBoxExtent(t, style) : arrowExtent(t, style);
     minX = Math.min(minX, e.x1);
     maxX = Math.max(maxX, e.x2);
     minY = Math.min(minY, e.y1);

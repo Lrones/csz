@@ -1398,3 +1398,12 @@ section.collapsed > :not(h3) {
 .text-format button { min-width: 2.2em; }
 .greek-pad { display: grid; grid-template-columns: repeat(10, 1fr); gap: 2px; margin: 4px 0; }
 .greek-pad button { padding: 2px 0; min-width: 0; font-size: 0.95em; }
+
+/* Scheme arrow pictograms (tool bar and arrow menu), drawn in the text colour. */
+.arrow-icon {
+  display: inline-block;
+  vertical-align: middle;
+}
+.arrow-kinds button {
+  padding: 2px 3px;
+}

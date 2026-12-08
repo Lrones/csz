@@ -39,6 +39,12 @@ export function eraseAt(mol: Molecule, p: Point): boolean {
       changed = true;
     }
   }
+  for (const ar of [...mol.arrows.values()]) {
+    if (distToSegment(p, { x: ar.x1, y: ar.y1 }, { x: ar.x2, y: ar.y2 }) < BOND_RADIUS) {
+      mol.arrows.delete(ar.id);
+      changed = true;
+    }
+  }
   for (const br of [...mol.brackets.values()]) {
     if (bracketDistance(br, p) < BOND_RADIUS) {
       mol.brackets.delete(br.id);

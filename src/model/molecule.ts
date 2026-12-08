@@ -181,6 +181,31 @@ export interface TextBox {
 }
 
 /**
+ * Arrows of reaction schemes (IUPAC 2008 graphical representation, GR-8):
+ * 'forward' → reaction, 'equilibrium' ⇌ (two half-headed arrows), 'resonance' ↔ (mesomeric
+ * structures, not an equilibrium), 'retro' ⇒ (retrosynthetic step), 'failed' → crossed out
+ * (reaction that does not take place), 'dashed' (assumed or planned step).
+ */
+export type ArrowKind = 'forward' | 'equilibrium' | 'resonance' | 'retro' | 'failed' | 'dashed';
+export const ARROW_KINDS: readonly ArrowKind[] = ['forward', 'equilibrium', 'resonance', 'retro', 'failed', 'dashed'];
+
+/**
+ * A straight scheme arrow from the tail (x1, y1) to the head (x2, y2), in model units. The
+ * reaction conditions are written above and below it (for a vertical arrow: to its right and
+ * left), centred on its middle. Text may use the label markup (_x, ^x, *italic*, \alpha).
+ */
+export interface Arrow {
+  id: number;
+  kind: ArrowKind;
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  above?: string;
+  below?: string;
+}
+
+/**
  * A ring area filled with a colour (behind the bonds), e.g. to mark a pharmacophore or the
  * aromatic part of a ligand. `atoms` lists the ring in order; the fill disappears when the
  * ring is broken (an atom is deleted).
@@ -208,6 +233,7 @@ export class Molecule {
   brackets = new Map<number, Bracket>();
   texts = new Map<number, TextBox>();
   ringFills = new Map<number, RingFill>();
+  arrows = new Map<number, Arrow>();
   private nextId = 1;
 
   newId(): number {
@@ -256,6 +282,10 @@ export class Molecule {
       const id = this.newId();
       this.ringFills.set(id, { id, atoms: f.atoms.map((x) => map.get(x)!), color: f.color });
     }
+    for (const a of other.arrows.values()) {
+      const id = this.newId();
+      this.arrows.set(id, { ...a, id, x1: a.x1 + dx, x2: a.x2 + dx, y1: a.y1 + dy, y2: a.y2 + dy });
+    }
     return [...map.values()];
   }
 
@@ -281,6 +311,12 @@ export class Molecule {
     const t: TextBox = { id: this.newId(), x, y, text };
     this.texts.set(t.id, t);
     return t;
+  }
+
+  addArrow(kind: ArrowKind, x1: number, y1: number, x2: number, y2: number, extra: Partial<Arrow> = {}): Arrow {
+    const a: Arrow = { id: this.newId(), kind, x1, y1, x2, y2, ...extra };
+    this.arrows.set(a.id, a);
+    return a;
   }
 
   /** Atoms inside a bracket's rectangle. */
@@ -379,6 +415,7 @@ export class Molecule {
     for (const b of this.brackets.values()) m.brackets.set(b.id, { ...b });
     for (const t of this.texts.values()) m.texts.set(t.id, { ...t });
     for (const f of this.ringFills.values()) m.ringFills.set(f.id, { ...f, atoms: [...f.atoms] });
+    for (const a of this.arrows.values()) m.arrows.set(a.id, { ...a });
     m.nextId = this.nextId;
     return m;
   }
@@ -409,7 +446,7 @@ export class Molecule {
   /** Ensures newly created ids never collide after loading external data. */
   syncNextId(): void {
     let max = 0;
-    for (const map of [this.atoms, this.bonds, this.haptics, this.brackets, this.texts, this.ringFills]) for (const k of map.keys()) max = Math.max(max, k);
+    for (const map of [this.atoms, this.bonds, this.haptics, this.brackets, this.texts, this.ringFills, this.arrows]) for (const k of map.keys()) max = Math.max(max, k);
     this.nextId = max + 1;
   }
 

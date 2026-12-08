@@ -80,9 +80,12 @@ export const TEXT_SYMBOLS: Record<string, string> = {
   deg: '°', pm: '±', times: '×', ddagger: '‡', dagger: '†', to: '→', eq: '⇌', hbar: 'ℏ', approx: '≈', le: '≤', ge: '≥',
 };
 
-/** Replaces \name by its symbol (letters only, longest name; unknown names stay as typed). */
+/**
+ * Replaces \name by its symbol (letters only, longest name; unknown names stay as typed).
+ * "\deg C" gives "°C": the space after \deg is dropped, as the degree sign belongs to the unit.
+ */
 export function expandSymbols(text: string): string {
-  return text.replace(/\\([A-Za-z]+)/g, (m, name: string) => {
+  return text.replace(/\\deg (?=[CFK]\b)/g, '\\deg').replace(/\\([A-Za-z]+)/g, (m, name: string) => {
     for (let n = name.length; n > 0; n--) {
       const sym = TEXT_SYMBOLS[name.slice(0, n)];
       if (sym) return sym + name.slice(n);

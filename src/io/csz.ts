@@ -1,4 +1,4 @@
-import { BRACKET_KINDS, Molecule, type Atom, type Bond, type BondColoring, type Bracket, type Haptic, type RingFill, type TextBox } from '../model/molecule';
+import { ARROW_KINDS, BRACKET_KINDS, Molecule, type Arrow, type Atom, type Bond, type BondColoring, type Bracket, type Haptic, type RingFill, type TextBox } from '../model/molecule';
 
 /**
  * The .csz format: plain JSON, the source of truth for every drawing.
@@ -20,6 +20,8 @@ export interface CszDocument {
     texts?: TextBox[];
     /** Filled ring areas (optional). */
     ringFills?: RingFill[];
+    /** Scheme arrows with their conditions (optional). */
+    arrows?: Arrow[];
   };
   /** Free-form view settings (style, colour scheme...). */
   settings?: Record<string, unknown>;
@@ -101,6 +103,13 @@ function textOut(t: TextBox): TextBox {
   return { id: t.id, x: round(t.x), y: round(t.y), text: String(t.text) };
 }
 
+function arrowOut(a: Arrow): Arrow {
+  const out: Arrow = { id: a.id, kind: ARROW_KINDS.includes(a.kind) ? a.kind : 'forward', x1: round(a.x1), y1: round(a.y1), x2: round(a.x2), y2: round(a.y2) };
+  if (a.above) out.above = String(a.above);
+  if (a.below) out.below = String(a.below);
+  return out;
+}
+
 export function toCsz(mol: Molecule, settings?: Record<string, unknown>): CszDocument {
   return {
     format: CSZ_FORMAT,
@@ -112,6 +121,7 @@ export function toCsz(mol: Molecule, settings?: Record<string, unknown>): CszDoc
       ...(mol.brackets.size ? { brackets: [...mol.brackets.values()].map(bracketOut) } : {}),
       ...(mol.texts.size ? { texts: [...mol.texts.values()].map(textOut) } : {}),
       ...(mol.ringFills.size ? { ringFills: [...mol.ringFills.values()].map((f) => ({ id: f.id, atoms: [...f.atoms], color: f.color })) } : {}),
+      ...(mol.arrows.size ? { arrows: [...mol.arrows.values()].map(arrowOut) } : {}),
     },
     ...(settings ? { settings } : {}),
   };
@@ -150,6 +160,10 @@ export function parseCsz(text: string): { molecule: Molecule; settings?: Record<
     if (typeof f.id !== 'number' || !Array.isArray(f.atoms) || f.atoms.length < 3 || !f.atoms.every((x) => mol.atoms.has(x))) throw new Error('Invalid ring fill');
     if (typeof f.color !== 'string' || !/^#[0-9a-f]{6}$/i.test(f.color)) throw new Error('Invalid ring fill colour');
     mol.ringFills.set(f.id, { id: f.id, atoms: [...f.atoms], color: f.color.toLowerCase() });
+  }
+  for (const a of doc.molecule.arrows ?? []) {
+    if (typeof a.id !== 'number' || ![a.x1, a.y1, a.x2, a.y2].every((v) => typeof v === 'number' && Number.isFinite(v))) throw new Error('Invalid arrow');
+    mol.arrows.set(a.id, arrowOut(a));
   }
   mol.syncNextId();
   return { molecule: mol, settings: doc.settings };

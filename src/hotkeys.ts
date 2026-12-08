@@ -29,6 +29,16 @@ export const HOTKEYS: HotkeyGroup[] = [
     ],
   },
   {
+    title: 'Scheme arrows',
+    items: [
+      { keys: ['Drag'], action: 'With an arrow tool (Scheme): draw an arrow, snapping to the angle grid; Shift: any angle' },
+      { keys: ['Click'], action: 'With an arrow tool: standard arrow of 2.5 bond lengths' },
+      { keys: ['Drag end'], action: 'Change length and direction of an arrow (Shift: any angle)' },
+      { keys: ['Double-click'], action: 'Arrow menu: kind, conditions above and below (they make the arrow longer when needed)' },
+      { keys: ['Del'], action: 'Delete the arrow under the pointer' },
+    ],
+  },
+  {
     title: 'Hover over a bond',
     items: [
       { keys: ['1'], action: 'Single bond' },

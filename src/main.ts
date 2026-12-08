@@ -16,6 +16,8 @@ import { ACTIVE_SCHEME_KEY, adoptScheme, cleanScheme, exportScheme, importScheme
 import { Molecule, type BondColoring } from './model/molecule';
 import { cszMetadata, extractCszFromSvg } from './io/svg-embed';
 import { renderSvgDocument } from './render/render';
+import { ARROW_NAMES, arrowIconSvg } from './render/arrows';
+import { ARROW_KINDS, type ArrowKind } from './model/molecule';
 import { registerFonts } from './render/fonts';
 import { missingGlyphs, outlineText } from './render/outline';
 import { initStyleDialog } from './style-dialog';
@@ -45,6 +47,7 @@ const editor = new Editor($('#canvas') as unknown as SVGSVGElement, $('#context-
   },
   onStatus: (text) => (statusEl.textContent = text),
   onClipboard: () => queueMicrotask(updateUndoButtons),
+  onArrowKind: (kind) => markArrowKind(kind),
   onElementUsed: (el, replacesLast) => {
     const before = recent.dynamic().join();
     recent.use(el, replacesLast);
@@ -246,10 +249,28 @@ function clearTemplates(): void {
   document.querySelectorAll('[data-ring].active, #element-buttons button.active').forEach((b) => b.classList.remove('active'));
 }
 
+// Scheme arrows: each kind is a button of the arrow tool.
+const arrowButtons = $('#arrow-buttons');
+arrowButtons.innerHTML = ARROW_KINDS.map(
+  (k) => `<button data-arrow="${k}" title="${ARROW_NAMES[k][1]} · drag to draw, click for a standard arrow">${arrowIconSvg(k)}</button>`,
+).join('');
+function markArrowKind(kind: ArrowKind): void {
+  arrowButtons.querySelectorAll<HTMLButtonElement>('[data-arrow]').forEach((b) => b.classList.toggle('active', editor.tool === 'arrow' && b.dataset.arrow === kind));
+}
+arrowButtons.querySelectorAll<HTMLButtonElement>('[data-arrow]').forEach((btn) =>
+  btn.addEventListener('click', () => {
+    editor.tool = 'arrow';
+    editor.arrowKind = btn.dataset.arrow as ArrowKind;
+    document.querySelectorAll('[data-tool]').forEach((b) => b.classList.remove('active'));
+    markArrowKind(editor.arrowKind);
+  }),
+);
+
 document.querySelectorAll<HTMLButtonElement>('[data-tool]').forEach((btn) =>
   btn.addEventListener('click', () => {
     editor.tool = btn.dataset.tool as Tool;
     activate('[data-tool]', btn);
+    markArrowKind(editor.arrowKind);
   }),
 );
 
@@ -481,6 +502,7 @@ function selectDraw(): void {
   const btn = document.querySelector('[data-tool=draw]')!;
   editor.tool = 'draw';
   activate('[data-tool]', btn);
+  markArrowKind(editor.arrowKind);
 }
 
 window.addEventListener('keydown', (e) => {

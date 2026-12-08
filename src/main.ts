@@ -17,6 +17,7 @@ import { Molecule, type BondColoring } from './model/molecule';
 import { cszMetadata, extractCszFromSvg } from './io/svg-embed';
 import { renderSvgDocument } from './render/render';
 import { ARROW_NAMES, arrowIconSvg } from './render/arrows';
+import { curveIconSvg } from './render/curves';
 import { ARROW_KINDS, type ArrowKind } from './model/molecule';
 import { registerFonts } from './render/fonts';
 import { missingGlyphs, outlineText } from './render/outline';
@@ -47,7 +48,8 @@ const editor = new Editor($('#canvas') as unknown as SVGSVGElement, $('#context-
   },
   onStatus: (text) => (statusEl.textContent = text),
   onClipboard: () => queueMicrotask(updateUndoButtons),
-  onArrowKind: (kind) => markArrowKind(kind),
+  onArrowKind: () => markArrowKind(),
+  onCurveKind: () => markArrowKind(),
   onElementUsed: (el, replacesLast) => {
     const before = recent.dynamic().join();
     recent.use(el, replacesLast);
@@ -249,20 +251,28 @@ function clearTemplates(): void {
   document.querySelectorAll('[data-ring].active, #element-buttons button.active').forEach((b) => b.classList.remove('active'));
 }
 
-// Scheme arrows: each kind is a button of the arrow tool.
+// Scheme arrows: each kind is a button of the arrow tool; the two curved (electron-pushing)
+// arrows are buttons of the curve tool.
 const arrowButtons = $('#arrow-buttons');
-arrowButtons.innerHTML = ARROW_KINDS.map(
-  (k) => `<button data-arrow="${k}" title="${ARROW_NAMES[k][1]} · drag to draw, click for a standard arrow">${arrowIconSvg(k)}</button>`,
-).join('');
-function markArrowKind(kind: ArrowKind): void {
-  arrowButtons.querySelectorAll<HTMLButtonElement>('[data-arrow]').forEach((b) => b.classList.toggle('active', editor.tool === 'arrow' && b.dataset.arrow === kind));
+arrowButtons.innerHTML =
+  ARROW_KINDS.map((k) => `<button data-arrow="${k}" title="${ARROW_NAMES[k][1]} · drag to draw, click for a standard arrow">${arrowIconSvg(k)}</button>`).join('') +
+  `<button data-curve="pair" title="Curved arrow, electron pair (full head): drag from the electrons (an atom's lone pair or a bond) to where they go (an atom or a bond)">${curveIconSvg('pair')}</button>` +
+  `<button data-curve="single" title="Fishhook arrow, one electron (half head): drag from the electron to where it goes">${curveIconSvg('single')}</button>`;
+function markArrowKind(): void {
+  arrowButtons.querySelectorAll<HTMLButtonElement>('[data-arrow]').forEach((b) => b.classList.toggle('active', editor.tool === 'arrow' && b.dataset.arrow === editor.arrowKind));
+  arrowButtons.querySelectorAll<HTMLButtonElement>('[data-curve]').forEach((b) => b.classList.toggle('active', editor.tool === 'curve' && b.dataset.curve === editor.curveKind));
 }
-arrowButtons.querySelectorAll<HTMLButtonElement>('[data-arrow]').forEach((btn) =>
+arrowButtons.querySelectorAll<HTMLButtonElement>('[data-arrow], [data-curve]').forEach((btn) =>
   btn.addEventListener('click', () => {
-    editor.tool = 'arrow';
-    editor.arrowKind = btn.dataset.arrow as ArrowKind;
+    if (btn.dataset.arrow) {
+      editor.tool = 'arrow';
+      editor.arrowKind = btn.dataset.arrow as ArrowKind;
+    } else {
+      editor.tool = 'curve';
+      editor.curveKind = btn.dataset.curve as 'pair' | 'single';
+    }
     document.querySelectorAll('[data-tool]').forEach((b) => b.classList.remove('active'));
-    markArrowKind(editor.arrowKind);
+    markArrowKind();
   }),
 );
 
@@ -270,7 +280,7 @@ document.querySelectorAll<HTMLButtonElement>('[data-tool]').forEach((btn) =>
   btn.addEventListener('click', () => {
     editor.tool = btn.dataset.tool as Tool;
     activate('[data-tool]', btn);
-    markArrowKind(editor.arrowKind);
+    markArrowKind();
   }),
 );
 
@@ -502,7 +512,7 @@ function selectDraw(): void {
   const btn = document.querySelector('[data-tool=draw]')!;
   editor.tool = 'draw';
   activate('[data-tool]', btn);
-  markArrowKind(editor.arrowKind);
+  markArrowKind();
 }
 
 window.addEventListener('keydown', (e) => {

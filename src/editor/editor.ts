@@ -8,7 +8,7 @@ import { bondsIn as chargeFormBondsIn, drawnForm, groupBonds, modelForm, setForm
 import { ABBREVIATIONS, abbreviation, attachmentElement, findAbbreviation } from '../model/abbreviations';
 import { defaultHighlight, elementColor, isElementSymbol, isMetal, setCustomElementColors } from '../model/elements';
 import type { ColorScheme } from '../io/color-schemes';
-import { Molecule, bracketDistance, dist, sameRing, distToSegment, ARROW_KINDS, type Arrow, type ArrowKind, type Atom, type Bond, type BondColoring, type BondOrder, type Bracket, type BracketKind, type Point, type TextBox } from '../model/molecule';
+import { Molecule, bracketDistance, dist, sameRing, distToSegment, ARROW_KINDS, type Arrow, type ArrowKind, type CurveEnd, type CurvedArrow, type Atom, type Bond, type BondColoring, type BondOrder, type Bracket, type BracketKind, type Point, type TextBox } from '../model/molecule';
 
 /** Escapes text for an HTML attribute or element. */
 function esc(s: string): string {
@@ -55,6 +55,7 @@ import { PART_ANGLE, hydrogenPosition, labelPartPositions, type LabelPart } from
 import { aromaticRings, bounds, cumulatedCarbon, bracketSvg, doubleBondPlacement, hasLabel, labelExtents, partialPosition, renderBody, ringCircleOverride, textBoxExtent } from '../render/render';
 import { normalizeStyle, styleById, type DrawingStyle } from '../render/style';
 import { ARROW_NAMES, arrowExtent, arrowIconSvg, arrowPartAt, arrowShapeSvg, fitArrowToText } from '../render/arrows';
+import { bendThrough, bezierAt, curveGeometry, curveIconSvg, curvePartAt, curveSvg } from '../render/curves';
 import { makeDraggable } from './draggable';
 import { eraseAlong, eraseAt, removeBondTidy } from './erase';
 import { ElementKeys } from './keys';
@@ -71,7 +72,7 @@ import {
   type BondTool,
 } from './sketch';
 
-export type Tool = 'draw' | 'erase' | 'select' | 'lasso' | 'bracket' | 'text' | 'align' | 'arrow';
+export type Tool = 'draw' | 'erase' | 'select' | 'lasso' | 'bracket' | 'text' | 'align' | 'arrow' | 'curve';
 export type Template = { kind: 'bond' } | { kind: 'ring'; n: number; aromatic: boolean } | { kind: 'element'; el: string };
 type Hover =
   | { type: 'atom'; id: number }
@@ -81,6 +82,8 @@ type Hover =
   | { type: 'text'; id: number }
   /** A scheme arrow: its tail or head end (drag to change length and direction) or its body. */
   | { type: 'arrow'; id: number; part: 'tail' | 'head' | 'body' }
+  /** A curved (electron-pushing) arrow: drag an end to another atom or bond, the body to bend it. */
+  | { type: 'curve'; id: number; part: 'tail' | 'head' | 'body' }
   /** The partial charge (δ+, δ−) of atom `id`. */
   | { type: 'partial'; id: number }
   /** The H written in the label of atom `id`; it can be dragged to another side of the symbol. */
@@ -119,6 +122,8 @@ export interface EditorCallbacks {
   onElementUsed?: (el: string, replacesLast: boolean) => void;
   /** The kind of new arrows changed (picked in an arrow's menu). */
   onArrowKind?: (kind: ArrowKind) => void;
+  /** The kind of new curved arrows changed (picked in a curved arrow's menu). */
+  onCurveKind?: (kind: CurvedArrow['kind']) => void;
 }
 
 const PX_PER_BOND = 44;
@@ -157,6 +162,8 @@ export class Editor {
   bracketKind: BracketKind = 'square';
   /** Kind of new scheme arrows; the last kind picked in an arrow menu or the tool bar. */
   arrowKind: ArrowKind = 'forward';
+  /** Kind of new curved arrows: electron pair (full head) or single electron (fishhook). */
+  curveKind: CurvedArrow['kind'] = 'pair';
   template: Template = { kind: 'bond' };
   settings: ViewSettings = {
     style: 'acs',
@@ -190,6 +197,9 @@ export class Editor {
     | { mode: 'bracket'; start: Point; end: Point }
     | { mode: 'arrow'; start: Point; end: Point; free: boolean }
     | { mode: 'arrowEnd'; id: number; end: 'tail' | 'head'; moved: boolean }
+    | { mode: 'curve'; from: CurveEnd; start: Point; end: Point }
+    | { mode: 'curveBend'; id: number; moved: boolean }
+    | { mode: 'curveEnd'; id: number; end: 'tail' | 'head'; orig: CurveEnd; moved: boolean }
     | { mode: 'partial'; id: number; moved: boolean }
     | { mode: 'part'; id: number; part: LabelPart; moved: boolean }
     | { mode: 'pan'; last: { x: number; y: number } }
@@ -639,6 +649,19 @@ export class Editor {
       under = line(br.x1) + line(br.x2);
     } else if (h?.type === 'text' && this.mol.texts.has(h.id)) {
       under = this.textRect(this.mol.texts.get(h.id)!, '#dbe6fe');
+    } else if (h?.type === 'curve' && this.mol.curves.has(h.id)) {
+      const g = curveGeometry(this.mol, this.mol.curves.get(h.id)!);
+      if (g) {
+        const P = (q: Point) => `${q.x * bl} ${q.y * bl}`;
+        under = `<path d="M${P(g.p0)}C${P(g.c1)} ${P(g.c2)} ${P(g.p3)}" fill="none" stroke="#dbe6fe" stroke-width="${0.22 * bl}" stroke-linecap="round"/>`;
+        if (h.part !== 'body') {
+          const q = h.part === 'head' ? g.p3 : g.p0;
+          marksOver += `<circle cx="${q.x * bl}" cy="${q.y * bl}" r="${0.12 * bl}" fill="#2563eb" fill-opacity="0.3"/>`;
+        } else {
+          const q = bezierAt(g, 0.5);
+          marksOver += `<circle cx="${q.x * bl}" cy="${q.y * bl}" r="${0.08 * bl}" fill="#2563eb" fill-opacity="0.35"/>`;
+        }
+      }
     } else if (h?.type === 'arrow' && this.mol.arrows.has(h.id)) {
       const ar = this.mol.arrows.get(h.id)!;
       under = this.arrowMark(ar, '#dbe6fe');
@@ -702,6 +725,11 @@ export class Editor {
         const preview: Bracket = { id: 0, kind: this.bracketKind, x1: Math.min(a.x, b.x), y1: Math.min(a.y, b.y), x2: Math.max(a.x, b.x), y2: Math.max(a.y, b.y) };
         over += `<g opacity="0.55">${bracketSvg(preview, this.style, '#2563eb')}</g>`;
       }
+    }
+    if (this.gesture?.mode === 'curve') {
+      const g = this.gesture;
+      const to = this.curveAnchor(g.end, g.from);
+      if (dist(g.start, g.end) >= 0.3) over += `<g opacity="0.55">${curveSvg(this.mol, { id: 0, kind: this.curveKind, from: g.from, to }, this.style, '#2563eb')}</g>`;
     }
     if (this.gesture?.mode === 'arrow') {
       const ar = this.newArrow(this.gesture.start, this.gesture.end, this.gesture.free);
@@ -844,6 +872,11 @@ export class Editor {
       }
     }
     if (lBest) return { type: 'part', ...lBest };
+    // Curved arrows before atoms: their ends sit close to atoms and bonds.
+    for (const c of [...this.mol.curves.values()].reverse()) {
+      const part = curvePartAt(this.mol, c, p, 0.1);
+      if (part) return { type: 'curve', id: c.id, part };
+    }
     const a = nearestAtom(this.mol, p, 0.32);
     if (a) return { type: 'atom', id: a.id };
     const t = this.textAt(p);
@@ -900,6 +933,19 @@ export class Editor {
     return { id: 0, kind: this.arrowKind, x1: a.x, y1: a.y, x2: a.x + Math.cos(ang) * len, y2: a.y + Math.sin(ang) * len };
   }
 
+  /**
+   * What a curved arrow end at p attaches to: an atom (lone pair or receiving atom), else a
+   * bond, else the free point. `other` is the arrow's other end: an end never attaches to it.
+   */
+  private curveAnchor(p: Point, other?: CurveEnd): CurveEnd {
+    const same = (e: CurveEnd) => !!other && JSON.stringify(e) === JSON.stringify(other);
+    const a = nearestAtom(this.mol, p, 0.32);
+    if (a && !same({ atom: a.id })) return { atom: a.id };
+    const b = nearestBond(this.mol, p, 0.2);
+    if (b && !same({ bond: b.id })) return { bond: b.id };
+    return { x: p.x, y: p.y };
+  }
+
   /** Background mark of a text box (hover, selection) in the overlay. */
   private textRect(t: TextBox, fill: string): string {
     const bl = this.style.bondLength;
@@ -927,7 +973,10 @@ export class Editor {
 
   private setHover(h: Hover): void {
     const same =
-      h?.type === this.hover?.type && h?.id === this.hover?.id && (h?.type !== 'arrow' || (this.hover?.type === 'arrow' && h.part === this.hover.part));
+      h?.type === this.hover?.type &&
+      h?.id === this.hover?.id &&
+      (h?.type !== 'arrow' || (this.hover?.type === 'arrow' && h.part === this.hover.part)) &&
+      (h?.type !== 'curve' || (this.hover?.type === 'curve' && h.part === this.hover.part));
     if (same) return;
     this.hover = h;
     this.keys.reset();
@@ -953,6 +1002,11 @@ export class Editor {
     if (h.type === 'bond') return 'Bond · 1/2/3 order, W wedge, H hash, B bold, D dative (D + W/H: dative wedge), - dashed, . dotted, F flip, Del delete';
     if (h.type === 'bracket') return 'Brackets · drag to move, right-click for charge or n, Del delete';
     if (h.type === 'text') return 'Text · drag to move, click with the text tool or right-click to edit, Del delete';
+    if (h.type === 'curve') {
+      const what = this.mol.curves.get(h.id)?.kind === 'single' ? 'Fishhook arrow (one electron)' : 'Curved arrow (electron pair)';
+      if (h.part !== 'body') return `${what}, ${h.part === 'head' ? 'head' : 'tail'} · drag onto another atom or bond`;
+      return `${what} · drag to bend it (or to the other side), right-click for kind and side, Del delete`;
+    }
     if (h.type === 'arrow') {
       const name = ARROW_NAMES[this.mol.arrows.get(h.id)?.kind ?? 'forward'][0];
       if (h.part !== 'body') return `${name} arrow, ${h.part === 'head' ? 'head' : 'tail'} end · drag to change length and direction (snaps to the angle grid, shift: free)`;
@@ -1026,6 +1080,16 @@ export class Editor {
         last: p,
         moved: false,
       };
+      return;
+    }
+    if (this.hover?.type === 'curve' && this.tool !== 'erase') {
+      const { id, part } = this.hover;
+      const c = this.mol.curves.get(id)!;
+      this.gesture = part === 'body' ? { mode: 'curveBend', id, moved: false } : { mode: 'curveEnd', id, end: part, orig: part === 'head' ? c.to : c.from, moved: false };
+      return;
+    }
+    if (this.tool === 'curve') {
+      this.gesture = { mode: 'curve', from: this.curveAnchor(p), start: p, end: p };
       return;
     }
     if (this.hover?.type === 'arrow' && this.tool !== 'erase') {
@@ -1200,6 +1264,24 @@ export class Editor {
       g.end = p;
       if (g.mode === 'arrow') g.free = e.shiftKey;
       this.renderOverlay();
+    } else if (g.mode === 'curve') {
+      g.end = p;
+      this.renderOverlay();
+    } else if (g.mode === 'curveBend') {
+      const c = this.mol.curves.get(g.id);
+      const b = c && bendThrough(this.mol, c, p);
+      if (!c || b === null || b === undefined) return;
+      c.bend = Math.round(b * 1000) / 1000;
+      g.moved = true;
+      this.render();
+    } else if (g.mode === 'curveEnd') {
+      const c = this.mol.curves.get(g.id);
+      if (!c) return;
+      // While dragging, the end follows the pointer; it attaches on release.
+      if (g.end === 'head') c.to = { x: p.x, y: p.y };
+      else c.from = { x: p.x, y: p.y };
+      g.moved = true;
+      this.render();
     } else if (g.mode === 'arrowEnd') {
       const ar = this.mol.arrows.get(g.id);
       if (!ar) return;
@@ -1348,8 +1430,33 @@ export class Editor {
       else if (g.editArrow !== undefined) this.openArrowMenu(g.editArrow, e.clientX, e.clientY);
       return;
     }
-    if (g.mode === 'arrowEnd') {
+    if (g.mode === 'arrowEnd' || g.mode === 'curveBend') {
       if (g.moved) this.commit();
+      return;
+    }
+    if (g.mode === 'curveEnd') {
+      const c = this.mol.curves.get(g.id);
+      if (!c) return;
+      if (!g.moved) {
+        if (g.end === 'head') c.to = g.orig;
+        else c.from = g.orig;
+        return;
+      }
+      if (g.end === 'head') c.to = this.curveAnchor(p, c.from);
+      else c.from = this.curveAnchor(p, c.to);
+      this.commit();
+      return;
+    }
+    if (g.mode === 'curve') {
+      if (dist(g.start, p) < 0.3) {
+        this.cb.onStatus?.('Curved arrow: drag from the electrons (an atom with its lone pair, or a bond) to where they go (an atom or a bond)');
+        this.renderOverlay();
+        return;
+      }
+      const c = this.mol.addCurve(this.curveKind, g.from, this.curveAnchor(p, g.from));
+      this.commit();
+      this.setHover({ type: 'curve', id: c.id, part: 'body' });
+      this.cb.onStatus?.('Curved arrow added · drag it to bend it, drag its ends onto other atoms or bonds, right-click for kind and side');
       return;
     }
     if (g.mode === 'arrow') {
@@ -1735,6 +1842,39 @@ export class Editor {
       });
     });
     (this.menu.querySelector('[data-f=sup]') as HTMLInputElement).focus();
+  }
+
+  /** Menu of a curved arrow: electron pair or single electron, bulge side, delete. */
+  private curveMenu(id: number): void {
+    const c = this.mol.curves.get(id)!;
+    const btn = (k: CurvedArrow['kind'], label: string, title: string) => `<button data-kind="${k}" class="${c.kind === k ? 'active' : ''}" title="${title}">${label}</button>`;
+    this.menu.innerHTML = `
+      <div class="row"><span>Curved arrow</span>${btn('pair', curveIconSvg('pair') + ' Pair', 'Full head: an electron pair moves')}${btn('single', curveIconSvg('single') + ' One e⁻', 'Half head (fishhook): one electron moves')}</div>
+      <div class="row"><span>Curve</span><button data-flip title="Bulge to the other side">Other side</button><button data-auto class="${c.bend === undefined ? 'active' : ''}" title="Bulge automatically to the side with more room">Automatic</button></div>
+      <div class="row"><button data-del>Delete arrow</button></div>`;
+    this.menu.querySelectorAll<HTMLButtonElement>('[data-kind]').forEach((b) =>
+      b.addEventListener('click', () => {
+        c.kind = b.dataset.kind as CurvedArrow['kind'];
+        this.curveKind = c.kind;
+        this.cb.onCurveKind?.(c.kind);
+        this.commit();
+        this.closeMenu();
+      }),
+    );
+    this.menu.querySelector('[data-flip]')!.addEventListener('click', () => {
+      c.bend = -(c.bend ?? curveGeometry(this.mol, c)?.bend ?? 0.45);
+      this.commit();
+      this.closeMenu();
+    });
+    this.menu.querySelector('[data-auto]')!.addEventListener('click', () => {
+      c.bend = undefined;
+      this.commit();
+      this.closeMenu();
+    });
+    this.menu.querySelector('[data-del]')!.addEventListener('click', () => {
+      this.closeMenu();
+      this.deleteItem({ type: 'curve', id, part: 'body' });
+    });
   }
 
   private openArrowMenu(id: number, clientX: number, clientY: number): void {
@@ -2167,6 +2307,7 @@ export class Editor {
     else if (h.type === 'bracket') this.mol.brackets.delete(h.id);
     else if (h.type === 'text') this.mol.texts.delete(h.id);
     else if (h.type === 'arrow') this.mol.arrows.delete(h.id);
+    else if (h.type === 'curve') this.mol.curves.delete(h.id);
     else if (h.type === 'part') {
       const a = this.mol.atoms.get(h.id);
       if (a) a[PART_ANGLE[h.part]] = undefined;
@@ -2294,7 +2435,7 @@ export class Editor {
       this.commit();
       return;
     }
-    if (h?.type === 'haptic' || h?.type === 'bracket' || h?.type === 'text' || h?.type === 'arrow') return;
+    if (h?.type === 'haptic' || h?.type === 'bracket' || h?.type === 'text' || h?.type === 'arrow' || h?.type === 'curve') return;
     if (h?.type === 'atom' && (e.key === '.' || e.key === ':')) {
       const a = this.mol.atom(h.id);
       if (e.key === '.') {
@@ -2378,6 +2519,7 @@ export class Editor {
     else if (h.type === 'bracket') this.bracketMenu(h.id);
     else if (h.type === 'text') this.textMenu(h.id);
     else if (h.type === 'arrow') this.arrowMenu(h.id);
+    else if (h.type === 'curve') this.curveMenu(h.id);
     else if (h.type === 'atom' || h.type === 'partial' || h.type === 'part') this.atomMenu(h.id);
     else if (h.type === 'bond') this.bondMenu(h.id);
     else this.hapticMenu(h.id);

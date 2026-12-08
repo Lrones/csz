@@ -1,4 +1,4 @@
-import { ARROW_KINDS, BRACKET_KINDS, Molecule, type Arrow, type Atom, type Bond, type BondColoring, type Bracket, type Haptic, type RingFill, type TextBox } from '../model/molecule';
+import { ARROW_KINDS, BRACKET_KINDS, Molecule, type Arrow, type CurveEnd, type CurvedArrow, type Atom, type Bond, type BondColoring, type Bracket, type Haptic, type RingFill, type TextBox } from '../model/molecule';
 
 /**
  * The .csz format: plain JSON, the source of truth for every drawing.
@@ -22,6 +22,8 @@ export interface CszDocument {
     ringFills?: RingFill[];
     /** Scheme arrows with their conditions (optional). */
     arrows?: Arrow[];
+    /** Curved (electron-pushing) arrows of mechanisms (optional). */
+    curves?: CurvedArrow[];
   };
   /** Free-form view settings (style, colour scheme...). */
   settings?: Record<string, unknown>;
@@ -110,6 +112,21 @@ function arrowOut(a: Arrow): Arrow {
   return out;
 }
 
+function curveEndOut(e: CurveEnd): CurveEnd | null {
+  if (!e || typeof e !== 'object') return null;
+  if ('atom' in e) return typeof e.atom === 'number' ? { atom: e.atom } : null;
+  if ('bond' in e) return typeof e.bond === 'number' ? { bond: e.bond } : null;
+  return typeof e.x === 'number' && typeof e.y === 'number' && Number.isFinite(e.x) && Number.isFinite(e.y) ? { x: round(e.x), y: round(e.y) } : null;
+}
+
+function curveOut(c: CurvedArrow): CurvedArrow | null {
+  const [from, to] = [curveEndOut(c.from), curveEndOut(c.to)];
+  if (!from || !to || typeof c.id !== 'number') return null;
+  const out: CurvedArrow = { id: c.id, kind: c.kind === 'single' ? 'single' : 'pair', from, to };
+  if (typeof c.bend === 'number' && Number.isFinite(c.bend)) out.bend = Math.round(c.bend * 1e3) / 1e3;
+  return out;
+}
+
 export function toCsz(mol: Molecule, settings?: Record<string, unknown>): CszDocument {
   return {
     format: CSZ_FORMAT,
@@ -122,6 +139,7 @@ export function toCsz(mol: Molecule, settings?: Record<string, unknown>): CszDoc
       ...(mol.texts.size ? { texts: [...mol.texts.values()].map(textOut) } : {}),
       ...(mol.ringFills.size ? { ringFills: [...mol.ringFills.values()].map((f) => ({ id: f.id, atoms: [...f.atoms], color: f.color })) } : {}),
       ...(mol.arrows.size ? { arrows: [...mol.arrows.values()].map(arrowOut) } : {}),
+      ...(mol.curves.size ? { curves: [...mol.curves.values()].map(curveOut).filter((c): c is CurvedArrow => c !== null) } : {}),
     },
     ...(settings ? { settings } : {}),
   };
@@ -164,6 +182,11 @@ export function parseCsz(text: string): { molecule: Molecule; settings?: Record<
   for (const a of doc.molecule.arrows ?? []) {
     if (typeof a.id !== 'number' || ![a.x1, a.y1, a.x2, a.y2].every((v) => typeof v === 'number' && Number.isFinite(v))) throw new Error('Invalid arrow');
     mol.arrows.set(a.id, arrowOut(a));
+  }
+  for (const c of doc.molecule.curves ?? []) {
+    const out = curveOut(c);
+    if (!out || !mol.curveEndValid(out.from) || !mol.curveEndValid(out.to)) throw new Error('Invalid curved arrow');
+    mol.curves.set(out.id, out);
   }
   mol.syncNextId();
   return { molecule: mol, settings: doc.settings };

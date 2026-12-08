@@ -6,6 +6,7 @@ import { elementColor, isElementSymbol, isMetal } from '../model/elements';
 import type { Atom, Bond, BondColoring, Bracket, Molecule, Point, TextBox } from '../model/molecule';
 import { capHeight, measureText, textHull } from './fonts';
 import { arrowExtent, arrowSvg } from './arrows';
+import { curveExtent, curveSvg } from './curves';
 import { HAS_DRAWN_SIGN, outlineText } from './outline';
 import { STYLES, type DrawingStyle } from './style';
 
@@ -2083,6 +2084,7 @@ export function renderBody(mol: Molecule, o: RenderOptions): string {
   for (const br of mol.brackets.values()) drawBracket(ctx, br);
   for (const t of mol.texts.values()) ctx.out.push(textBoxSvg(t, o.style));
   for (const a of mol.arrows.values()) ctx.out.push(arrowSvg(a, o.style));
+  for (const c of mol.curves.values()) ctx.out.push(curveSvg(mol, c, o.style));
   // Signs the fonts lack (⊕ ⊖, arrows) are drawn as outlines, the same as in an exported SVG.
   return outlineText(ctx.out.join('\n'), HAS_DRAWN_SIGN);
 }
@@ -2282,6 +2284,16 @@ export function bounds(mol: Molecule, style: DrawingStyle): { x: number; y: numb
     maxX = Math.max(maxX, b.x2 * k + textW + style.lineWidth * 3);
     minY = Math.min(minY, b.y1 * k - style.fontSize * 0.5);
     maxY = Math.max(maxY, b.y2 * k + style.fontSize * 0.6);
+  }
+  for (const c of mol.curves.values()) {
+    const e = curveExtent(mol, c);
+    if (!e) continue;
+    const k = style.bondLength;
+    const r = style.lineWidth * 4;
+    minX = Math.min(minX, e.x1 * k - r);
+    maxX = Math.max(maxX, e.x2 * k + r);
+    minY = Math.min(minY, e.y1 * k - r);
+    maxY = Math.max(maxY, e.y2 * k + r);
   }
   for (const t of [...mol.texts.values(), ...mol.arrows.values()]) {
     const e = 'text' in t ? textBoxExtent(t, style) : arrowExtent(t, style);

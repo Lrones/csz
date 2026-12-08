@@ -206,6 +206,27 @@ export interface Arrow {
 }
 
 /**
+ * Where a curved (electron-pushing) arrow starts or ends: at an atom (its lone pair, or the
+ * atom that receives the electrons), at a bond (its electrons, or a new π bond), or at a free
+ * point (model units). Anchored ends move with the drawing.
+ */
+export type CurveEnd = { atom: number } | { bond: number } | { x: number; y: number };
+
+/**
+ * Curved arrow of a reaction mechanism (IUPAC Gold Book "curly arrow"): 'pair' = full head,
+ * an electron pair moves; 'single' = half head (fishhook), one electron moves. `bend` is the
+ * signed bulge as a fraction of the distance between the ends (positive = left of the
+ * direction from start to end, on screen); unset = automatic, away from the atoms.
+ */
+export interface CurvedArrow {
+  id: number;
+  kind: 'pair' | 'single';
+  from: CurveEnd;
+  to: CurveEnd;
+  bend?: number;
+}
+
+/**
  * A ring area filled with a colour (behind the bonds), e.g. to mark a pharmacophore or the
  * aromatic part of a ligand. `atoms` lists the ring in order; the fill disappears when the
  * ring is broken (an atom is deleted).
@@ -234,6 +255,7 @@ export class Molecule {
   texts = new Map<number, TextBox>();
   ringFills = new Map<number, RingFill>();
   arrows = new Map<number, Arrow>();
+  curves = new Map<number, CurvedArrow>();
   private nextId = 1;
 
   newId(): number {
@@ -265,8 +287,10 @@ export class Molecule {
       this.atoms.set(id, { ...a, id, x: a.x + dx, y: a.y + dy });
       map.set(a.id, id);
     }
+    const bondMap = new Map<number, number>();
     for (const b of other.bonds.values()) {
       const id = this.newId();
+      bondMap.set(b.id, id);
       this.bonds.set(id, { ...b, id, a: map.get(b.a)!, b: map.get(b.b)!, ...(b.colorFrom !== undefined ? { colorFrom: map.get(b.colorFrom) } : {}) });
     }
     for (const h of other.haptics.values()) this.addHaptic(map.get(h.metal)!, h.atoms.map((x) => map.get(x)!));
@@ -285,6 +309,14 @@ export class Molecule {
     for (const a of other.arrows.values()) {
       const id = this.newId();
       this.arrows.set(id, { ...a, id, x1: a.x1 + dx, x2: a.x2 + dx, y1: a.y1 + dy, y2: a.y2 + dy });
+    }
+    const end = (e: CurveEnd): CurveEnd | null =>
+      'atom' in e ? (map.has(e.atom) ? { atom: map.get(e.atom)! } : null) : 'bond' in e ? (bondMap.has(e.bond) ? { bond: bondMap.get(e.bond)! } : null) : { x: e.x + dx, y: e.y + dy };
+    for (const c of other.curves.values()) {
+      const [from, to] = [end(c.from), end(c.to)];
+      if (!from || !to) continue;
+      const id = this.newId();
+      this.curves.set(id, { ...c, id, from, to });
     }
     return [...map.values()];
   }
@@ -319,6 +351,22 @@ export class Molecule {
     return a;
   }
 
+  addCurve(kind: CurvedArrow['kind'], from: CurveEnd, to: CurveEnd, extra: Partial<CurvedArrow> = {}): CurvedArrow {
+    const c: CurvedArrow = { id: this.newId(), kind, from, to, ...extra };
+    this.curves.set(c.id, c);
+    return c;
+  }
+
+  /** Whether the atom or bond a curved arrow end refers to still exists. */
+  curveEndValid(e: CurveEnd): boolean {
+    return 'atom' in e ? this.atoms.has(e.atom) : 'bond' in e ? this.bonds.has(e.bond) : true;
+  }
+
+  /** Removes curved arrows whose atom or bond is gone. */
+  pruneCurves(): void {
+    for (const c of [...this.curves.values()]) if (!this.curveEndValid(c.from) || !this.curveEndValid(c.to)) this.curves.delete(c.id);
+  }
+
   /** Atoms inside a bracket's rectangle. */
   atomsInBracket(b: Bracket): number[] {
     return [...this.atoms.values()].filter((a) => a.x > b.x1 && a.x < b.x2 && a.y > b.y1 && a.y < b.y2).map((a) => a.id);
@@ -342,6 +390,7 @@ export class Molecule {
         if (h.atoms.length < 2) this.haptics.delete(h.id);
       }
     }
+    this.pruneCurves();
   }
 
   /**
@@ -380,6 +429,7 @@ export class Molecule {
 
   removeBond(id: number): void {
     this.bonds.delete(id);
+    this.pruneCurves();
   }
 
   bondBetween(a: number, b: number): Bond | undefined {
@@ -416,6 +466,7 @@ export class Molecule {
     for (const t of this.texts.values()) m.texts.set(t.id, { ...t });
     for (const f of this.ringFills.values()) m.ringFills.set(f.id, { ...f, atoms: [...f.atoms] });
     for (const a of this.arrows.values()) m.arrows.set(a.id, { ...a });
+    for (const c of this.curves.values()) m.curves.set(c.id, { ...c, from: { ...c.from }, to: { ...c.to } });
     m.nextId = this.nextId;
     return m;
   }
@@ -439,6 +490,8 @@ export class Molecule {
       if (inside.length && inside.every((id) => keep.has(id))) m.brackets.set(b.id, { ...b });
     }
     for (const f of this.ringFills.values()) if (f.atoms.every((id) => keep.has(id))) m.ringFills.set(f.id, { ...f, atoms: [...f.atoms] });
+    // Curved arrows go along when both their ends do (free ends always).
+    for (const c of this.curves.values()) if (m.curveEndValid(c.from) && m.curveEndValid(c.to)) m.curves.set(c.id, { ...c, from: { ...c.from }, to: { ...c.to } });
     m.nextId = this.nextId;
     return m;
   }
@@ -446,7 +499,7 @@ export class Molecule {
   /** Ensures newly created ids never collide after loading external data. */
   syncNextId(): void {
     let max = 0;
-    for (const map of [this.atoms, this.bonds, this.haptics, this.brackets, this.texts, this.ringFills, this.arrows]) for (const k of map.keys()) max = Math.max(max, k);
+    for (const map of [this.atoms, this.bonds, this.haptics, this.brackets, this.texts, this.ringFills, this.arrows, this.curves]) for (const k of map.keys()) max = Math.max(max, k);
     this.nextId = max + 1;
   }
 

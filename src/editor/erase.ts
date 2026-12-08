@@ -1,3 +1,4 @@
+import { curvePartAt } from '../render/curves';
 import { bracketDistance, distToSegment, type Molecule, type Point } from '../model/molecule';
 
 const ATOM_RADIUS = 0.32;
@@ -36,6 +37,12 @@ export function eraseAt(mol: Molecule, p: Point): boolean {
   for (const h of [...mol.haptics.values()]) {
     if (distToSegment(p, mol.atom(h.metal), mol.centroid(h.atoms)) < 0.15) {
       mol.removeHaptic(h.id);
+      changed = true;
+    }
+  }
+  for (const c of [...mol.curves.values()]) {
+    if (curvePartAt(mol, c, p, 0.12)) {
+      mol.curves.delete(c.id);
       changed = true;
     }
   }

@@ -1,6 +1,6 @@
 {
   "name": "csz",
-  "version": "0.1.0-beta.3",
+  "version": "0.1.0-beta.4",
   "private": true,
   "description": "Browser-based editor for correct, beautiful chemical structures (prototype M0).",
   "license": "Apache-2.0",

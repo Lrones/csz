@@ -24,6 +24,8 @@ interface Item {
 
 /** The space between neighbouring parts of a row, in bond lengths. */
 export const SCHEME_GAP = 0.6;
+/** The least space between two rows of a scheme, in bond lengths. */
+export const ROW_GAP = 1;
 
 function items(mol: Molecule, style: DrawingStyle, atoms: number[] | null, arrows: Set<number> | null, texts: Set<number> | null): Item[] {
   const k = style.bondLength;
@@ -104,6 +106,8 @@ export function arrangeScheme(mol: Molecule, style: DrawingStyle, atoms: number[
     else rows.push({ items: [it], y1: it.y1, y2: it.y2 });
   }
   let done = 0;
+  rows.sort((p, q) => p.y1 - q.y1);
+  let prevBottom = -Infinity;
   for (const row of rows) {
     if (row.items.length < 2) continue;
     const list = row.items.sort((p, q) => p.x1 + p.x2 - (q.x1 + q.x2));
@@ -116,7 +120,31 @@ export function arrangeScheme(mol: Molecule, style: DrawingStyle, atoms: number[
       x = it.x2 + SCHEME_GAP;
     }
     // Compound numbers of the row on one line, under its lowest structure.
-    alignNumbers(mol, style, list.filter((it) => it.kind === 'structure').map((it) => it.ids));
+    const comps = list.filter((it) => it.kind === 'structure').map((it) => it.ids);
+    alignNumbers(mol, style, comps);
+    // Rows keep their order from top to bottom, at least ROW_GAP apart (numbers and conditions included).
+    const extent = () => {
+      let [top, bottom] = [Infinity, -Infinity];
+      for (const it of list) [top, bottom] = [Math.min(top, it.y1), Math.max(bottom, it.y2)];
+      const k = style.bondLength;
+      for (const c of comps) {
+        const n = numberOf(mol, c);
+        if (n) bottom = Math.max(bottom, textBoxExtent(n, style).y2 / k);
+      }
+      for (const it of list) {
+        if (it.kind !== 'arrow') continue;
+        const e = arrowExtent(mol.arrows.get(it.ids[0])!, style);
+        [top, bottom] = [Math.min(top, e.y1 / k), Math.max(bottom, e.y2 / k)];
+      }
+      return { top, bottom };
+    };
+    let ext = extent();
+    if (ext.top < prevBottom + ROW_GAP) {
+      const dy = prevBottom + ROW_GAP - ext.top;
+      for (const it of list) shift(mol, it, { x: 0, y: dy });
+      ext = extent();
+    }
+    prevBottom = ext.bottom;
     done++;
   }
   return done;

@@ -111,10 +111,17 @@ export function renumber(mol: Molecule, style: DrawingStyle): boolean {
   }
   let n = 1;
   let changed = false;
+  // The same compound drawn again (a reactant shown once more in a mechanism) keeps its number.
+  const byKey = new Map<string, string>();
   for (const row of rows) {
     for (const { t } of row.sort((p, q) => p.x - q.x)) {
-      while (used.has(n)) n++;
-      const text = String(n++);
+      const key = t.anchor !== undefined && mol.atoms.has(t.anchor) ? structureKey(mol, structuresOf(mol, [t.anchor])[0]) : `#${t.id}`;
+      let text = byKey.get(key);
+      if (text === undefined) {
+        while (used.has(n)) n++;
+        text = String(n++);
+        byKey.set(key, text);
+      }
       if (t.text !== text) {
         t.text = text;
         changed = true;
@@ -122,4 +129,43 @@ export function renumber(mol: Molecule, style: DrawingStyle): boolean {
     }
   }
   return changed;
+}
+
+/**
+ * A key that is the same for two drawings of the same structure, whatever their layout and atom
+ * order: atom labels (element, charge, isotope, H count, group) refined by their neighbours and
+ * bond orders (Weisfeiler–Lehman, four rounds). Stereo is not compared.
+ */
+export function structureKey(mol: Molecule, atoms: number[]): string {
+  const set = new Set(atoms);
+  let label = new Map<number, string>();
+  for (const id of atoms) {
+    const a = mol.atom(id);
+    label.set(id, `${a.isotope ?? ''}${a.abbr ?? a.el}${a.charge || ''}${a.hCount ?? ''}${a.radical ?? ''}`);
+  }
+  for (let round = 0; round < 4; round++) {
+    const next = new Map<number, string>();
+    for (const id of atoms) {
+      const around = mol
+        .bondsOf(id)
+        .filter((b) => set.has(b.a) && set.has(b.b))
+        .map((b) => `${b.kind[0]}${b.order}${label.get(b.a === id ? b.b : b.a)}`)
+        .sort();
+      next.set(id, `${label.get(id)}(${around.join(',')})`);
+    }
+    // Keep the labels short: a hash of the full label (the same for the same label anywhere).
+    label = new Map([...next].map(([id, l]) => [id, hash(l)]));
+    if (round === 3) return `${atoms.length}|${[...next.values()].sort().join('|')}`;
+  }
+  return '';
+}
+
+/** FNV-1a hash of a string, in base 36. */
+function hash(s: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h.toString(36);
 }

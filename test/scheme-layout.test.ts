@@ -25,6 +25,9 @@ describe('compound numbers', () => {
     const right = chain(m, 5, 0);
     const left = chain(m, 0, 0.3);
     const below = chain(m, 0, 4);
+    // Three different compounds (the same one twice would share its number).
+    m.atom(right[2]).el = 'N';
+    m.atom(below[2]).el = 'S';
     const added = addNumbers(m, style);
     expect(added).toHaveLength(3);
     expect(numberOf(m, left)!.text).toBe('1');
@@ -45,6 +48,7 @@ describe('compound numbers', () => {
     const m = new Molecule();
     const a = chain(m, 0, 0);
     const b = chain(m, 4, 0);
+    m.atom(b[2]).el = 'N';
     addNumbers(m, style);
     const na = numberOf(m, a)!;
     na.text = '1';
@@ -94,6 +98,8 @@ describe('arrange scheme', () => {
     const s2 = chain(m, 4, -1.2);
     const arrow = m.addArrow('forward', 7, 0.6, 9, 0.7);
     const s3 = chain(m, 10.5, 0.4);
+    m.atom(s2[2]).el = 'N';
+    m.atom(s3[2]).el = 'S';
     addNumbers(m, style);
     expect(arrangeScheme(m, style)).toBe(1);
     expect(arrow.y1).toBeCloseTo(arrow.y2);
@@ -121,5 +127,24 @@ describe('arrange scheme', () => {
     const m = new Molecule();
     chain(m, 0, 0);
     expect(arrangeScheme(m, style)).toBe(0);
+  });
+});
+
+describe('compound numbers of repeated structures', () => {
+  it('give the same compound drawn twice the same number, whatever its layout', () => {
+    const m = new Molecule();
+    const a = chain(m, 0, 0);
+    const b = chain(m, 4, 0);
+    m.atom(b[2]).el = 'N'; // a different compound
+    // The first compound again, in the next row, mirrored.
+    const c1 = m.addAtom('O', 0, 4);
+    const c2 = m.addAtom('C', 0.87, 3.5);
+    const c3 = m.addAtom('C', 1.73, 4);
+    m.addBond(c1.id, c2.id);
+    m.addBond(c2.id, c3.id);
+    addNumbers(m, style);
+    expect(numberOf(m, a)!.text).toBe('1');
+    expect(numberOf(m, b)!.text).toBe('2');
+    expect(numberOf(m, [c1.id])!.text).toBe('1');
   });
 });

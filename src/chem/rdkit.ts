@@ -8,7 +8,7 @@ import { fromMolfileV3000, toMolfileV3000 } from '../io/molfile';
 import { abbreviation, isParsed } from '../model/abbreviations';
 import { isMetal, isPlaceholder } from '../model/elements';
 import { clearMassNumbers, components, straightenCumulated, lineUpParts, relieveCrowding, resolveOverlaps, rigidTransform, rotateAtoms, separateParts, straightenAngle } from '../model/layout';
-import { layoutCoordinationCentres, metallacyclopropanesToEta2 } from '../model/coordination';
+import { isCentre, layoutCoordinationCentres, metallacyclopropanesToEta2 } from '../model/coordination';
 import { layoutCages } from '../model/cages';
 
 let modulePromise: Promise<RDKitModule> | null = null;
@@ -184,7 +184,8 @@ export async function smilesToMolecule(smiles: string): Promise<Molecule | null>
 
 /**
  * "Clean structure": new 2D coordinates from RDKit (CoordGen) for the atoms `ids` (all
- * atoms when omitted), part by part. Metal centres with their directly bound atoms, and
+ * atoms when omitted), part by part. Selected metal centres are first set on their
+ * coordination template; then metal centres with their directly bound atoms, and
  * selected atoms bonded to unselected ones, stay where they are; the other atoms are fitted
  * onto them (or, without such anchors, turned and moved to match their old place); stereo wedges are re-placed by RDKit for the new layout,
  * E/Z and R/S stay as drawn. Parts with η bonds keep their shape. A part that is cleaned
@@ -213,11 +214,15 @@ export async function cleanStructure(mol: Molecule, ids?: Iterable<number>): Pro
     // Pinned atoms keep their place: everything outside the selection, selected atoms bonded
     // to unselected ones, and every metal centre with its directly bound atoms (the drawn
     // coordination geometry stays as it is).
+    // Selected coordination centres (hand-drawn complexes too, and the placeholder M) are first
+    // set on their template, with the longer M–L bonds (Leon 2026-12-08); then they stay put.
+    const centres = new Set(part.filter((id) => sel.has(id) && isCentre(mol.atom(id).el)));
+    if (centres.size && !haptics.length) layoutCoordinationCentres(mol, centres);
     const pinned = new Set<number>();
     for (const id of part) {
       const nb = mol.neighbors(id).map((a) => a.id);
       if (!sel.has(id) || nb.some((n) => !sel.has(n))) pinned.add(id);
-      if (isMetal(mol.atom(id).el) && nb.length) {
+      if (isCentre(mol.atom(id).el) && nb.length) {
         pinned.add(id);
         for (const n of nb) pinned.add(n);
       }

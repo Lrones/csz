@@ -20,6 +20,8 @@ export const ML_CARBON = 1.15;
 interface Site {
   deg: number;
   stereo: BondStereo;
+  /** A back site where a chelate ring may sit, drawn with hashed bonds to the metal. */
+  ring?: boolean;
 }
 
 interface Variant {
@@ -77,6 +79,21 @@ function variants(metal: string, cn: number): Variant[] {
     case 6:
       return [
         { sites: fromTemplate('octahedral'), rotations: [0, 180], mirror: true },
+        // One chelate on the two back sites, its ring in the plane between them and the axial
+        // ligand (M(N^N)Cl4 as usually drawn): hashed bonds to the donors.
+        {
+          sites: [
+            { deg: -90, stereo: 'none' },
+            { deg: 90, stereo: 'none' },
+            { deg: 150, stereo: 'wedge' },
+            { deg: 30, stereo: 'wedge' },
+            { deg: 225, stereo: 'hash', ring: true },
+            { deg: -45, stereo: 'hash', ring: true },
+          ],
+          rotations: [0, 180],
+          mirror: false,
+          forChelate: true,
+        },
         // Two or three chelates ([Co(en)3]3+): all rings in the plane, 60° apart.
         { sites: flat(6), rotations: [0, 30], mirror: false, penalty: 40 },
       ];
@@ -124,6 +141,11 @@ function labelled(mol: Molecule, id: number): boolean {
   return a.el !== 'C' || !!a.abbr || a.showLabel === true || a.charge !== 0 || !!a.isotope || mol.neighbors(id).length <= 1;
 }
 
+/** A coordination centre: a metal, or the metal placeholder M. */
+export function isCentre(el: string): boolean {
+  return isMetal(el) || el === 'M';
+}
+
 export function mlLength(mol: Molecule, ligand: number): number {
   return labelled(mol, ligand) ? ML_LABELLED : ML_CARBON;
 }
@@ -157,16 +179,17 @@ export function metallacyclopropanesToEta2(mol: Molecule): void {
 }
 
 /**
- * Lays out every coordination centre of the drawing on its template (see above). Metals with a
+ * Lays out every coordination centre of the drawing (or the metals in `only`) on its template
+ * (see above); the placeholder M ("M = Ti, Zr, Hf") counts as a metal. Metals with a
  * closed η ring (Cp, η6-arene) keep their layout. Returns the metals that were laid out, so
  * that their parts are not turned afterwards (their bonds already lie on the grid).
  */
-export function layoutCoordinationCentres(mol: Molecule): Set<number> {
+export function layoutCoordinationCentres(mol: Molecule, only?: ReadonlySet<number>): Set<number> {
   const done = new Set<number>();
   /** Atoms whose place is fixed by a centre laid out before (bridging ligands, the next metal). */
   const pinned = new Set<number>();
   const metals = [...mol.atoms.values()]
-    .filter((a) => isMetal(a.el))
+    .filter((a) => isCentre(a.el) && (!only || only.has(a.id)))
     .sort((p, q) => arms(mol, q.id).length - arms(mol, p.id).length || p.id - q.id);
   for (const metal of metals) {
     if (layoutCentre(mol, metal.id, pinned)) {
@@ -227,7 +250,7 @@ function layoutCentre(mol: Molecule, metalId: number, pinned: Set<number>): bool
     if (v.forChelate && !inChelate.some(Boolean)) continue;
     for (const rot of v.rotations) {
       for (const mirror of v.mirror ? [false, true] : [false]) {
-        const sites = v.sites.map((s) => ({ deg: (mirror ? 180 - s.deg : s.deg) + rot, stereo: s.stereo }));
+        const sites = v.sites.map((s) => ({ deg: (mirror ? 180 - s.deg : s.deg) + rot, stereo: s.stereo, ring: s.ring }));
         // Prefer the template as drawn: small cost for turning it.
         const base = (v.penalty ?? 0) + (rot % 360 === 0 ? 0 : 0.05) + (mirror ? 0.01 : 0);
         for (const perm of perms) {
@@ -237,7 +260,7 @@ function layoutCentre(mol: Molecule, metalId: number, pinned: Set<number>): bool
             const d = wrap(rad(s.deg) - current[i]);
             cost += (isPinned[i] ? 100 : 1) * d * d;
             // Ring ligands and η bonds stay in the plane.
-            if (s.stereo !== 'none' && (inChelate[i] || list[i].haptic !== undefined)) cost += 50;
+            if (s.stereo !== 'none' && !(s.ring && inChelate[i]) && (inChelate[i] || list[i].haptic !== undefined)) cost += 50;
             // A multiple bond (Ni=C=O) cannot be drawn as a wedge.
             if (s.stereo !== 'none' && list[i].bond !== undefined && mol.bonds.get(list[i].bond!)!.order > 1) cost += 50;
             // η bonds lie on a horizontal line, else a vertical one.

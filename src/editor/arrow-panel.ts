@@ -12,27 +12,49 @@ const HEAD_NAMES: Record<HeadStyle, string> = { none: 'No head', filled: 'Filled
 /** A style that new arrows (or one arrow) get: its kind and its own parts. */
 export type ArrowStyle = Pick<Arrow, 'kind'> & Partial<ArrowParts>;
 
-function icon(parts: ArrowParts): string {
+/** Pictogram of an arrow built from parts (fixed: it shows the feature, not the current state). */
+function icon(parts: Partial<ArrowParts>): string {
+  const base: ArrowParts = { head: 'filled', tail: 'none', line: 'solid', lines: 1, mark: 'none', stack: 1 };
   const a = { id: 0, kind: 'forward' as ArrowKind, x1: 0, y1: 0, x2: 1, y2: 0 } as Arrow;
-  setParts(a, parts);
+  setParts(a, { ...base, ...parts });
   const { kind, ...own } = styleOf(a);
   return arrowIconSvg(kind, own);
 }
 
+const btn = (attr: string, active: boolean, title: string, body: string) => `<button ${attr} class="${active ? 'active' : ''}" title="${title}">${body}</button>`;
+const hasOwn = (style: ArrowStyle) => (['head', 'tail', 'line', 'lines', 'mark', 'stack'] as const).some((k) => style[k] !== undefined);
+
+/** The common arrows as a grid of pictograms, four per row (tool bar pop-up). */
+export function arrowKindsHtml(style: ArrowStyle): string {
+  const own = hasOwn(style);
+  return `<div class="kind-grid">${ARROW_KINDS.map((k) => btn(`data-kind="${k}"`, !own && style.kind === k, ARROW_NAMES[k][1], arrowIconSvg(k))).join('')}</div>`;
+}
+
+/**
+ * The arrow menu's chooser: the common arrows, then the parts every arrow is built from.
+ * The part buttons always show the feature they switch (a pictogram of just that part);
+ * the highlighted button is the arrow's current state.
+ */
 export function arrowPanelHtml(style: ArrowStyle): string {
   const p = partsOf(style);
-  const own = (['head', 'tail', 'line', 'lines', 'mark', 'stack'] as const).some((k) => style[k] !== undefined);
-  const btn = (attr: string, active: boolean, title: string, body: string) => `<button ${attr} class="${active ? 'active' : ''}" title="${title}">${body}</button>`;
+  const own = hasOwn(style);
   const heads = (which: 'head' | 'tail') =>
-    HEAD_STYLES.map((h) => btn(`data-part="${which}" data-v="${h}"`, p[which] === h, `${HEAD_NAMES[h]} at the ${which === 'head' ? 'head' : 'tail'} end`, icon({ ...p, [which]: h }))).join('');
+    HEAD_STYLES.map((h) =>
+      btn(
+        `data-part="${which}" data-v="${h}"`,
+        p[which] === h,
+        `${HEAD_NAMES[h]} at the ${which === 'head' ? 'head' : 'tail'} end`,
+        which === 'head' ? icon({ head: h }) : icon({ head: 'none', tail: h }),
+      ),
+    ).join('');
   return `
     <div class="row arrow-kinds"><span>Common</span>${ARROW_KINDS.map((k) => btn(`data-kind="${k}"`, !own && style.kind === k, ARROW_NAMES[k][1], arrowIconSvg(k))).join('')}</div>
     <div class="row arrow-kinds"><span>Head end</span>${heads('head')}</div>
     <div class="row arrow-kinds"><span>Tail end</span>${heads('tail')}</div>
-    <div class="row arrow-kinds"><span>Line</span>${btn('data-part="line" data-v="solid"', p.line === 'solid', 'Solid line', icon({ ...p, line: 'solid' }))}${btn('data-part="line" data-v="dashed"', p.line === 'dashed', 'Dashed line', icon({ ...p, line: 'dashed' }))}
-      ${btn('data-part="lines" data-v="1"', p.lines === 1, 'One line', icon({ ...p, lines: 1 }))}${btn('data-part="lines" data-v="2"', p.lines === 2, 'Two lines: two opposite arrows when both ends have a head (equilibrium), else a double shaft (retrosynthesis)', icon({ ...p, lines: 2, stack: 1 }))}</div>
-    <div class="row arrow-kinds"><span>Mark</span>${btn('data-part="mark" data-v="none"', p.mark === 'none', 'No mark', icon({ ...p, mark: 'none' }))}${btn('data-part="mark" data-v="x"', p.mark === 'x', 'Crossed out (x): no reaction', icon({ ...p, mark: 'x' }))}${btn('data-part="mark" data-v="//"', p.mark === '//', 'Struck through (//): no reaction', icon({ ...p, mark: '//' }))}
-      ${btn('data-part="stack" data-v="3"', p.stack === 3, 'Several steps: three arrows under one another (one line only)', icon({ ...p, stack: 3, lines: 1 }))}</div>`;
+    <div class="row arrow-kinds"><span>Line</span>${btn('data-part="line" data-v="solid"', p.line === 'solid', 'Solid line', icon({ head: 'none' }))}${btn('data-part="line" data-v="dashed"', p.line === 'dashed', 'Dashed line', icon({ head: 'none', line: 'dashed' }))}
+      ${btn('data-part="lines" data-v="1"', p.lines === 1, 'One line', icon({ head: 'none' }))}${btn('data-part="lines" data-v="2"', p.lines === 2, 'Two lines: two opposite arrows when both ends have a head (equilibrium), else a double shaft (retrosynthesis)', icon({ head: 'none', lines: 2 }))}</div>
+    <div class="row arrow-kinds"><span>Mark</span>${btn('data-part="mark" data-v="none"', p.mark === 'none', 'No mark', icon({}))}${btn('data-part="mark" data-v="x"', p.mark === 'x', 'Crossed out (x): no reaction', icon({ mark: 'x' }))}${btn('data-part="mark" data-v="//"', p.mark === '//', 'Struck through (//): no reaction', icon({ mark: '//' }))}
+      ${btn('data-part="stack" data-v="3"', p.stack === 3, 'Several steps: three arrows under one another (one line only)', arrowIconSvg('steps'))}</div>`;
 }
 
 /**

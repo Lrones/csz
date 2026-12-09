@@ -145,7 +145,9 @@ function shapeOut(sh: Shape): Shape {
   const out: Shape = { id: sh.id, kind, x1: round(sh.x1), y1: round(sh.y1), x2: round(sh.x2), y2: round(sh.y2) };
   const radius = legacy && sh.radius === undefined ? legacyRadius(sh) : sh.radius;
   if (kind === 'rect' && typeof radius === 'number' && Number.isFinite(radius) && radius > 0) out.radius = round(radius);
-  if (sh.dashed === true) out.dashed = true;
+  if (sh.dotted === true) out.dotted = true;
+  else if (sh.dashed === true) out.dashed = true;
+  if (sh.bold === true) out.bold = true;
   if (typeof sh.fill === 'string' && HEX.test(sh.fill)) out.fill = sh.fill.toLowerCase();
   if (typeof sh.color === 'string' && HEX.test(sh.color)) out.color = sh.color.toLowerCase();
   return out;

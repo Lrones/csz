@@ -122,6 +122,18 @@ describe('crossing bonds', () => {
     expect(renderBody(m, o)).not.toContain('<mask');
   });
 
+  it('leaves the corners of two rings drawn almost on top of each other uncut', () => {
+    const m = new Molecule();
+    const ring = (cx: number, cy: number, dbl: number[]) => {
+      const ids = [...Array(6)].map((_, i) => m.addAtom('C', cx + Math.cos(((-90 + 60 * i) * Math.PI) / 180), cy + Math.sin(((-90 + 60 * i) * Math.PI) / 180)).id);
+      ids.forEach((id, i) => m.addBond(id, ids[(i + 1) % 6], dbl.includes(i) ? 2 : 1));
+    };
+    // Two Kekulé benzenes, one edge of each lying almost on the other (vertices 0.08 apart).
+    ring(0, 0, [0, 2, 4]);
+    ring(-0.826, 1.43, [1, 3, 5]);
+    expect(renderBody(m, { ...o, aromaticCircles: false })).not.toContain('<mask');
+  });
+
   it('leaves bonds that only meet at an atom alone', () => {
     const m = new Molecule();
     const a = m.addAtom('C', 0, 0);

@@ -222,3 +222,57 @@ describe('wedge-shaped dative bonds', () => {
     expect(combineDativeWedge(c, 'double')).toBe(false);
   });
 });
+
+describe('freehand chain while drawing', () => {
+  /** Feeds a stroke point by point like the live preview does; returns the frozen part after each step. */
+  function draw(stroke: Point[]) {
+    const { applyStroke: apply, freezeChain } = mod;
+    const base = new Molecule();
+    let frozen: ReturnType<typeof freezeChain>;
+    const history: Point[][] = [];
+    for (let i = 2; i <= stroke.length; i++) {
+      const pts = stroke.slice(0, i);
+      const copy = base.clone();
+      const res = apply(copy, pts, 'single', frozen);
+      frozen = freezeChain(base, copy, res, pts, frozen);
+      history.push(frozen?.pts ?? []);
+    }
+    const final = base.clone();
+    const res = apply(final, stroke, 'single', frozen);
+    return { history, final, res, frozen };
+  }
+  let mod: typeof import('../src/editor/sketch');
+
+  it('keeps every vertex but the last two in place', async () => {
+    mod = await import('../src/editor/sketch');
+    // A long wavy stroke.
+    const stroke: Point[] = [];
+    for (let s = 0; s <= 8; s += 0.05) stroke.push({ x: s, y: 0.6 * Math.sin(s / 1.3) });
+    const { history, final, res } = draw(stroke);
+    // Once a vertex is frozen it never moves, and the drawn chain contains it.
+    for (let i = 1; i < history.length; i++) {
+      const prev = history[i - 1];
+      for (const [k, p] of prev.entries()) expect(dist(history[i][k], p)).toBeLessThan(1e-9);
+    }
+    const last = history[history.length - 1];
+    expect(last.length).toBeGreaterThan(4);
+    expect(res.kind).toBe('chain');
+    for (const p of last) expect(Math.min(...[...final.atoms.values()].map((a) => dist(a, p)))).toBeLessThan(1e-9);
+    // Bonds keep the standard length.
+    for (const b of final.bonds.values()) expect(dist(final.atom(b.a), final.atom(b.b))).toBeCloseTo(1, 5);
+  });
+
+  it('closes a ring at the end of a long chain without moving the chain', async () => {
+    mod = await import('../src/editor/sketch');
+    const stroke: Point[] = [];
+    for (let s = 0; s <= 4; s += 0.05) stroke.push({ x: s, y: 0 });
+    // Then a loop of about a hexagon (radius 1) that returns to where it began.
+    const c = { x: 4, y: -1 };
+    for (let t = 0; t <= 2 * Math.PI + 0.5; t += 0.05) stroke.push({ x: c.x + Math.sin(t), y: c.y + Math.cos(t) });
+    const { history, final } = draw(stroke);
+    const early = history.find((h) => h.length >= 3)!;
+    for (const p of early) expect(Math.min(...[...final.atoms.values()].map((a) => dist(a, p)))).toBeLessThan(1e-9);
+    // A ring: more bonds than a tree would have.
+    expect(final.bonds.size).toBe(final.atoms.size);
+  });
+});

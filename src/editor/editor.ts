@@ -9,7 +9,7 @@ import { bondsIn as chargeFormBondsIn, drawnForm, groupBonds, modelForm, setForm
 import { ABBREVIATIONS, abbreviation, attachmentElement, findAbbreviation } from '../model/abbreviations';
 import { defaultHighlight, elementColor, genericFromTyped, isElementSymbol, isMetal, setCustomElementColors, shownSymbol } from '../model/elements';
 import type { ColorScheme } from '../io/color-schemes';
-import { Molecule, moveArrow, isPair, partsOf, reverseArrow, bracketDistance, dist, sameRing, distToSegment, type Arrow, type ArrowKind, type CurveEnd, type CurvedArrow, type Shape, type ShapeKind, TOOL_SHAPES, type Atom, type Bond, type BondColoring, type BondOrder, type Bracket, type BracketKind, type Point, type TextBox } from '../model/molecule';
+import { Molecule, moveArrow, isPair, partsOf, bracketDistance, dist, sameRing, distToSegment, type Arrow, type ArrowKind, type CurveEnd, type CurvedArrow, type Shape, type ShapeKind, type Atom, type Bond, type BondColoring, type BondOrder, type Bracket, type BracketKind, type Point, type TextBox } from '../model/molecule';
 
 /** Escapes text for an HTML attribute or element. */
 function esc(s: string): string {
@@ -57,7 +57,7 @@ import { aromaticRings, bounds, cumulatedCarbon, bracketSvg, doubleBondPlacement
 import { normalizeStyle, styleById, type DrawingStyle } from '../render/style';
 import { addArrowPoint, arrowExtent, arrowLine, arrowName, arrowPartAt, arrowHandles, bendHandle, arrowPointAt, arrowShapeSvg, fitArrowToText, removeArrowPoint } from '../render/arrows';
 import { addNumbers, renumber, structuresOf } from './numbers';
-import { SHAPE_NAMES, cornerRadius, radiusFromHandle, radiusHandle, shapeIconSvg, shapePartAt, shapeSvg } from '../render/shapes';
+import { SHAPE_NAMES, cornerRadius, radiusFromHandle, radiusHandle, shapePartAt, shapeSvg } from '../render/shapes';
 import { arrangeScheme } from './arrange';
 import { applyArrowStyle, arrowPanelHtml, bindArrowPanel, styleOf, type ArrowStyle } from './arrow-panel';
 import { alignObjects, distributeObjects, mirrorObjects, type AlignMode, type ObjectSelection } from './align';
@@ -70,6 +70,8 @@ import {
   applyBondTool,
   cycleDoubleBondPosition,
   applyStroke,
+  freezeChain,
+  type FrozenChain,
   combineDativeWedge,
   freeDirection,
   nearestAtom,
@@ -100,7 +102,7 @@ type Hover =
 
 /** A pointer gesture in progress. */
 type Gesture =
-  | { mode: 'stroke'; points: Point[] }
+  | { mode: 'stroke'; points: Point[]; times: number[]; frozen?: FrozenChain }
   | { mode: 'erase'; last: Point; changed: boolean }
   | { mode: 'drag'; atoms: number[]; brackets?: number[]; texts?: number[]; arrows?: number[]; shapes?: number[]; curves?: number[]; editText?: number; editArrow?: number; start: Point; last: Point; moved: boolean; origin?: Point }
   | { mode: 'bracket'; start: Point; end: Point }
@@ -809,18 +811,30 @@ export class Editor {
       const ar = this.newArrow(this.gesture.start, this.gesture.end, this.gesture.free);
       if (ar) over += `<g opacity="0.55">${arrowShapeSvg(ar, this.style, '#2563eb')}</g>`;
     }
+    if (this.gesture?.mode === 'stroke' && this.gesture.points.length > 1) {
+      // The pen trace is faint and fades out after a moment; the chain it makes is drawn clearly.
+      const g = this.gesture;
+      const now = performance.now();
+      const FADE = 900;
+      let i = 0;
+      while (i < g.points.length - 1 && now - g.times[i + 1] > FADE) i++;
+      const STEP = 6;
+      for (let j = i; j < g.points.length - 1; j += STEP) {
+        const piece = g.points.slice(j, Math.min(g.points.length, j + STEP + 1));
+        const age = (now - g.times[Math.min(g.times.length - 1, j + STEP)]) / FADE;
+        const op = 0.3 * Math.max(0, 1 - age);
+        if (op < 0.01 || piece.length < 2) continue;
+        over += `<polyline points="${piece.map((q) => `${q.x * bl},${q.y * bl}`).join(' ')}" fill="none" stroke="#2563eb" stroke-opacity="${op.toFixed(3)}" stroke-width="${lw * 1.4}" stroke-linecap="round" stroke-linejoin="round"/>`;
+      }
+    }
     if (this.gesture?.mode === 'stroke' && this.preview) {
       const pm = this.preview.mol;
       for (const id of this.preview.bonds) {
         const b = pm.bonds.get(id)!;
         const p = pm.atom(b.a);
         const q = pm.atom(b.b);
-        over += `<line x1="${p.x * bl}" y1="${p.y * bl}" x2="${q.x * bl}" y2="${q.y * bl}" stroke="#2563eb" stroke-opacity="0.35" stroke-width="${lw * 1.6}" stroke-linecap="round"/>`;
+        over += `<line x1="${p.x * bl}" y1="${p.y * bl}" x2="${q.x * bl}" y2="${q.y * bl}" stroke="#1d4ed8" stroke-opacity="0.9" stroke-width="${lw * 1.5}" stroke-linecap="round"/>`;
       }
-    }
-    if (this.gesture?.mode === 'stroke' && this.gesture.points.length > 1) {
-      const pts = this.gesture.points.map((p) => `${p.x * bl},${p.y * bl}`).join(' ');
-      over += `<polyline points="${pts}" fill="none" stroke="#2563eb" stroke-opacity="0.55" stroke-width="${lw * 2.2}" stroke-linecap="round" stroke-linejoin="round"/>`;
     }
     this.overlayLayer.innerHTML = over;
   }
@@ -1540,7 +1554,8 @@ export class Editor {
       if (changed) this.afterErase();
       return;
     }
-    this.gesture = { mode: 'stroke', points: [p] };
+    this.gesture = { mode: 'stroke', points: [p], times: [performance.now()] };
+    this.startStrokeFade();
   }
 
   private onPointerMove(e: PointerEvent): void {
@@ -1736,9 +1751,20 @@ export class Editor {
       this.render();
     } else {
       g.points.push(p);
+      g.times.push(performance.now());
       this.updateStrokePreview(e);
       this.renderOverlay();
     }
+  }
+
+  /** While a stroke is drawn, redraws the overlay now and then so that the pen trace fades out. */
+  private startStrokeFade(): void {
+    const tick = () => {
+      if (this.gesture?.mode !== 'stroke') return;
+      this.renderOverlay();
+      window.setTimeout(tick, 80);
+    };
+    window.setTimeout(tick, 80);
   }
 
   /**
@@ -1757,7 +1783,9 @@ export class Editor {
     }
     const copy = this.mol.clone();
     const firstNewId = copy.newId();
-    const res = applyStroke(copy, pts, this.bondTool);
+    const res = applyStroke(copy, pts, this.bondTool, g.frozen);
+    // The chain drawn so far keeps its place while the stroke goes on (all but the last two vertices).
+    g.frozen = freezeChain(this.mol, copy, res, pts, g.frozen);
     const added = copy.atoms.size - this.mol.atoms.size;
     const newBonds = [...copy.bonds.values()].filter((b) => b.id > firstNewId);
     this.preview = { mol: copy, bonds: newBonds.map((b) => b.id) };
@@ -1885,7 +1913,7 @@ export class Editor {
     const length = pts.reduce((s, q, i) => (i ? s + dist(pts[i - 1], q) : 0), 0);
     if (length < 0.3) this.click(pts[0]);
     else if (this.tool === 'draw') {
-      applyStroke(this.mol, pts, this.bondTool);
+      applyStroke(this.mol, pts, this.bondTool, g.frozen);
       this.commit();
     }
     this.renderOverlay();
@@ -2268,21 +2296,27 @@ export class Editor {
   private shapeMenu(id: number): void {
     const sh = this.mol.shapes.get(id)!;
     const FILLS: [string | undefined, string][] = [[undefined, 'None'], ['#f1f1f1', 'Grey'], ['#fff6c2', 'Yellow'], ['#e3efff', 'Blue'], ['#e5f6e5', 'Green'], ['#fde7e7', 'Red']];
+    const COLORS: [string | undefined, string][] = [[undefined, 'Black'], ['#7f7f7f', 'Grey'], ['#2563eb', 'Blue'], ['#d62728', 'Red'], ['#2ca02c', 'Green'], ['#ff7f0e', 'Orange']];
+    const used = [...new Set([...this.mol.shapes.values()].map((x) => x.color).filter((c): c is string => !!c && !COLORS.some(([k]) => k === c)))];
+    const lineStyle = sh.dotted ? 'dotted' : sh.dashed ? 'dashed' : 'solid';
+    const lineIcon = (dash: string, w = 1.4) => `<svg viewBox="0 0 28 10" width="28" height="10" aria-hidden="true"><line x1="2" y1="5" x2="26" y2="5" stroke="currentColor" stroke-width="${w}" ${dash}/></svg>`;
+    const LINES: [string, string, string][] = [
+      ['solid', 'Solid outline', lineIcon('')],
+      ['dashed', 'Dashed outline', lineIcon('stroke-dasharray="4 3"')],
+      ['dotted', 'Dotted outline', lineIcon('stroke-dasharray="0 3.2" stroke-linecap="round"', 1.6)],
+    ];
     this.menu.innerHTML = `
-      <div class="row arrow-kinds"><span>Shape</span>${TOOL_SHAPES.map((k) => `<button data-kind="${k}" class="${sh.kind === k || (k === 'rect' && sh.kind === 'roundrect') ? 'active' : ''}" title="${SHAPE_NAMES[k]}">${shapeIconSvg(k)}</button>`).join('')}</div>
       ${sh.kind === 'rect' || sh.kind === 'roundrect' ? `<div class="row"><span>Corners</span><button data-radius="0" class="${cornerRadius(sh) ? '' : 'active'}" title="Square corners">Square</button><button data-radius="${this.rectRadius || 0.3}" class="${cornerRadius(sh) ? 'active' : ''}" title="Rounded corners (the last radius set). Fine-tune with the small handle inside the top left corner">Rounded</button></div>` : ''}
-      <div class="row"><span>Outline</span><button data-dash class="${sh.dashed ? 'active' : ''}" title="Dashed outline">- - -</button></div>
+      <div class="row arrow-kinds"><span>Line</span>${LINES.map(([k, t, ic]) => `<button data-line="${k}" class="${lineStyle === k ? 'active' : ''}" title="${t}">${ic}</button>`).join('')}<button data-bold class="${sh.bold ? 'active' : ''}" title="Wide line (bold width of the style)">${lineIcon('', 3.2)}</button></div>
+      <div class="row"><span>Colour</span>${[...COLORS, ...used.map((c): [string, string] => [c, 'Colour used in this drawing'])]
+        .map(([c, n]) => `<button data-color="${c ?? ''}" class="swatch${(sh.color ?? '') === (c ?? '') ? ' active' : ''}" title="${n}" style="background:${c ?? '#000'}">&nbsp;</button>`)
+        .join('')}<label class="icon-only color-wheel" title="Other colour…" aria-label="Other colour">${COLOR_WHEEL_ICON}<input type="color" data-color-pick value="${sh.color ?? '#2563eb'}"/></label></div>
       ${sh.kind === 'line' ? '' : `<div class="row"><span>Fill</span>${FILLS.map(([c, n]) => `<button data-fill="${c ?? ''}" class="swatch${(sh.fill ?? '') === (c ?? '') ? ' active' : ''}" title="${n}" style="background:${c ?? '#fff'}">${c ? '&nbsp;' : '∅'}</button>`).join('')}</div>`}
       <div class="row"><button data-del>Delete shape</button></div>`;
-    this.menu.querySelectorAll<HTMLButtonElement>('[data-kind]').forEach((b) =>
-      b.addEventListener('click', () => {
-        sh.kind = b.dataset.kind as ShapeKind;
-        this.shapeKind = sh.kind;
-        this.cb.onArrowKind?.(this.arrowKind);
-        this.commit();
-        this.closeMenu();
-      }),
-    );
+    const done = () => {
+      this.commit();
+      this.closeMenu();
+    };
     this.menu.querySelectorAll<HTMLButtonElement>('[data-radius]').forEach((b) =>
       b.addEventListener('click', () => {
         const r = Number(b.dataset.radius);
@@ -2290,20 +2324,38 @@ export class Editor {
         if (r > 0) sh.radius = r;
         else delete sh.radius;
         this.rectRadius = r;
-        this.commit();
-        this.closeMenu();
+        done();
       }),
     );
-    this.menu.querySelector('[data-dash]')!.addEventListener('click', () => {
-      sh.dashed = !sh.dashed || undefined;
-      this.commit();
-      this.closeMenu();
+    this.menu.querySelectorAll<HTMLButtonElement>('[data-line]').forEach((b) =>
+      b.addEventListener('click', () => {
+        delete sh.dashed;
+        delete sh.dotted;
+        if (b.dataset.line === 'dashed') sh.dashed = true;
+        if (b.dataset.line === 'dotted') sh.dotted = true;
+        done();
+      }),
+    );
+    this.menu.querySelector('[data-bold]')!.addEventListener('click', () => {
+      sh.bold = !sh.bold || undefined;
+      done();
     });
+    this.menu.querySelectorAll<HTMLButtonElement>('[data-color]').forEach((b) =>
+      b.addEventListener('click', () => {
+        sh.color = b.dataset.color || undefined;
+        done();
+      }),
+    );
+    const pick = this.menu.querySelector<HTMLInputElement>('[data-color-pick]')!;
+    pick.addEventListener('input', () => {
+      sh.color = pick.value.toLowerCase();
+      this.render();
+    });
+    pick.addEventListener('change', () => this.commit());
     this.menu.querySelectorAll<HTMLButtonElement>('[data-fill]').forEach((b) =>
       b.addEventListener('click', () => {
         sh.fill = b.dataset.fill || undefined;
-        this.commit();
-        this.closeMenu();
+        done();
       }),
     );
     this.menu.querySelector('[data-del]')!.addEventListener('click', () => {
@@ -2441,19 +2493,17 @@ export class Editor {
         }
       });
     }
-    // Kind, parts and position: rebuilt after each change so the buttons show the state.
+    // Kind, parts and (equilibria only) position: rebuilt after each change to highlight the state.
     const panel = this.menu.querySelector<HTMLElement>('.arrow-panel')!;
     const showPanel = () => {
       const p = partsOf(ar);
       const pair = isPair(p);
-      const oneHead = !pair && (p.head === 'none') !== (p.tail === 'none');
       // Which way the head points on screen: the arrow's main direction.
       const horiz = Math.abs(ar.x2 - ar.x1) >= Math.abs(ar.y2 - ar.y1);
       const [neg, pos] = horiz ? ['Left', 'Right'] : ['Up', 'Down'];
-      const headAt = (p.head !== 'none' ? 1 : -1) * Math.sign(horiz ? ar.x2 - ar.x1 : ar.y2 - ar.y1);
       const posRow = pair
         ? `<div class="row eq-bias"><span title="Position of the equilibrium: the arrow towards the favoured side is drawn longer">Position</span><small>${neg.toLowerCase()}</small><input type="range" data-bias min="-0.8" max="0.8" step="0.02" value="${ar.bias ?? 0}" title="Equilibrium position: snaps to the middle (balanced); towards the head end = forward arrow longer"/><small>${pos.toLowerCase()}</small></div>`
-        : `<div class="row"><span>Position</span><button data-dir="-1" class="${oneHead && headAt < 0 ? 'active' : ''}" ${oneHead ? '' : 'disabled'} title="${oneHead ? `Head on the ${neg.toLowerCase()}` : 'No effect: the arrow has a head at both ends or none'}">◀ ${neg}</button><button data-dir="1" class="${oneHead && headAt > 0 ? 'active' : ''}" ${oneHead ? '' : 'disabled'} title="${oneHead ? `Head on the ${pos.toLowerCase()}` : 'No effect: the arrow has a head at both ends or none'}">${pos} ▶</button></div>`;
+        : '';
       panel.innerHTML = arrowPanelHtml(styleOf(ar)) + posRow;
       bindArrowPanel(
         panel,
@@ -2467,13 +2517,6 @@ export class Editor {
           this.render();
           showPanel();
         },
-      );
-      panel.querySelectorAll<HTMLButtonElement>('[data-dir]').forEach((b) =>
-        b.addEventListener('click', () => {
-          if (Number(b.dataset.dir) !== headAt) reverseArrow(ar);
-          this.render();
-          showPanel();
-        }),
       );
       const biasInput = panel.querySelector<HTMLInputElement>('[data-bias]');
       if (biasInput) {

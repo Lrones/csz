@@ -33,6 +33,19 @@ describe('shapes', () => {
     expect(shapeSvg({ id: 1, kind: 'rect', x1: 0, y1: 0, x2: 2, y2: 1, dashed: true }, style)).toContain('stroke-dasharray');
   });
 
+  it('can be dotted, wide and coloured (kept in .csz)', () => {
+    const dotted = shapeSvg({ id: 1, kind: 'line', x1: 0, y1: 0, x2: 2, y2: 0, dotted: true }, style);
+    expect(dotted).toMatch(/stroke-dasharray="0 [\d.]+"/);
+    expect(dotted).toContain('stroke-linecap="round"');
+    const wide = shapeSvg({ id: 1, kind: 'ellipse', x1: 0, y1: 0, x2: 2, y2: 1, bold: true }, style);
+    expect(Number(/stroke-width="([\d.]+)"/.exec(wide)![1])).toBeGreaterThan(style.lineWidth * 1.5);
+    const m = new Molecule();
+    const s = m.addShape('ellipse', 0, 0, 2, 1, { dotted: true, dashed: true, bold: true, color: '#D62728' });
+    const back = parseCsz(serializeCsz(m)).molecule.shapes.get(s.id)!;
+    expect(back).toMatchObject({ dotted: true, bold: true, color: '#d62728' });
+    expect(back.dashed).toBeUndefined();
+  });
+
   it('are hit at the outline, the resize corner and (when filled) inside; the eraser takes the outline only', () => {
     const r = { id: 1, kind: 'rect' as const, x1: 0, y1: 0, x2: 4, y2: 2 };
     expect(shapePartAt(r, { x: 4, y: 2 })).toBe('corner');

@@ -272,13 +272,14 @@ export interface StrokeResult {
  * - closed shape inside a ring: alternating double bonds (aromatic ring)
  * - line from a metal into a ring: η^n bond to all ring atoms
  */
-export function applyStroke(mol: Molecule, raw: Point[], tool: BondTool = 'single'): StrokeResult {
+export function applyStroke(mol: Molecule, raw: Point[], tool: BondTool = 'single', frozen?: FrozenChain): StrokeResult {
   if (raw.length === 0 || pathLength(raw) < CLICK_LENGTH) return { kind: 'click', atoms: [] };
   const start = raw[0];
   const end = raw[raw.length - 1];
   const c = corners(raw);
   const total = pathLength(raw);
   const closed = c.length >= 4 && dist(start, end) < Math.max(0.45, total * 0.12);
+  if (frozen && frozen.pts.length >= 2 && !closed) return continueFrozen(mol, raw, frozen);
 
   if (closed) {
     const pts = c.slice(0, -1);
@@ -431,6 +432,69 @@ export function applyStroke(mol: Molecule, raw: Point[], tool: BondTool = 'singl
   return { kind: c.length === 2 ? 'bond' : 'chain', atoms: touched };
 }
 
+/**
+ * The part of a chain that is already drawn while the stroke goes on: its vertices keep their
+ * places, so the chain does not shift while the pen moves (only the last two vertices follow
+ * the stroke). A later vertex can be an earlier one again (ring closure: only a bond is added).
+ */
+export interface FrozenChain {
+  /** Vertex positions (model units), in stroke order. */
+  pts: Point[];
+  /** Per vertex: an atom of the drawing (atom id), an earlier vertex (self index), or a new atom. */
+  refs: ({ atom: number } | { self: number } | null)[];
+  /** Index of the stroke point where the stroke passes the last vertex (the rest starts there). */
+  index: number;
+}
+
+/** Builds the frozen part of a chain, then turns the rest of the stroke into structure from its last vertex. */
+function continueFrozen(mol: Molecule, raw: Point[], frozen: FrozenChain): StrokeResult {
+  const atoms: Atom[] = [];
+  for (const [i, p] of frozen.pts.entries()) {
+    const r = frozen.refs[i];
+    const a = r && 'atom' in r && mol.atoms.has(r.atom) ? mol.atom(r.atom) : r && 'self' in r && atoms[r.self] ? atoms[r.self] : mol.addAtom('C', p.x, p.y);
+    if (i > 0 && a.id !== atoms[i - 1].id && !mol.bondBetween(a.id, atoms[i - 1].id)) mol.addBond(atoms[i - 1].id, a.id);
+    atoms.push(a);
+  }
+  const last = atoms[atoms.length - 1];
+  // The rest of the stroke from where it passed the last vertex (the vertex itself lies beside the
+  // stroke, on the zigzag: starting there would add that offset to the length every time).
+  const rest = raw.slice(frozen.index);
+  const ids = atoms.map((a) => a.id);
+  if (pathLength(rest) < CLICK_LENGTH) return { kind: 'chain', atoms: ids };
+  // The rest continues the zigzag from the last vertex (120° on, a vertex it meets closes a ring).
+  const dir = (a: Atom, b: Atom) => Math.atan2(b.y - a.y, b.x - a.x);
+  const k = atoms.length;
+  const prevDir = dir(atoms[k - 2], last);
+  const lastTurn = k >= 3 ? Math.sign(norm(prevDir - dir(atoms[k - 3], atoms[k - 2]))) : 0;
+  const res = trackStroke(mol, rest, last, { prevDir, lastTurn });
+  return { kind: 'chain', atoms: res.atoms[0] === last.id ? [...ids, ...res.atoms.slice(1)] : ids };
+}
+
+/**
+ * Freezes all but the last two vertices of a chain the stroke has made so far (`res` applied to
+ * `mol`, a copy of `base`). Returns the new frozen part, or the old one if it does not grow.
+ */
+export function freezeChain(base: Molecule, mol: Molecule, res: StrokeResult, stroke: Point[], old?: FrozenChain): FrozenChain | undefined {
+  if (res.kind !== 'chain') return old;
+  const keep = res.atoms.length - 2;
+  if (keep < 2 || keep <= (old?.pts.length ?? 0)) return old;
+  const ids = res.atoms.slice(0, keep);
+  const pts = ids.map((id) => ({ x: mol.atom(id).x, y: mol.atom(id).y }));
+  const refs = ids.map((id, i) => (base.atoms.has(id) ? { atom: id } : ids.indexOf(id) < i ? { self: ids.indexOf(id) } : null));
+  // Where the stroke passes the last frozen vertex: the closest stroke point after the old one.
+  const v = pts[pts.length - 1];
+  let index = old?.index ?? 0;
+  let best = Infinity;
+  for (let i = old?.index ?? 0; i < stroke.length - 1; i++) {
+    const d = dist(stroke[i], v);
+    if (d < best) {
+      best = d;
+      index = i;
+    } else if (best < 0.6 && d > best + 1) break; // passed it (a loop may come back later)
+  }
+  return { pts, refs, index };
+}
+
 const zigzagAdvance = () => Math.cos(zigHalf());
 
 /** Corner-to-corner pieces of a stroke with their advance per bond (zigzag run or drawn bond). */
@@ -460,7 +524,7 @@ function pointAt(points: Point[], s: number): Point {
  * 120° to the previous one, each step choosing the ±60° turn whose new atom stays closest to
  * the corresponding point on the stroke. Straight parts become regular zigzags, bends follow.
  */
-export function trackStroke(mol: Molecule, stroke: Point[], startAtom?: Atom): StrokeResult {
+export function trackStroke(mol: Molecule, stroke: Point[], startAtom?: Atom, cont?: { prevDir: number; lastTurn: number }): StrokeResult {
   // Light simplification removes hand jitter, which would otherwise inflate the path length.
   const raw = simplify(stroke, 0.08);
   const total = pathLength(raw);
@@ -468,7 +532,7 @@ export function trackStroke(mol: Molecule, stroke: Point[], startAtom?: Atom): S
   // only cos 30° per bond; shorter pieces between corners are bonds drawn one by one.
   const segs = segmentWeights(stroke);
   const effTotal = segs.reduce((acc, g) => acc + g.len / g.adv, 0);
-  const n = Math.max(1, Math.round(effTotal));
+  const n = cont ? Math.round(effTotal) : Math.max(1, Math.round(effTotal));
   /** Arc length on the stroke where bond k should end. */
   const arcFor = (k: number): number => {
     let e = (Math.min(k, n) * effTotal) / n;
@@ -483,8 +547,9 @@ export function trackStroke(mol: Molecule, stroke: Point[], startAtom?: Atom): S
   };
   let prev = startAtom ?? mol.addAtom('C', raw[0].x, raw[0].y);
   const touched = [prev.id];
-  let prevDir: number | null = null;
-  let lastTurn = 0;
+  // Continuing a chain: keep turning ±60° from its last bond, alternating.
+  let prevDir: number | null = cont?.prevDir ?? null;
+  let lastTurn = cont?.lastTurn ?? 0;
   for (let k = 1; k <= n; k++) {
     const target = pointAt(raw, arcFor(k));
     // Look one step further ahead for the first bond so that the zigzag starts on the right side.

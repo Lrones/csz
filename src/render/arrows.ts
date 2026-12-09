@@ -83,6 +83,12 @@ export function arrowBeziers(a: Arrow): Cubic[] {
     const [p0, p3] = P;
     return [{ p0, c1: { x: p0.x + (p3.x - p0.x) / 3, y: p0.y + (p3.y - p0.y) / 3 }, c2: { x: p0.x + ((p3.x - p0.x) * 2) / 3, y: p0.y + ((p3.y - p0.y) * 2) / 3 }, p3 }];
   }
+  // One through point without a tangent handle: a circular arc through the three points, so
+  // the arrow bends evenly from end to end (no kink at the ends).
+  if (P.length === 3 && (a.via![0].hx === undefined || a.via![0].hy === undefined)) {
+    const arc = arcBeziers(P[0], P[1], P[2]);
+    if (arc) return arc;
+  }
   // Outgoing handle of every point: the point's own, or a third of the Catmull-Rom tangent.
   const handle = (i: number): Point => {
     const v = i > 0 && i < P.length - 1 ? a.via![i - 1] : undefined;
@@ -98,6 +104,53 @@ export function arrowBeziers(a: Arrow): Cubic[] {
     const h1 = handle(i + 1);
     out.push({ p0: P[i], c1: { x: P[i].x + h0.x, y: P[i].y + h0.y }, c2: { x: P[i + 1].x - h1.x, y: P[i + 1].y - h1.y }, p3: P[i + 1] });
   }
+  return out;
+}
+
+/** The circular arc from p0 through m to p3 as two cubic Béziers (split at m), or null if straight. */
+function arcBeziers(p0: Point, m: Point, p3: Point): Cubic[] | null {
+  const d = 2 * (p0.x * (m.y - p3.y) + m.x * (p3.y - p0.y) + p3.x * (p0.y - m.y));
+  const span = Math.hypot(p3.x - p0.x, p3.y - p0.y);
+  if (Math.abs(d) < 1e-6 * Math.max(1, span * span)) return null;
+  const sq = (q: Point) => q.x * q.x + q.y * q.y;
+  const c = {
+    x: (sq(p0) * (m.y - p3.y) + sq(m) * (p3.y - p0.y) + sq(p3) * (p0.y - m.y)) / d,
+    y: (sq(p0) * (p3.x - m.x) + sq(m) * (p0.x - p3.x) + sq(p3) * (m.x - p0.x)) / d,
+  };
+  const r = Math.hypot(p0.x - c.x, p0.y - c.y);
+  // Direction of travel: the sign of the turn from p0 over m to p3.
+  const dir = Math.sign((m.x - p0.x) * (p3.y - m.y) - (m.y - p0.y) * (p3.x - m.x)) || 1;
+  const ang = (q: Point) => Math.atan2(q.y - c.y, q.x - c.x);
+  const sweep = (from: number, to: number) => {
+    let s = (to - from) * dir;
+    while (s < 0) s += 2 * Math.PI;
+    while (s >= 2 * Math.PI) s -= 2 * Math.PI;
+    return s * dir;
+  };
+  const piece = (a0: number, a1: number): Cubic[] => {
+    const sw = sweep(a0, a1);
+    // Arcs over 90° are split so the cubic stays close to the circle.
+    const n = Math.max(1, Math.ceil(Math.abs(sw) / (Math.PI / 2)));
+    const out: Cubic[] = [];
+    for (let i = 0; i < n; i++) {
+      const t0 = a0 + (sw * i) / n;
+      const t1 = a0 + (sw * (i + 1)) / n;
+      const k = (4 / 3) * Math.tan((t1 - t0) / 4) * r;
+      const q0 = { x: c.x + r * Math.cos(t0), y: c.y + r * Math.sin(t0) };
+      const q3 = { x: c.x + r * Math.cos(t1), y: c.y + r * Math.sin(t1) };
+      out.push({
+        p0: q0,
+        c1: { x: q0.x - k * Math.sin(t0), y: q0.y + k * Math.cos(t0) },
+        c2: { x: q3.x + k * Math.sin(t1), y: q3.y - k * Math.cos(t1) },
+        p3: q3,
+      });
+    }
+    return out;
+  };
+  const out = [...piece(ang(p0), ang(m)), ...piece(ang(m), ang(p3))];
+  // Exact end points (no rounding drift).
+  out[0].p0 = p0;
+  out[out.length - 1].p3 = p3;
   return out;
 }
 

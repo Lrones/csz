@@ -1121,10 +1121,26 @@ function crossingGaps(ctx: Ctx): Map<number, { p: Point; q: Point; width: number
     const h = (side * s.bondSpacing * s.bondLength) / 2;
     return { x: (-(sg[1].y - sg[0].y) / l) * h, y: ((sg[1].x - sg[0].x) / l) * h };
   };
+  // Atoms drawn (almost) on top of each other count as one corner: bonds meeting there do not
+  // cross (two rings drawn over each other, a vertex of one on a vertex of the other).
+  const nearR = 0.25 * s.bondLength;
+  const nearCache = new Map<string, boolean>();
+  const near = (x: number, y: number): boolean => {
+    if (x === y) return true;
+    const key = x < y ? `${x},${y}` : `${y},${x}`;
+    let v = nearCache.get(key);
+    if (v === undefined) {
+      const [px, py] = [ctx.pos(mol.atom(x)), ctx.pos(mol.atom(y))];
+      v = !ctx.boxes.get(x) && !ctx.boxes.get(y) && Math.hypot(px.x - py.x, px.y - py.y) < nearR;
+      nearCache.set(key, v);
+    }
+    return v;
+  };
+  const meet = (b1: Bond, b2: Bond) => near(b1.a, b2.a) || near(b1.a, b2.b) || near(b1.b, b2.a) || near(b1.b, b2.b);
   for (let i = 0; i < bonds.length; i++) {
     for (let j = i + 1; j < bonds.length; j++) {
       const [bi, bj] = [bonds[i], bonds[j]];
-      if (bi.a === bj.a || bi.a === bj.b || bi.b === bj.a || bi.b === bj.b) continue;
+      if (meet(bi, bj)) continue;
       const [p, p2] = seg[i];
       const [q, q2] = seg[j];
       const r = { x: p2.x - p.x, y: p2.y - p.y };
@@ -1168,7 +1184,7 @@ function crossingGaps(ctx: Ctx): Map<number, { p: Point; q: Point; width: number
     const e = { x: (pb.x - pa.x) / lu, y: (pb.y - pa.y) / lu };
     const gap = width(up) + 2 * crossClearance(s);
     for (const at of mol.atoms.values()) {
-      if (at.id === up.a || at.id === up.b || ctx.boxes.get(at.id)) continue;
+      if (near(at.id, up.a) || near(at.id, up.b) || ctx.boxes.get(at.id)) continue;
       const q = ctx.pos(at);
       const along = (q.x - pa.x) * e.x + (q.y - pa.y) * e.y;
       if (along <= 0.05 * lu || along >= 0.95 * lu) continue;
@@ -1176,7 +1192,7 @@ function crossingGaps(ctx: Ctx): Map<number, { p: Point; q: Point; width: number
       if (off >= gap / 2) continue;
       const X = { x: pa.x + e.x * along, y: pa.y + e.y * along };
       for (const lb of mol.bondsOf(at.id)) {
-        if (lb.a === up.a || lb.a === up.b || lb.b === up.a || lb.b === up.b) continue;
+        if (meet(lb, up)) continue;
         if (crossRank(lb) > crossRank(up)) continue;
         const o = ctx.pos(mol.atom(lb.a === at.id ? lb.b : lb.a));
         const lo = Math.hypot(o.x - q.x, o.y - q.y) || 1;

@@ -349,6 +349,10 @@ export interface Shape {
   y2: number;
   /** Dashed outline. */
   dashed?: boolean;
+  /** Dotted outline (round dots; wins over dashed). */
+  dotted?: boolean;
+  /** Wide outline (the style's bold width instead of the line width). */
+  bold?: boolean;
   /** Fill colour (#rrggbb) behind the drawing; unset = no fill. */
   fill?: string;
   /** Outline colour (#rrggbb); unset = black. */

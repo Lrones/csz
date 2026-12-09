@@ -1,4 +1,4 @@
-import { components, relieveCrowding } from '../model/layout';
+import { relieveCrowding } from '../model/layout';
 import { hapticRing, isPerspective, setPerspective } from '../model/perspective';
 import { applyCollapse, expandLabel, planCollapse } from '../chem/collapse';
 import { analyse, cleanStructure, isRDKitLoaded, loadRDKit } from '../chem/rdkit';
@@ -7,9 +7,9 @@ import { alignBond, snapToBondGrid, swingOnBondGrid } from './nudge';
 import { chargeKind, formula, formulaMarkup, implicitHydrogens, valenceMessage, valenceProblems } from '../model/chemistry';
 import { bondsIn as chargeFormBondsIn, drawnForm, groupBonds, modelForm, setForm, type ChargeForm } from '../model/charge-form';
 import { ABBREVIATIONS, abbreviation, attachmentElement, findAbbreviation } from '../model/abbreviations';
-import { defaultHighlight, elementColor, isElementSymbol, isMetal, setCustomElementColors } from '../model/elements';
+import { defaultHighlight, elementColor, genericFromTyped, isElementSymbol, isMetal, setCustomElementColors, shownSymbol } from '../model/elements';
 import type { ColorScheme } from '../io/color-schemes';
-import { Molecule, bracketDistance, dist, sameRing, distToSegment, ARROW_KINDS, type Arrow, type ArrowKind, type CurveEnd, type CurvedArrow, type Shape, type ShapeKind, SHAPE_KINDS, type Atom, type Bond, type BondColoring, type BondOrder, type Bracket, type BracketKind, type Point, type TextBox } from '../model/molecule';
+import { Molecule, moveArrow, bracketDistance, dist, sameRing, distToSegment, ARROW_KINDS, type Arrow, type ArrowKind, type CurveEnd, type CurvedArrow, type Shape, type ShapeKind, TOOL_SHAPES, type Atom, type Bond, type BondColoring, type BondOrder, type Bracket, type BracketKind, type Point, type TextBox } from '../model/molecule';
 
 /** Escapes text for an HTML attribute or element. */
 function esc(s: string): string {
@@ -55,10 +55,11 @@ function coloringButtons(current: BondColoring, col: string, el: string): string
 import { PART_ANGLE, hydrogenPosition, labelPartPositions, type LabelPart } from '../render/render';
 import { aromaticRings, bounds, cumulatedCarbon, bracketSvg, doubleBondPlacement, hasLabel, labelExtents, partialPosition, renderBody, ringCircleOverride, textBoxExtent } from '../render/render';
 import { normalizeStyle, styleById, type DrawingStyle } from '../render/style';
-import { ARROW_NAMES, arrowExtent, arrowIconSvg, arrowPartAt, arrowShapeSvg, fitArrowToText } from '../render/arrows';
-import { addNumbers, renumber } from './numbers';
-import { SHAPE_NAMES, shapeIconSvg, shapePartAt, shapeSvg } from '../render/shapes';
+import { ARROW_NAMES, addArrowPoint, arrowExtent, arrowLine, arrowIconSvg, arrowPartAt, arrowHandles, arrowPointAt, arrowShapeSvg, fitArrowToText, removeArrowPoint } from '../render/arrows';
+import { addNumbers, renumber, structuresOf } from './numbers';
+import { SHAPE_NAMES, cornerRadius, radiusFromHandle, radiusHandle, shapeIconSvg, shapePartAt, shapeSvg } from '../render/shapes';
 import { arrangeScheme } from './arrange';
+import { alignObjects, distributeObjects, mirrorObjects, type AlignMode, type ObjectSelection } from './align';
 import { bendThrough, bezierAt, curveGeometry, curveIconSvg, curvePartAt, curveSvg } from '../render/curves';
 import { makeDraggable } from './draggable';
 import { eraseAlong, eraseAt, removeBondTidy } from './erase';
@@ -85,16 +86,39 @@ type Hover =
   | { type: 'bracket'; id: number }
   | { type: 'text'; id: number }
   /** A scheme arrow: its tail or head end (drag to change length and direction) or its body. */
-  | { type: 'arrow'; id: number; part: 'tail' | 'head' | 'body' }
+  | { type: 'arrow'; id: number; part: 'tail' | 'head' | 'body' | 'point' | 'handle'; index?: number }
   /** A curved (electron-pushing) arrow: drag an end to another atom or bond, the body to bend it. */
   | { type: 'curve'; id: number; part: 'tail' | 'head' | 'body' }
   /** A shape: its corner (resize), the start of a line, or its outline (move). */
-  | { type: 'shape'; id: number; part: 'corner' | 'start' | 'body' }
+  | { type: 'shape'; id: number; part: 'corner' | 'start' | 'radius' | 'body' }
   /** The partial charge (δ+, δ−) of atom `id`. */
   | { type: 'partial'; id: number }
   /** The H written in the label of atom `id`; it can be dragged to another side of the symbol. */
   | { type: 'part'; id: number; part: LabelPart }
   | null;
+
+/** A pointer gesture in progress. */
+type Gesture =
+  | { mode: 'stroke'; points: Point[] }
+  | { mode: 'erase'; last: Point; changed: boolean }
+  | { mode: 'drag'; atoms: number[]; brackets?: number[]; texts?: number[]; arrows?: number[]; shapes?: number[]; curves?: number[]; editText?: number; editArrow?: number; start: Point; last: Point; moved: boolean; origin?: Point }
+  | { mode: 'bracket'; start: Point; end: Point }
+  | { mode: 'arrow'; start: Point; end: Point; free: boolean }
+  | { mode: 'arrowEnd'; id: number; end: 'tail' | 'head'; moved: boolean }
+  /** A through point of a scheme arrow (or, with alt, its tangent handle) is dragged; with the
+   *  arrow tool a drag of the body first adds the point (index undefined until it moves). */
+  | { mode: 'arrowPoint'; id: number; index?: number; handle: boolean; start: Point; moved: boolean; client: Point }
+  | { mode: 'curve'; from: CurveEnd; start: Point; end: Point }
+  | { mode: 'shape'; start: Point; end: Point; square: boolean }
+  | { mode: 'shapeEnd'; id: number; end: 'corner' | 'start' | 'radius'; moved: boolean }
+  | { mode: 'curveBend'; id: number; moved: boolean }
+  | { mode: 'curveEnd'; id: number; end: 'tail' | 'head'; orig: CurveEnd; moved: boolean }
+  | { mode: 'partial'; id: number; moved: boolean }
+  | { mode: 'part'; id: number; part: LabelPart; moved: boolean }
+  | { mode: 'pan'; last: { x: number; y: number } }
+  | { mode: 'select'; points: Point[]; add: boolean }
+  | { mode: 'rotate'; pivot: Point; orig: Map<number, Point>; angle: number; fine: number }
+  | { mode: 'pinch'; anchor: Point; dist0: number; s0: number };
 
 export interface ViewSettings {
   style: string;
@@ -172,9 +196,9 @@ export class Editor {
   curveKind: CurvedArrow['kind'] = 'pair';
   /** Kind of new shapes. */
   shapeKind: ShapeKind = 'rect';
+  /** Corner radius of new rectangles: the last one set with a radius handle or menu (model units). */
+  rectRadius = 0;
   template: Template = { kind: 'bond' };
-  /** Atoms present at the last commit: newer ones were just drawn (see commit). */
-  private knownAtoms = new Set<number>();
   settings: ViewSettings = {
     style: 'acs',
     colors: 'jmol',
@@ -200,25 +224,7 @@ export class Editor {
   private view = { ox: -6, oy: -5, s: PX_PER_BOND };
   /** Bond length the view scale was set for: a new bond length rescales the view, so text keeps its size on screen. */
   private viewBl = 0;
-  private gesture:
-    | { mode: 'stroke'; points: Point[] }
-    | { mode: 'erase'; last: Point; changed: boolean }
-    | { mode: 'drag'; atoms: number[]; brackets?: number[]; texts?: number[]; arrows?: number[]; shapes?: number[]; editText?: number; editArrow?: number; start: Point; last: Point; moved: boolean; origin?: Point }
-    | { mode: 'bracket'; start: Point; end: Point }
-    | { mode: 'arrow'; start: Point; end: Point; free: boolean }
-    | { mode: 'arrowEnd'; id: number; end: 'tail' | 'head'; moved: boolean }
-    | { mode: 'curve'; from: CurveEnd; start: Point; end: Point }
-    | { mode: 'shape'; start: Point; end: Point; square: boolean }
-    | { mode: 'shapeEnd'; id: number; end: 'corner' | 'start'; moved: boolean }
-    | { mode: 'curveBend'; id: number; moved: boolean }
-    | { mode: 'curveEnd'; id: number; end: 'tail' | 'head'; orig: CurveEnd; moved: boolean }
-    | { mode: 'partial'; id: number; moved: boolean }
-    | { mode: 'part'; id: number; part: LabelPart; moved: boolean }
-    | { mode: 'pan'; last: { x: number; y: number } }
-    | { mode: 'select'; points: Point[]; add: boolean }
-    | { mode: 'rotate'; pivot: Point; orig: Map<number, Point>; angle: number; fine: number }
-    | { mode: 'pinch'; anchor: Point; dist0: number; s0: number }
-    | null = null;
+  private gesture: Gesture | null = null;
   /** Touch points currently on the canvas (screen coordinates), for two-finger pan and zoom. */
   private touches = new Map<number, { x: number; y: number }>();
   /** Press and hold on the selection: after ROTATE_HOLD_MS without moving, rotation starts. */
@@ -233,6 +239,8 @@ export class Editor {
   arrowSelection = new Set<number>();
   /** Selected shapes. */
   shapeSelection = new Set<number>();
+  /** Selected curved (electron) arrows: deleted with the selection; their free ends move with it. */
+  curveSelection = new Set<number>();
   /** Called when the context menu closes (a text box being edited is committed then). */
   private onMenuClose: (() => void) | null = null;
   /** Last press with the select/lasso tool, to recognise a double click or double tap. */
@@ -309,7 +317,7 @@ export class Editor {
 
   setMolecule(mol: Molecule, fit = true): void {
     this.mol = mol;
-    this.commit(false);
+    this.commit();
     if (fit) this.fit();
   }
 
@@ -341,7 +349,7 @@ export class Editor {
     }
     for (const b of other.bonds.values()) this.mol.addBond(map.get(b.a)!, map.get(b.b)!, b.order, { kind: b.kind, stereo: b.stereo });
     for (const h of other.haptics.values()) this.mol.addHaptic(map.get(h.metal)!, h.atoms.map((x) => map.get(x)!));
-    this.commit(false);
+    this.commit();
     this.fit();
   }
 
@@ -357,12 +365,12 @@ export class Editor {
    * clipboard. It stays in this page; nothing goes to the system clipboard.
    */
   copy(): boolean {
-    const any = this.selection.size || this.textSelection.size || this.arrowSelection.size || this.shapeSelection.size;
+    const any = this.anySelected();
     const ids = any ? [...this.selection].filter((id) => this.mol.atoms.has(id)) : [...this.mol.atoms.keys()];
     const part = this.mol.subset(ids);
     // Text boxes and arrows go along: the selected ones, or all of them when nothing is selected.
     for (const t of this.mol.texts.values()) if (!any || this.textSelection.has(t.id)) part.texts.set(t.id, { ...t });
-    for (const a of this.mol.arrows.values()) if (!any || this.arrowSelection.has(a.id)) part.arrows.set(a.id, { ...a });
+    for (const a of this.mol.arrows.values()) if (!any || this.arrowSelection.has(a.id)) part.arrows.set(a.id, { ...a, ...(a.via ? { via: a.via.map((v) => ({ ...v })) } : {}) });
     for (const sh of this.mol.shapes.values()) if (!any || this.shapeSelection.has(sh.id)) part.shapes.set(sh.id, { ...sh });
     if (!ids.length && !part.texts.size && !part.arrows.size && !part.shapes.size) return false;
     clipboard = { csz: serializeCsz(part), pastes: 0 };
@@ -379,19 +387,17 @@ export class Editor {
   }
 
   cut(): boolean {
-    const any = this.selection.size || this.textSelection.size || this.arrowSelection.size || this.shapeSelection.size;
+    const any = this.anySelected();
     if (!this.copy()) return false;
     const ids = any ? [...this.selection] : [...this.mol.atoms.keys()];
     for (const id of ids) if (this.mol.atoms.has(id)) this.mol.removeAtom(id);
     for (const id of any ? this.textSelection : [...this.mol.texts.keys()]) this.mol.texts.delete(id);
     for (const id of any ? this.arrowSelection : [...this.mol.arrows.keys()]) this.mol.arrows.delete(id);
     for (const id of any ? this.shapeSelection : [...this.mol.shapes.keys()]) this.mol.shapes.delete(id);
-    this.shapeSelection.clear();
-    this.selection.clear();
-    this.textSelection.clear();
-    this.arrowSelection.clear();
+    for (const id of any ? this.curveSelection : [...this.mol.curves.keys()]) this.mol.curves.delete(id);
+    this.clearSelections();
     this.hover = null;
-    this.commit(false);
+    this.commit();
     return true;
   }
 
@@ -419,12 +425,14 @@ export class Editor {
     }
     const [texts0, arrows0, shapes0] = [new Set(this.mol.texts.keys()), new Set(this.mol.arrows.keys()), new Set(this.mol.shapes.keys())];
     const ids = this.mol.merge(part, dx, dy);
+    // Templates are generated structures: crowded groups get room (branches mirrored first).
+    relieveCrowding(this.mol, ids, undefined, 30, true);
     this.selection = new Set(ids);
     this.textSelection = new Set([...this.mol.texts.keys()].filter((id) => !texts0.has(id)));
     this.arrowSelection = new Set([...this.mol.arrows.keys()].filter((id) => !arrows0.has(id)));
     this.shapeSelection = new Set([...this.mol.shapes.keys()].filter((id) => !shapes0.has(id)));
     this.hover = null;
-    this.commit(false);
+    this.commit();
     this.cb.onStatus?.(`Pasted ${ids.length} atom${ids.length === 1 ? '' : 's'} · drag to move`);
     return true;
   }
@@ -449,9 +457,11 @@ export class Editor {
       dy = -(Math.min(...ys) + Math.max(...ys)) / 2;
     }
     const ids = this.mol.merge(part, dx, dy);
+    // Templates are generated structures: crowded groups get room (branches mirrored first).
+    relieveCrowding(this.mol, ids, undefined, 30, true);
     this.selection = new Set(ids);
     this.hover = null;
-    this.commit(false);
+    this.commit();
     this.fit();
   }
 
@@ -522,19 +532,10 @@ export class Editor {
   }
 
   /**
-   * Records the drawing as a step of the history and redraws. `relieve`: atoms added since the
-   * last step (a ring or bond drawn by hand) get room where they crowd their neighbours
-   * (relieveCrowding); off for pasted, inserted and loaded drawings, which keep their layout.
+   * Records the drawing as a step of the history and redraws. Hand drawing keeps its geometry
+   * (no automatic relief of crowding there; that runs for Clean, SMILES and templates).
    */
-  commit(relieve = true): void {
-    if (relieve) {
-      const fresh = [...this.mol.atoms.keys()].filter((id) => !this.knownAtoms.has(id));
-      if (fresh.length && fresh.length < this.mol.atoms.size) {
-        const isFresh = new Set(fresh);
-        for (const part of components(this.mol, this.mol.atoms.keys())) if (part.some((id) => isFresh.has(id))) relieveCrowding(this.mol, part);
-      }
-    }
-    this.knownAtoms = new Set(this.mol.atoms.keys());
+  commit(): void {
     renumber(this.mol, this.style); // compound numbers stay consecutive in reading order
     const snap = serializeCsz(this.mol);
     if (snap !== this.history[this.historyIndex]) {
@@ -571,7 +572,6 @@ export class Editor {
   }
 
   private afterHistory(): void {
-    this.knownAtoms = new Set(this.mol.atoms.keys());
     this.hover = null;
     this.atomCip.clear();
     this.bondCip.clear();
@@ -685,10 +685,13 @@ export class Editor {
     } else if (h?.type === 'shape' && this.mol.shapes.has(h.id)) {
       const sh = this.mol.shapes.get(h.id)!;
       marksOver += `<g opacity="0.45" stroke-width="2">${shapeSvg({ ...sh, dashed: false }, { ...this.style, lineWidth: this.style.lineWidth * 3 }, '#60a5fa')}</g>`;
-      if (h.part !== 'body') {
+      if (h.part === 'corner' || h.part === 'start') {
         const [x, y] = h.part === 'corner' ? [sh.x2, sh.y2] : [sh.x1, sh.y1];
         marksOver += `<circle cx="${x * bl}" cy="${y * bl}" r="${0.12 * bl}" fill="#2563eb" fill-opacity="0.35"/>`;
       }
+      // The corner radius handle of a rectangle.
+      const rh = radiusHandle(sh);
+      if (rh) marksOver += `<circle cx="${rh.x * bl}" cy="${rh.y * bl}" r="${(h.part === 'radius' ? 0.07 : 0.05) * bl}" fill="#fff" stroke="#2563eb" stroke-width="0.9"/>`;
     } else if (h?.type === 'curve' && this.mol.curves.has(h.id)) {
       const g = curveGeometry(this.mol, this.mol.curves.get(h.id)!);
       if (g) {
@@ -706,10 +709,11 @@ export class Editor {
       const ar = this.mol.arrows.get(h.id)!;
       under = this.arrowMark(ar, '#dbe6fe');
       // The end under the pointer, which a drag moves.
-      if (h.part !== 'body') {
+      if (h.part === 'head' || h.part === 'tail') {
         const [x, y] = h.part === 'head' ? [ar.x2, ar.y2] : [ar.x1, ar.y1];
         marksOver += `<circle cx="${x * bl}" cy="${y * bl}" r="${0.14 * bl}" fill="#2563eb" fill-opacity="0.3"/>`;
       }
+      marksOver += this.arrowPointMarks(ar, h.part === 'point' || h.part === 'handle' ? h.index : undefined);
     } else if (h?.type === 'part' && this.mol.atoms.has(h.id)) {
       const a = this.mol.atom(h.id);
       const q = labelPartPositions(this.mol, a, this.style).find((x) => x.part === h.part);
@@ -732,7 +736,17 @@ export class Editor {
     for (const id of [...this.textSelection]) if (!this.mol.texts.has(id)) this.textSelection.delete(id);
     for (const id of this.textSelection) under = this.textRect(this.mol.texts.get(id)!, '#bfdbfe') + under;
     for (const id of [...this.arrowSelection]) if (!this.mol.arrows.has(id)) this.arrowSelection.delete(id);
-    for (const id of this.arrowSelection) under = this.arrowMark(this.mol.arrows.get(id)!, '#bfdbfe') + under;
+    for (const id of this.arrowSelection) {
+      under = this.arrowMark(this.mol.arrows.get(id)!, '#bfdbfe') + under;
+      if (!(h?.type === 'arrow' && h.id === id)) marksOver += this.arrowPointMarks(this.mol.arrows.get(id)!);
+    }
+    for (const id of [...this.curveSelection]) if (!this.mol.curves.has(id)) this.curveSelection.delete(id);
+    for (const id of this.curveSelection) {
+      const g = curveGeometry(this.mol, this.mol.curves.get(id)!);
+      if (!g) continue;
+      const P = (q: Point) => `${q.x * bl} ${q.y * bl}`;
+      under = `<path d="M${P(g.p0)}C${P(g.c1)} ${P(g.c2)} ${P(g.p3)}" fill="none" stroke="#bfdbfe" stroke-width="${0.22 * bl}" stroke-linecap="round"/>` + under;
+    }
     for (const id of [...this.shapeSelection]) if (!this.mol.shapes.has(id)) this.shapeSelection.delete(id);
     for (const id of this.shapeSelection)
       under += `<g opacity="0.8">${shapeSvg({ ...this.mol.shapes.get(id)!, dashed: false, fill: undefined }, { ...this.style, lineWidth: 0.2 * bl }, '#bfdbfe')}</g>`;
@@ -929,6 +943,8 @@ export class Editor {
     const t = this.textAt(p);
     if (t) return { type: 'text', id: t.id };
     for (const ar of [...this.mol.arrows.values()].reverse()) {
+      const pt = arrowPointAt(ar, p, 0.14);
+      if (pt) return { type: 'arrow', id: ar.id, part: pt.handle ? 'handle' : 'point', index: pt.index };
       const part = arrowPartAt(ar, p, this.style);
       if (part) return { type: 'arrow', id: ar.id, part };
     }
@@ -994,10 +1010,15 @@ export class Editor {
    * arrows and "+" signs of a row on one centre line with even gaps.
    */
   arrange(): void {
-    const any = this.selection.size || this.arrowSelection.size || this.textSelection.size;
+    const atoms = [...this.selection].filter((id) => this.mol.atoms.has(id));
+    // Selected atoms that are only part of their structure are reference atoms: that part goes
+    // on the row's centre line. With nothing else selected the whole drawing is arranged.
+    const ref = new Set(atoms);
+    const whole = structuresOf(this.mol, atoms).some((comp) => comp.every((id) => ref.has(id)));
+    const any = whole || this.arrowSelection.size || this.textSelection.size;
     const rows = any
-      ? arrangeScheme(this.mol, this.style, [...this.selection].filter((id) => this.mol.atoms.has(id)), this.arrowSelection, this.textSelection)
-      : arrangeScheme(this.mol, this.style);
+      ? arrangeScheme(this.mol, this.style, atoms, this.arrowSelection, this.textSelection, ref)
+      : arrangeScheme(this.mol, this.style, null, null, null, ref);
     if (!rows) {
       this.cb.onStatus?.('Nothing to arrange · a row needs at least two parts (structures, arrows, + signs)');
       return;
@@ -1006,12 +1027,75 @@ export class Editor {
     this.cb.onStatus?.(`Scheme arranged (${rows} row${rows === 1 ? '' : 's'}) · Ctrl+Z undoes it`);
   }
 
+  private objectSelection(): ObjectSelection {
+    return {
+      atoms: [...this.selection].filter((id) => this.mol.atoms.has(id)),
+      arrows: this.arrowSelection,
+      texts: this.textSelection,
+      shapes: this.shapeSelection,
+      curves: this.curveSelection,
+    };
+  }
+
+  /** Aligns the selected objects (structures, arrows, texts, shapes) on a common edge or middle. */
+  align(mode: AlignMode): void {
+    const n = alignObjects(this.mol, this.style, this.objectSelection(), mode);
+    if (!n) {
+      this.cb.onStatus?.('Align: select at least two objects (structures, arrows, texts, shapes); selected atoms of a structure are its reference');
+      return;
+    }
+    this.commit();
+    this.cb.onStatus?.(`${n} objects aligned · Ctrl+Z undoes it`);
+  }
+
+  /** Spaces three or more selected objects evenly, horizontally or vertically. */
+  distribute(axis: 'x' | 'y'): void {
+    const n = distributeObjects(this.mol, this.style, this.objectSelection(), axis);
+    if (!n) {
+      this.cb.onStatus?.('Distribute: select at least three objects');
+      return;
+    }
+    this.commit();
+    this.cb.onStatus?.(`${n} objects spaced evenly · Ctrl+Z undoes it`);
+  }
+
+  /** Mirrors the selection (whole structures) or the whole drawing: a true mirror image. */
+  mirror(axis: 'x' | 'y'): void {
+    const any = this.anySelected();
+    const stereo = [...this.mol.bonds.values()].some((b) => b.stereo === 'wedge' || b.stereo === 'hash');
+    if (!mirrorObjects(this.mol, this.style, any ? this.objectSelection() : null, axis)) return;
+    this.commit();
+    this.cb.onStatus?.(
+      `Mirrored ${axis === 'x' ? 'left ↔ right' : 'top ↔ bottom'}${stereo ? ' · mirror image: stereocentres (R/S) and front/back are inverted' : ''} · Ctrl+Z undoes it`,
+    );
+  }
+
   /** Background mark of an arrow and its conditions (hover, selection) in the overlay. */
   private arrowMark(ar: Arrow, fill: string): string {
     const bl = this.style.bondLength;
     const e = arrowExtent(ar, this.style);
     const pad = 0.08 * bl;
     return `<rect x="${e.x1 - pad}" y="${e.y1 - pad}" width="${e.x2 - e.x1 + 2 * pad}" height="${e.y2 - e.y1 + 2 * pad}" rx="${0.08 * bl}" fill="${fill}"/>`;
+  }
+
+  /** Through points of a bent arrow, and the tangent handle of the active one (or of points with own handles). */
+  private arrowPointMarks(ar: Arrow, active?: number): string {
+    if (!ar.via?.length) return '';
+    const bl = this.style.bondLength;
+    const hs = arrowHandles(ar);
+    let out = '';
+    for (const [i, v] of ar.via.entries()) {
+      const own = v.hx !== undefined && v.hy !== undefined;
+      if (own || i === active) {
+        const q = hs[i];
+        const back = { x: 2 * v.x - q.x, y: 2 * v.y - q.y };
+        out += `<path d="M${back.x * bl} ${back.y * bl}L${q.x * bl} ${q.y * bl}" stroke="#2563eb" stroke-opacity="0.5" stroke-width="0.6"/>`;
+        out += `<circle cx="${q.x * bl}" cy="${q.y * bl}" r="${0.05 * bl}" fill="${own ? '#2563eb' : '#fff'}" stroke="#2563eb" stroke-width="0.6"/>`;
+      }
+      const r = (i === active ? 0.08 : 0.06) * bl;
+      out += `<rect x="${v.x * bl - r}" y="${v.y * bl - r}" width="${2 * r}" height="${2 * r}" fill="#fff" stroke="#2563eb" stroke-width="0.8"/>`;
+    }
+    return out;
   }
 
   /**
@@ -1040,7 +1124,7 @@ export class Editor {
       const ar = this.newArrow(a, b);
       if (ar) [x2, y2] = [ar.x2, ar.y2];
     }
-    return { id: 0, kind: this.shapeKind, x1: a.x, y1: a.y, x2, y2 };
+    return { id: 0, kind: this.shapeKind, x1: a.x, y1: a.y, x2, y2, ...(this.shapeKind === 'rect' && this.rectRadius > 0 ? { radius: this.rectRadius } : {}) };
   }
 
   /**
@@ -1085,7 +1169,7 @@ export class Editor {
     const same =
       h?.type === this.hover?.type &&
       h?.id === this.hover?.id &&
-      (h?.type !== 'arrow' || (this.hover?.type === 'arrow' && h.part === this.hover.part)) &&
+      (h?.type !== 'arrow' || (this.hover?.type === 'arrow' && h.part === this.hover.part && h.index === this.hover.index)) &&
       (h?.type !== 'curve' || (this.hover?.type === 'curve' && h.part === this.hover.part));
     if (same) return;
     this.hover = h;
@@ -1107,13 +1191,14 @@ export class Editor {
       const a = this.mol.atom(h.id);
       if (a.abbr) return `Group ${a.abbr} · type a symbol or abbreviation, right-click for more`;
       const hc = implicitHydrogens(this.mol, a);
-      return `Atom ${a.isotope ?? ''}${a.el}${hc ? `H${hc > 1 ? hc : ''}` : ''}${a.charge ? ` (charge ${a.charge > 0 ? '+' : ''}${a.charge})` : ''} · type a symbol or group (OMe, Ph...), +/− for charge, right-click for more`;
+      return `Atom ${a.isotope ?? ''}${shownSymbol(a.el)}${hc ? `H${hc > 1 ? hc : ''}` : ''}${a.charge ? ` (charge ${a.charge > 0 ? '+' : ''}${a.charge})` : ''} · type a symbol or group (OMe, Ph...), +/− for charge, right-click for more`;
     }
     if (h.type === 'bond') return 'Bond · 1/2/3 order, W wedge, H hash, B bold, D dative (D + W/H: dative wedge), - dashed, . dotted, F flip, Del delete';
     if (h.type === 'bracket') return 'Brackets · drag to move, right-click for charge or n, Del delete';
     if (h.type === 'text') return 'Text · drag to move, click with the text tool or right-click to edit, Del delete';
     if (h.type === 'shape') {
       const name = SHAPE_NAMES[this.mol.shapes.get(h.id)?.kind ?? 'rect'];
+      if (h.part === 'radius') return `${name}, corner radius · drag towards the middle to round the corners, into the corner for square ones`;
       if (h.part !== 'body') return `${name} · drag the handle to resize (shift: square / angle grid)`;
       return `${name} · drag to move, right-click for kind, dashed outline and fill, Del delete`;
     }
@@ -1124,8 +1209,10 @@ export class Editor {
     }
     if (h.type === 'arrow') {
       const name = ARROW_NAMES[this.mol.arrows.get(h.id)?.kind ?? 'forward'][0];
+      if (h.part === 'point') return `${name} arrow, through point · drag to bend, alt+drag for its tangent, double-click to remove`;
+      if (h.part === 'handle') return `${name} arrow, tangent handle · drag to shape the curve (shift: angle grid)`;
       if (h.part !== 'body') return `${name} arrow, ${h.part === 'head' ? 'head' : 'tail'} end · drag to change length and direction (snaps to the angle grid, shift: free)`;
-      return `${name} arrow · drag to move, double-click or right-click for conditions and kind, Del delete`;
+      return `${name} arrow · drag to move (arrow tool: drag to bend), double-click or right-click for conditions and kind, Del delete`;
     }
     return 'η bond · Del delete, right-click for more';
   }
@@ -1179,6 +1266,40 @@ export class Editor {
       this.gesture = { mode: 'partial', id: this.hover.id, moved: false };
       return;
     }
+    const objSet = this.tool === 'select' || this.tool === 'lasso' ? this.objectSet(this.hover) : null;
+    if (objSet) {
+      // Select tools: texts, arrows, curved arrows and shapes are selected like atoms (shift
+      // adds or removes) and dragged with the whole selection; a double click opens their menu.
+      const h = this.hover!;
+      const now = performance.now();
+      const last = this.lastSelectTap;
+      const double = !!last && now - last.time < DOUBLE_TAP_MS && Math.hypot(e.clientX - last.x, e.clientY - last.y) < 12;
+      this.lastSelectTap = double ? null : { time: now, x: e.clientX, y: e.clientY, count: 1 };
+      if (double && h.type !== 'text') {
+        this.gesture = null;
+        const [cx, cy] = [e.clientX, e.clientY];
+        window.setTimeout(() => this.openMenuAt(p, cx, cy), 0);
+        return;
+      }
+      if (e.shiftKey) {
+        if (objSet.has(h.id)) objSet.delete(h.id);
+        else objSet.add(h.id);
+        this.gesture = null;
+        this.renderOverlay();
+        this.emitChange();
+        this.cb.onStatus?.(this.describeSelection());
+        return;
+      }
+      if (!objSet.has(h.id)) {
+        this.clearSelections();
+        objSet.add(h.id);
+        this.renderOverlay();
+        this.emitChange();
+      }
+      this.gesture = this.selectionDrag(p);
+      if (double && h.type === 'text' && this.gesture.mode === 'drag') this.gesture.editText = h.id;
+      return;
+    }
     if (this.hover?.type === 'text' && this.tool !== 'erase') {
       // A text box is moved by dragging it (any tool but the eraser); a click with the text
       // tool edits it. A selected text box moves with the whole selection.
@@ -1191,6 +1312,7 @@ export class Editor {
         texts: withSel ? [...this.textSelection] : [id],
         arrows: withSel ? [...this.arrowSelection] : [],
         shapes: withSel ? [...this.shapeSelection] : [],
+        curves: withSel ? [...this.curveSelection] : [],
         editText: this.tool === 'text' ? id : undefined,
         start: p,
         last: p,
@@ -1212,6 +1334,7 @@ export class Editor {
         texts: withSel ? [...this.textSelection] : [],
         arrows: withSel ? [...this.arrowSelection] : [],
         shapes: withSel ? [...this.shapeSelection] : [id],
+        curves: withSel ? [...this.curveSelection] : [],
         start: p,
         last: p,
         moved: false,
@@ -1233,9 +1356,32 @@ export class Editor {
       return;
     }
     if (this.hover?.type === 'arrow' && this.tool !== 'erase') {
-      const { id, part } = this.hover;
+      const { id, part, index } = this.hover;
+      const client = { x: e.clientX, y: e.clientY };
+      if (part === 'point' || part === 'handle') {
+        // A through point: drag to move it (alt: its tangent handle), double click removes it.
+        const now = performance.now();
+        const last = this.lastSelectTap;
+        const double = !!last && now - last.time < DOUBLE_TAP_MS && Math.hypot(e.clientX - last.x, e.clientY - last.y) < 12;
+        this.lastSelectTap = double ? null : { time: now, x: e.clientX, y: e.clientY, count: 1 };
+        const ar = this.mol.arrows.get(id)!;
+        if (double && part === 'point' && index !== undefined) {
+          removeArrowPoint(ar, index);
+          this.commit();
+          this.setHover({ type: 'arrow', id, part: 'body' });
+          this.cb.onStatus?.('Through point removed');
+          return;
+        }
+        this.gesture = { mode: 'arrowPoint', id, index, handle: part === 'handle' || e.altKey, start: p, moved: false, client };
+        return;
+      }
       if (part !== 'body') {
         this.gesture = { mode: 'arrowEnd', id, end: part, moved: false };
+        return;
+      }
+      if (this.tool === 'arrow' && !this.arrowSelection.has(id)) {
+        // The arrow tool bends: a drag of the body adds a through point there; a click opens the menu.
+        this.gesture = { mode: 'arrowPoint', id, handle: false, start: p, moved: false, client };
         return;
       }
       // The body moves the arrow (with the whole selection when the arrow is selected). A click
@@ -1258,6 +1404,7 @@ export class Editor {
         texts: withSel ? [...this.textSelection] : [],
         arrows: withSel ? [...this.arrowSelection] : [id],
         shapes: withSel ? [...this.shapeSelection] : [],
+        curves: withSel ? [...this.curveSelection] : [],
         editArrow: this.tool === 'arrow' || this.tool === 'text' ? id : undefined,
         start: p,
         last: p,
@@ -1340,7 +1487,7 @@ export class Editor {
           this.emitChange();
         }
         // Brackets around a fully selected part, and selected text boxes, move with it.
-        this.gesture = { mode: 'drag', atoms: [...this.selection], brackets: this.bracketsOfSelection(), texts: [...this.textSelection], arrows: [...this.arrowSelection], shapes: [...this.shapeSelection], start: p, last: p, moved: false };
+        this.gesture = this.selectionDrag(p);
         // Holding still on the selection turns the press into a rotation about this atom/bond.
         const pivot =
           h!.type === 'atom'
@@ -1422,6 +1569,16 @@ export class Editor {
       g.end = p;
       g.square = e.shiftKey;
       this.renderOverlay();
+    } else if (g.mode === 'shapeEnd' && g.end === 'radius') {
+      const sh = this.mol.shapes.get(g.id);
+      if (!sh) return;
+      const r = radiusFromHandle(sh, p);
+      if (sh.kind === 'roundrect') sh.kind = 'rect';
+      if (r > 0) sh.radius = r;
+      else delete sh.radius;
+      this.rectRadius = r;
+      g.moved = true;
+      this.render();
     } else if (g.mode === 'shapeEnd') {
       const sh = this.mol.shapes.get(g.id);
       if (!sh) return;
@@ -1451,6 +1608,28 @@ export class Editor {
       // While dragging, the end follows the pointer; it attaches on release.
       if (g.end === 'head') c.to = { x: p.x, y: p.y };
       else c.from = { x: p.x, y: p.y };
+      g.moved = true;
+      this.render();
+    } else if (g.mode === 'arrowPoint') {
+      const ar = this.mol.arrows.get(g.id);
+      if (!ar) return;
+      if (g.index === undefined) {
+        if (dist(g.start, p) < 0.08) return;
+        g.index = addArrowPoint(ar, g.start);
+      }
+      const v = ar.via?.[g.index];
+      if (!v) return;
+      if (g.handle) {
+        // The tangent handle: shift keeps its direction on the angle grid.
+        let [hx, hy] = [p.x - v.x, p.y - v.y];
+        if (e.shiftKey) {
+          const step = (this.style.snapAngle * Math.PI) / 180;
+          const ang = Math.round(Math.atan2(hy, hx) / step) * step;
+          const r = Math.hypot(hx, hy);
+          [hx, hy] = [Math.cos(ang) * r, Math.sin(ang) * r];
+        }
+        [v.hx, v.hy] = [hx, hy];
+      } else [v.x, v.y] = [p.x, p.y];
       g.moved = true;
       this.render();
     } else if (g.mode === 'arrowEnd') {
@@ -1515,9 +1694,13 @@ export class Editor {
       }
       for (const id of g.arrows ?? []) {
         const ar = this.mol.arrows.get(id);
-        if (!ar) continue;
-        [ar.x1, ar.x2] = [ar.x1 + p.x - g.last.x, ar.x2 + p.x - g.last.x];
-        [ar.y1, ar.y2] = [ar.y1 + p.y - g.last.y, ar.y2 + p.y - g.last.y];
+        if (ar) moveArrow(ar, p.x - g.last.x, p.y - g.last.y);
+      }
+      for (const id of g.curves ?? []) {
+        const c = this.mol.curves.get(id);
+        if (!c) continue;
+        // Ends on atoms or bonds follow them; free ends move.
+        for (const end of [c.from, c.to]) if ('x' in end) [end.x, end.y] = [end.x + p.x - g.last.x, end.y + p.y - g.last.y];
       }
       for (const id of g.shapes ?? []) {
         const sh = this.mol.shapes.get(id);
@@ -1618,6 +1801,13 @@ export class Editor {
     }
     if (g.mode === 'arrowEnd' || g.mode === 'curveBend' || g.mode === 'shapeEnd') {
       if (g.moved) this.commit();
+      return;
+    }
+    if (g.mode === 'arrowPoint') {
+      if (g.moved) {
+        this.commit();
+        this.cb.onStatus?.('Arrow bent · drag the point to shape it, alt+drag its handle, double-click the point to remove it');
+      } else if (g.index === undefined) this.openArrowMenu(g.id, g.client.x, g.client.y);
       return;
     }
     if (g.mode === 'curveEnd') {
@@ -1878,7 +2068,7 @@ export class Editor {
     const before = t.text;
     this.menu.innerHTML = `
       <div class="row"><span>Text</span></div>
-      <div class="row text-format"><button data-wrap="_" title="Subscript (selection or next character): _{..}">x<sub>2</sub></button><button data-wrap="^" title="Superscript: ^{..}">x<sup>2</sup></button><button data-wrap="*" title="Italic: *..*"><i>I</i></button></div>
+      <div class="row text-format"><button data-wrap="_" title="Subscript (selection or next character): _{..}">x<sub>2</sub></button><button data-wrap="^" title="Superscript: ^{..}">x<sup>2</sup></button><button data-wrap="*" title="Italic: *..*"><i>I</i></button><button data-wrap="**" title="Bold: **..**"><b>B</b></button></div>
       <div class="greek-pad">${TEXT_PAD.map((c) => `<button data-ins="${c}" title="Insert ${c}">${c}</button>`).join('')}</div>
       <textarea data-f="text" rows="3" cols="28" placeholder="Text · _2 subscript, ^+ superscript, *italic*, \\alpha → α" title="Free text. Markup: _x or _{..} subscript, ^x or ^{..} superscript, *..* italic, \\alpha \\Delta \\deg … for Greek letters and signs. Ctrl+Enter or Esc: done">${esc(t.text)}</textarea>
       <div class="row"><button data-done>Done</button>${isNew ? '' : '<button data-del>Delete text</button>'}</div>`;
@@ -1898,7 +2088,7 @@ export class Editor {
     this.menu.querySelectorAll<HTMLButtonElement>('[data-wrap]').forEach((btn) =>
       btn.addEventListener('click', () => {
         const w = btn.dataset.wrap!;
-        if (w === '*') edit('*', '*');
+        if (w === '*' || w === '**') edit(w, w);
         else edit(`${w}{`, '}');
       }),
     );
@@ -2055,7 +2245,8 @@ export class Editor {
     const sh = this.mol.shapes.get(id)!;
     const FILLS: [string | undefined, string][] = [[undefined, 'None'], ['#f1f1f1', 'Grey'], ['#fff6c2', 'Yellow'], ['#e3efff', 'Blue'], ['#e5f6e5', 'Green'], ['#fde7e7', 'Red']];
     this.menu.innerHTML = `
-      <div class="row arrow-kinds"><span>Shape</span>${SHAPE_KINDS.map((k) => `<button data-kind="${k}" class="${sh.kind === k ? 'active' : ''}" title="${SHAPE_NAMES[k]}">${shapeIconSvg(k)}</button>`).join('')}</div>
+      <div class="row arrow-kinds"><span>Shape</span>${TOOL_SHAPES.map((k) => `<button data-kind="${k}" class="${sh.kind === k || (k === 'rect' && sh.kind === 'roundrect') ? 'active' : ''}" title="${SHAPE_NAMES[k]}">${shapeIconSvg(k)}</button>`).join('')}</div>
+      ${sh.kind === 'rect' || sh.kind === 'roundrect' ? `<div class="row"><span>Corners</span><button data-radius="0" class="${cornerRadius(sh) ? '' : 'active'}" title="Square corners">Square</button><button data-radius="${this.rectRadius || 0.3}" class="${cornerRadius(sh) ? 'active' : ''}" title="Rounded corners (the last radius set). Fine-tune with the small handle inside the top left corner">Rounded</button></div>` : ''}
       <div class="row"><span>Outline</span><button data-dash class="${sh.dashed ? 'active' : ''}" title="Dashed outline">- - -</button></div>
       ${sh.kind === 'line' ? '' : `<div class="row"><span>Fill</span>${FILLS.map(([c, n]) => `<button data-fill="${c ?? ''}" class="swatch${(sh.fill ?? '') === (c ?? '') ? ' active' : ''}" title="${n}" style="background:${c ?? '#fff'}">${c ? '&nbsp;' : '∅'}</button>`).join('')}</div>`}
       <div class="row"><button data-del>Delete shape</button></div>`;
@@ -2064,6 +2255,17 @@ export class Editor {
         sh.kind = b.dataset.kind as ShapeKind;
         this.shapeKind = sh.kind;
         this.cb.onArrowKind?.(this.arrowKind);
+        this.commit();
+        this.closeMenu();
+      }),
+    );
+    this.menu.querySelectorAll<HTMLButtonElement>('[data-radius]').forEach((b) =>
+      b.addEventListener('click', () => {
+        const r = Number(b.dataset.radius);
+        if (sh.kind === 'roundrect') sh.kind = 'rect';
+        if (r > 0) sh.radius = r;
+        else delete sh.radius;
+        this.rectRadius = r;
         this.commit();
         this.closeMenu();
       }),
@@ -2175,7 +2377,9 @@ export class Editor {
     const [upper, lower] = vertical ? ['Right', 'Left'] : ['Above', 'Below'];
     this.menu.innerHTML = `
       <div class="row arrow-kinds"><span>Arrow</span>${ARROW_KINDS.map(kindBtn).join('')}</div>
-      <div class="row text-format"><button data-wrap="_" title="Subscript (selection or next character): _{..}">x<sub>2</sub></button><button data-wrap="^" title="Superscript: ^{..}">x<sup>2</sup></button><button data-wrap="*" title="Italic: *..*"><i>I</i></button></div>
+      <div class="row eq-bias" ${ar.kind === 'equilibrium' ? '' : 'hidden'}><span title="Position of the equilibrium: the arrow towards the favoured side is drawn longer">Position</span><small>left</small><input type="range" data-bias min="-0.4" max="0.4" step="0.05" value="${ar.bias ?? 0}" title="Equilibrium position: middle = balanced; right = products favoured (forward arrow longer)"/><small>right</small><button data-bias0 title="Balanced equilibrium">Even</button></div>
+      ${ar.via?.length ? '<div class="row"><span>Path</span><button data-straight title="Remove all through points">Straighten</button></div>' : ''}
+      <div class="row text-format"><button data-wrap="_" title="Subscript (selection or next character): _{..}">x<sub>2</sub></button><button data-wrap="^" title="Superscript: ^{..}">x<sup>2</sup></button><button data-wrap="*" title="Italic: *..*"><i>I</i></button><button data-wrap="**" title="Bold: **..**"><b>B</b></button></div>
       <div class="greek-pad">${TEXT_PAD.map((c) => `<button data-ins="${c}" title="Insert ${c}">${c}</button>`).join('')}</div>
       <div class="row"><span>${upper}</span></div>
       <textarea data-f="above" rows="2" cols="30" placeholder="Reagents, catalyst · e.g. Pd(PPh_3)_4, K_2CO_3" title="Conditions ${upper.toLowerCase()} the arrow. Enter: new line. Markup: _x subscript, ^x superscript, *italic*, \\alpha. Ctrl+Enter or Esc: done">${esc(ar.above ?? '')}</textarea>
@@ -2203,7 +2407,7 @@ export class Editor {
     };
     this.menu.querySelectorAll<HTMLButtonElement>('[data-ins]').forEach((btn) => btn.addEventListener('click', () => edit(btn.dataset.ins!, '')));
     this.menu.querySelectorAll<HTMLButtonElement>('[data-wrap]').forEach((btn) =>
-      btn.addEventListener('click', () => (btn.dataset.wrap === '*' ? edit('*', '*') : edit(`${btn.dataset.wrap}{`, '}'))),
+      btn.addEventListener('click', () => (btn.dataset.wrap!.startsWith('*') ? edit(btn.dataset.wrap!, btn.dataset.wrap!) : edit(`${btn.dataset.wrap}{`, '}'))),
     );
     for (const area of areas) {
       area.addEventListener('focus', () => (active = area));
@@ -2222,9 +2426,23 @@ export class Editor {
         this.arrowKind = ar.kind; // new arrows use the last kind picked
         this.cb.onArrowKind?.(ar.kind);
         this.menu.querySelectorAll('[data-kind]').forEach((b) => b.classList.toggle('active', b === btn));
+        (this.menu.querySelector('.eq-bias') as HTMLElement).hidden = ar.kind !== 'equilibrium';
         this.render();
       }),
     );
+    const biasInput = this.menu.querySelector<HTMLInputElement>('[data-bias]')!;
+    const setBias = (v: number) => {
+      ar.bias = Math.abs(v) < 1e-6 ? undefined : Math.round(v * 100) / 100;
+      biasInput.value = String(ar.bias ?? 0);
+      this.render();
+    };
+    biasInput.addEventListener('input', () => setBias(Number(biasInput.value)));
+    this.menu.querySelector('[data-bias0]')!.addEventListener('click', () => setBias(0));
+    this.menu.querySelector('[data-straight]')?.addEventListener('click', () => {
+      delete ar.via;
+      this.render();
+      this.menu.querySelector('[data-straight]')!.parentElement!.remove();
+    });
     this.menu.querySelector('[data-done]')!.addEventListener('click', () => this.closeMenu());
     this.menu.querySelector('[data-del]')!.addEventListener('click', () => {
       this.onMenuClose = null;
@@ -2378,12 +2596,7 @@ export class Editor {
 
   /** Selects the atoms inside the rectangle (select tool) or the lasso path. */
   private finishSelection(pts: Point[], add: boolean): void {
-    if (!add) {
-      this.selection.clear();
-      this.textSelection.clear();
-      this.arrowSelection.clear();
-      this.shapeSelection.clear();
-    }
+    if (!add) this.clearSelections();
     const length = pts.reduce((s, q, i) => (i ? s + dist(pts[i - 1], q) : 0), 0);
     if (length >= 0.15) {
       const inside =
@@ -2398,16 +2611,64 @@ export class Editor {
         const ex = this.textExtent(t);
         if (inside({ x: (ex.x1 + ex.x2) / 2, y: (ex.y1 + ex.y2) / 2 })) this.textSelection.add(t.id);
       }
-      for (const ar of this.mol.arrows.values()) if (inside({ x: (ar.x1 + ar.x2) / 2, y: (ar.y1 + ar.y2) / 2 })) this.arrowSelection.add(ar.id);
+      // An arrow is selected when its middle (on the drawn line) lies inside.
+      for (const ar of this.mol.arrows.values()) {
+        const mid = ar.via?.length ? arrowLine(ar, 1).pts[Math.floor(arrowLine(ar, 1).pts.length / 2)] : { x: (ar.x1 + ar.x2) / 2, y: (ar.y1 + ar.y2) / 2 };
+        if (inside(mid)) this.arrowSelection.add(ar.id);
+      }
+      for (const c of this.mol.curves.values()) {
+        const g = curveGeometry(this.mol, c);
+        if (g && inside(bezierAt(g, 0.5))) this.curveSelection.add(c.id);
+      }
       // A shape is selected when it lies wholly inside (a frame around the selection is not).
       for (const sh of this.mol.shapes.values()) if (inside({ x: sh.x1, y: sh.y1 }) && inside({ x: sh.x2, y: sh.y2 })) this.shapeSelection.add(sh.id);
     }
     this.renderOverlay();
     this.emitChange();
-    this.cb.onStatus?.(this.selection.size ? `${this.selection.size} atom${this.selection.size === 1 ? '' : 's'} selected · drag to move, Del to delete, Esc to clear` : '');
+    this.cb.onStatus?.(this.describeSelection());
+  }
+
+  /** Status line text for the selection: how many of each kind. */
+  private describeSelection(): string {
+    const parts: string[] = [];
+    const count = (n: number, one: string, many: string) => n && parts.push(`${n} ${n === 1 ? one : many}`);
+    count(this.selection.size, 'atom', 'atoms');
+    count([...this.arrowSelection].length, 'arrow', 'arrows');
+    count(this.curveSelection.size, 'curved arrow', 'curved arrows');
+    count([...this.textSelection].length, 'text', 'texts');
+    count(this.shapeSelection.size, 'shape', 'shapes');
+    return parts.length ? `${parts.join(', ')} selected · drag to move, Del to delete, Esc to clear` : '';
+  }
+
+  /** Is anything selected (atoms, texts, arrows, curved arrows, shapes)? */
+  anySelected(): boolean {
+    return !!(this.selection.size || this.textSelection.size || this.arrowSelection.size || this.shapeSelection.size || this.curveSelection.size);
+  }
+
+  private clearSelections(): void {
+    this.selection.clear();
+    this.textSelection.clear();
+    this.arrowSelection.clear();
+    this.shapeSelection.clear();
+    this.curveSelection.clear();
+  }
+
+  /** The selection set an object (not an atom or bond) belongs to, if it can be selected. */
+  private objectSet(h: Hover): Set<number> | null {
+    if (h?.type === 'text') return this.textSelection;
+    if (h?.type === 'arrow' && h.part === 'body') return this.arrowSelection;
+    if (h?.type === 'shape' && h.part === 'body') return this.shapeSelection;
+    if (h?.type === 'curve' && h.part === 'body') return this.curveSelection;
+    return null;
+  }
+
+  /** Drag of the whole selection from p (all kinds of objects). */
+  private selectionDrag(p: Point): Gesture {
+    return { mode: 'drag', atoms: [...this.selection], brackets: this.bracketsOfSelection(), texts: [...this.textSelection], arrows: [...this.arrowSelection], shapes: [...this.shapeSelection], curves: [...this.curveSelection], start: p, last: p, moved: false };
   }
 
   selectAll(): void {
+    this.curveSelection = new Set(this.mol.curves.keys());
     this.selection = new Set(this.mol.atoms.keys());
     this.textSelection = new Set(this.mol.texts.keys());
     this.arrowSelection = new Set(this.mol.arrows.keys());
@@ -2417,11 +2678,8 @@ export class Editor {
   }
 
   clearSelection(): void {
-    if (!this.selection.size && !this.textSelection.size && !this.arrowSelection.size && !this.shapeSelection.size) return;
-    this.selection.clear();
-    this.textSelection.clear();
-    this.arrowSelection.clear();
-    this.shapeSelection.clear();
+    if (!this.anySelected()) return;
+    this.clearSelections();
     this.renderOverlay();
     this.emitChange();
   }
@@ -2636,11 +2894,15 @@ export class Editor {
     }
     for (const id of this.arrowSelection) {
       const ar = this.mol.arrows.get(id);
-      if (ar) [ar.x1, ar.x2, ar.y1, ar.y2] = [ar.x1 + dx, ar.x2 + dx, ar.y1 + dy, ar.y2 + dy];
+      if (ar) moveArrow(ar, dx, dy);
     }
     for (const id of this.shapeSelection) {
       const sh = this.mol.shapes.get(id);
       if (sh) [sh.x1, sh.x2, sh.y1, sh.y2] = [sh.x1 + dx, sh.x2 + dx, sh.y1 + dy, sh.y2 + dy];
+    }
+    for (const id of this.curveSelection) {
+      const c = this.mol.curves.get(id);
+      if (c) for (const end of [c.from, c.to]) if ('x' in end) [end.x, end.y] = [end.x + dx, end.y + dy];
     }
     this.commit();
   }
@@ -2673,7 +2935,7 @@ export class Editor {
       this.clearSelection();
       return;
     }
-    if (e.key.startsWith('Arrow') && (this.selection.size || this.textSelection.size || this.arrowSelection.size || this.shapeSelection.size)) {
+    if (e.key.startsWith('Arrow') && (this.anySelected())) {
       const dir = { ArrowLeft: { x: -1, y: 0 }, ArrowRight: { x: 1, y: 0 }, ArrowUp: { x: 0, y: -1 }, ArrowDown: { x: 0, y: 1 } }[e.key];
       if (dir) {
         e.preventDefault();
@@ -2682,15 +2944,13 @@ export class Editor {
       }
     }
     const h = this.hover;
-    if ((e.key === 'Delete' || e.key === 'Backspace') && (this.selection.size || this.textSelection.size || this.arrowSelection.size || this.shapeSelection.size)) {
+    if ((e.key === 'Delete' || e.key === 'Backspace') && (this.anySelected())) {
       for (const id of this.selection) if (this.mol.atoms.has(id)) this.mol.removeAtom(id);
       for (const id of this.textSelection) this.mol.texts.delete(id);
       for (const id of this.arrowSelection) this.mol.arrows.delete(id);
       for (const id of this.shapeSelection) this.mol.shapes.delete(id);
-      this.shapeSelection.clear();
-      this.selection.clear();
-      this.textSelection.clear();
-      this.arrowSelection.clear();
+      for (const id of this.curveSelection) this.mol.curves.delete(id);
+      this.clearSelections();
       this.hover = null;
       this.commit();
       e.preventDefault();
@@ -2987,7 +3247,7 @@ export class Editor {
   private atomMenu(id: number): void {
     const a = this.mol.atom(id);
     this.menu.innerHTML = `
-      <div class="row"><span>Label</span><input data-f="el" value="${esc(a.abbr ?? a.el)}" maxlength="40" title="Element symbol, group abbreviation (OMe, Ph, Boc...) or any text (R, X, Nu...)"/></div>
+      <div class="row"><span>Label</span><input data-f="el" value="${esc(a.abbr ?? shownSymbol(a.el))}" maxlength="40" title="Element symbol, group abbreviation (OMe, Ph, Boc...) or any text (R, X, Nu...). Ar is the aryl group; argon: type ar or pick it in the periodic table. More generic groups (R¹, Hal, Nu, LG...) below the periodic table."/></div>
       <div class="row"><span>Charge</span><button data-c="-1">−</button><b data-f="charge">${a.charge > 0 ? '+' : ''}${a.charge}</b><button data-c="1">+</button></div>
       ${a.charge ? this.chargeKindRow(a) : ''}
       ${this.chargeFormRow(a)}
@@ -3045,7 +3305,13 @@ export class Editor {
       // ("cl", "co") is read as the element with that symbol.
       const norm = el === el.toLowerCase() ? el.charAt(0).toUpperCase() + el.slice(1) : el;
       const group = isElementSymbol(norm) ? undefined : findAbbreviation(el);
-      if (group) {
+      // "Ar" typed is the aryl group (argon: "ar" or the periodic table).
+      const generic = genericFromTyped(el);
+      if (el === (a.abbr ?? shownSymbol(a.el))) {
+        // unchanged
+      } else if (generic) {
+        this.setElement(id, generic);
+      } else if (group) {
         if (group.label !== a.abbr) this.setLabel(id, group.label, true);
       } else if (isElementSymbol(norm) && (norm !== a.el || a.abbr)) {
         this.setElement(id, norm);

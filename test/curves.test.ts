@@ -99,7 +99,7 @@ describe('curved arrows', () => {
     const single = curveSvg(m, m.addCurve('single', { atom: oh.id }, { atom: c.id }), style);
     const points = (svg: string) => svg.match(/<path d="M[^"]*Z"/)![0].split('L').length;
     expect(points(pair)).toBe(4);
-    expect(points(single)).toBe(3);
+    expect(points(single)).toBe(4);
     expect(renderBody(m, { style, colors: 'mono', dativeArrows: true })).toContain('curved-arrow');
     expect(bounds(m, style).w).toBeGreaterThan(0);
   });

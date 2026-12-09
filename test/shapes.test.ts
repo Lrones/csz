@@ -14,7 +14,8 @@ describe('shapes', () => {
     const r = m.addShape('roundrect', 0, 0, 4, 2, { dashed: true, fill: '#FFF6C2' });
     const l = m.addShape('line', 0, 3, 2, 3);
     const back = parseCsz(serializeCsz(m)).molecule;
-    expect(back.shapes.get(r.id)).toEqual({ id: r.id, kind: 'roundrect', x1: 0, y1: 0, x2: 4, y2: 2, dashed: true, fill: '#fff6c2' });
+    // An old rounded rectangle is read as a rectangle with its corner radius.
+    expect(back.shapes.get(r.id)).toEqual({ id: r.id, kind: 'rect', x1: 0, y1: 0, x2: 4, y2: 2, dashed: true, fill: '#fff6c2', radius: 0.3 });
     expect(back.shapes.get(l.id)).toEqual({ id: l.id, kind: 'line', x1: 0, y1: 3, x2: 2, y2: 3 });
     const n = new Molecule();
     n.merge(back, 1, 1);

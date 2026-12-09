@@ -6,7 +6,7 @@ import type { MainModule as RDKitModule } from '@rdkit/rdkit';
 import { Molecule } from '../model/molecule';
 import { fromMolfileV3000, toMolfileV3000 } from '../io/molfile';
 import { abbreviation, isParsed } from '../model/abbreviations';
-import { isMetal, isPlaceholder } from '../model/elements';
+import { isMetal, isPlaceholder, shownSymbol } from '../model/elements';
 import { clearMassNumbers, components, straightenCumulated, lineUpParts, relieveCrowding, resolveOverlaps, rigidTransform, rotateAtoms, separateParts, straightenAngle } from '../model/layout';
 import { isCentre, layoutCoordinationCentres, metallacyclopropanesToEta2 } from '../model/coordination';
 import { layoutCages } from '../model/cages';
@@ -111,7 +111,7 @@ export async function expandAbbreviations(mol: Molecule): Promise<Molecule> {
 /** Runs RDKit on the drawing: canonical SMILES and CIP labels (new CIP labeller). */
 export async function analyse(mol: Molecule): Promise<Analysis | null> {
   if (mol.atoms.size === 0) return { smiles: '', atomCip: new Map(), bondCip: new Map() };
-  const pseudo = [...new Set([...mol.atoms.values()].filter((a) => !a.abbr && isPlaceholder(a.el)).map((a) => a.el))];
+  const pseudo = [...new Set([...mol.atoms.values()].filter((a) => !a.abbr && isPlaceholder(a.el)).map((a) => shownSymbol(a.el)))];
   if (pseudo.length) {
     const list = pseudo.slice(0, 4).join(', ') + (pseudo.length > 4 ? ', …' : '');
     return {

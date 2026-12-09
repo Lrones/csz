@@ -1,4 +1,4 @@
-import type { Point, Shape } from '../model/molecule';
+import { legacyRadius, type Point, type Shape } from '../model/molecule';
 import type { DrawingStyle } from './style';
 
 /** Frames, ellipses and lines of a figure, drawn under the structures in the style's line width. */
@@ -22,8 +22,34 @@ export function shapeSvg(sh: Shape, style: DrawingStyle, override?: string): str
   const b = box(sh);
   const [x, y, w, h] = [b.x1 * k, b.y1 * k, (b.x2 - b.x1) * k, (b.y2 - b.y1) * k];
   if (sh.kind === 'ellipse') return `<ellipse class="shape" cx="${fmt(x + w / 2)}" cy="${fmt(y + h / 2)}" rx="${fmt(w / 2)}" ry="${fmt(h / 2)}" ${attrs}/>`;
-  const r = sh.kind === 'roundrect' ? Math.min(w, h, k * 1.2) * 0.25 : 0;
+  const r = Math.min(cornerRadius(sh) * k, w / 2, h / 2);
   return `<rect class="shape" x="${fmt(x)}" y="${fmt(y)}" width="${fmt(w)}" height="${fmt(h)}"${r ? ` rx="${fmt(r)}"` : ''} ${attrs} stroke-linejoin="miter"/>`;
+}
+
+/** Corner radius of a rectangle (model units); 0 = square corners. */
+export function cornerRadius(sh: Shape): number {
+  if (sh.kind === 'roundrect') return sh.radius ?? legacyRadius(sh);
+  return sh.kind === 'rect' ? Math.max(0, sh.radius ?? 0) : 0;
+}
+
+/** The handle that sets a rectangle's corner radius: inside the top left corner, on the diagonal. */
+export function radiusHandle(sh: Shape): Point | null {
+  if (sh.kind !== 'rect' && sh.kind !== 'roundrect') return null;
+  const b = box(sh);
+  const w = b.x2 - b.x1;
+  const h = b.y2 - b.y1;
+  if (Math.min(w, h) < 0.5) return null;
+  // Not closer to the corner than 0.15, so that it can be grabbed at radius 0.
+  const r = Math.max(0.15, Math.min(cornerRadius(sh), w / 2, h / 2)) * (1 - Math.SQRT1_2) + 0.1;
+  return { x: b.x1 + r, y: b.y1 + r };
+}
+
+/** Corner radius for the handle dragged to p (model units), 0 near the corner. */
+export function radiusFromHandle(sh: Shape, p: Point): number {
+  const b = box(sh);
+  const d = Math.max(0, Math.min(p.x - b.x1, p.y - b.y1) - 0.1) / (1 - Math.SQRT1_2);
+  const r = Math.min(d, (b.x2 - b.x1) / 2, (b.y2 - b.y1) / 2);
+  return r < 0.17 ? 0 : Math.round(r * 50) / 50;
 }
 
 const seg = (p: Point, a: Point, b: Point) => {
@@ -38,8 +64,10 @@ const seg = (p: Point, a: Point, b: Point) => {
  * Part of a shape under p: 'corner' (the end (x2, y2), which a drag moves to resize), 'start'
  * (the other end of a line), 'body' (its outline, or its inside when filled), or null.
  */
-export function shapePartAt(sh: Shape, p: Point, reach = 0.15): 'corner' | 'start' | 'body' | null {
+export function shapePartAt(sh: Shape, p: Point, reach = 0.15): 'corner' | 'start' | 'radius' | 'body' | null {
   if (Math.hypot(p.x - sh.x2, p.y - sh.y2) < reach) return 'corner';
+  const rh = radiusHandle(sh);
+  if (rh && Math.hypot(p.x - rh.x, p.y - rh.y) < Math.min(reach, 0.1)) return 'radius';
   if (sh.kind === 'line') {
     if (Math.hypot(p.x - sh.x1, p.y - sh.y1) < reach) return 'start';
     return seg(p, { x: sh.x1, y: sh.y1 }, { x: sh.x2, y: sh.y2 }) < reach ? 'body' : null;
@@ -66,13 +94,13 @@ export function shapeExtent(sh: Shape, style: DrawingStyle): { x1: number; y1: n
 }
 
 /** Names for menus and tooltips. */
-export const SHAPE_NAMES: Record<Shape['kind'], string> = { rect: 'Rectangle', roundrect: 'Rounded rectangle', ellipse: 'Ellipse', line: 'Line' };
+export const SHAPE_NAMES: Record<Shape['kind'], string> = { rect: 'Rectangle', roundrect: 'Rectangle', ellipse: 'Ellipse', line: 'Line' };
 
 /** Small pictures for the tool bar and menus (22 × 14 px). */
 export function shapeIconSvg(kind: Shape['kind']): string {
   const body =
     kind === 'rect'
-      ? '<rect x="3" y="2.5" width="16" height="9"/>'
+      ? '<path d="M3 11.5V6A3.5 3.5 0 0 1 6.5 2.5H19V11.5Z"/>'
       : kind === 'roundrect'
         ? '<rect x="3" y="2.5" width="16" height="9" rx="3"/>'
         : kind === 'ellipse'

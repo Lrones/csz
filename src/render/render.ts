@@ -2,7 +2,7 @@ import { drawnMolecule } from '../model/charge-form';
 import { chargeKind, implicitHydrogens, isOverValent, lonePairCount } from '../model/chemistry';
 import { ABBREVIATIONS, abbreviation, isParsed } from '../model/abbreviations';
 import { markupSegs, textSegs, type Seg } from '../model/label-parser';
-import { elementColor, isElementSymbol, isMetal } from '../model/elements';
+import { elementColor, isElementSymbol, isMetal, shownSymbol } from '../model/elements';
 import type { Atom, Bond, BondColoring, Bracket, Molecule, Point, TextBox } from '../model/molecule';
 import { capHeight, measureText, textHull } from './fonts';
 import { arrowExtent, arrowSvg } from './arrows';
@@ -62,6 +62,9 @@ export interface LabelBox {
   extras?: { x1: number; y1: number; x2: number; y2: number }[];
 }
 
+/** The symbol as written: generic groups (Ar = aryl) carry an invisible mark in `el`. */
+const symOf = (a: Atom) => shownSymbol(a.el);
+
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 /** Approximate advance widths (fraction of font size) for Arial/Helvetica. */
@@ -114,10 +117,10 @@ export function labelBox(mol: Molecule, atom: Atom, style: DrawingStyle): LabelB
       extras: placed ? placed.slice(1).map((r) => ({ x1: r.x1 - m, y1: r.y1 - m, x2: r.x2 + m, y2: r.y2 + m })) : undefined,
     };
   }
-  if (/[_^]/.test(atom.el)) return { hw: layoutSegs(markupSegs(atom.el), fs).width / 2 + style.margin, hh: capHalf(fs) + style.margin };
-  const w = textWidth(atom.el, fs);
+  if (/[_^]/.test(atom.el)) return { hw: layoutSegs(markupSegs(symOf(atom)), fs).width / 2 + style.margin, hh: capHalf(fs) + style.margin };
+  const w = textWidth(symOf(atom), fs);
   // The symbol is centred on the atom, its cap height centred vertically (see drawLabel).
-  const hull = textHull(style.fontFamily, atom.el).map((q) => ({ x: q.x * fs - w / 2, y: q.y * fs + capHalf(fs) }));
+  const hull = textHull(style.fontFamily, symOf(atom)).map((q) => ({ x: q.x * fs - w / 2, y: q.y * fs + capHalf(fs) }));
   // Bonds also keep clear of the charge and the mass number written beside the symbol.
   const extras: Rect[] = [];
   if (atom.charge && !chargeAtBracket(mol, atom)) extras.push(chargeSpot(mol, atom, style).box);
@@ -157,7 +160,7 @@ function chargeAtBracket(mol: Molecule, atom: Atom): boolean {
 /** Horizontal extent of an atom's symbol and the H written beside it, in pt relative to the atom. */
 function labelSpan(mol: Molecule, atom: Atom, style: DrawingStyle): { left: number; right: number; elW: number; side: ReturnType<typeof hSide> } {
   const fs = style.fontSize;
-  const elW = textWidth(atom.el, fs);
+  const elW = textWidth(symOf(atom), fs);
   const h = labelHydrogens(mol, atom);
   const side = hSide(mol, atom);
   const hW = h > 0 ? textWidth('H', fs) + (h > 1 ? textWidth(String(h), subOf(fs)) : 0) : 0;
@@ -271,8 +274,8 @@ function inkBox(runs: Run[], fs: number): Rect {
 
 /** Box of a piece of text of width w and height h set at angle a (radians) round the symbol. */
 function boxAround(atom: Atom, fs: number, w: number, h: number, a: number): Rect {
-  const w0 = textWidth(atom.el, fs);
-  const ink = inkBox([{ text: atom.el, kind: 'normal', width: w0 }], fs);
+  const w0 = textWidth(symOf(atom), fs);
+  const ink = inkBox([{ text: symOf(atom), kind: 'normal', width: w0 }], fs);
   const sym = { x1: ink.x1 - w0 / 2, y1: ink.y1, x2: ink.x2 - w0 / 2, y2: ink.y2 };
   const c = clearAlong(sym, { x1: -w / 2, y1: -h / 2, x2: w / 2, y2: h / 2 }, { x: 0, y: 0 }, a, partGap(fs));
   return { x1: c.x - w / 2, y1: c.y - h / 2, x2: c.x + w / 2, y2: c.y + h / 2 };
@@ -294,7 +297,7 @@ export function hydrogenPosition(mol: Molecule, atom: Atom, style: DrawingStyle)
   if (h <= 0) return null;
   const fs = style.fontSize;
   const k = style.bondLength;
-  const elW = textWidth(atom.el, fs);
+  const elW = textWidth(symOf(atom), fs);
   const hW = textWidth('H', fs) + (h > 1 ? textWidth(String(h), subOf(fs)) : 0);
   const free = freeHAngle(atom);
   if (free !== null) {
@@ -316,7 +319,7 @@ function isotopeBox(atom: Atom, style: DrawingStyle): Rect {
     const h = sub * capHeight(style.fontFamily);
     return boxAround(atom, fs, w, h, (atom.isoAngle * Math.PI) / 180);
   }
-  const x2 = -textWidth(atom.el, fs) / 2 - fs * 0.03;
+  const x2 = -textWidth(symOf(atom), fs) / 2 - fs * 0.03;
   const base = capHalf(fs) - fs * 0.45;
   return { x1: x2 - textWidth(String(atom.isotope), sub), y1: base - sub * capHeight(style.fontFamily), x2, y2: base };
 }
@@ -679,8 +682,8 @@ export function groupLabel(mol: Molecule, atom: Atom, style: DrawingStyle): Grou
  * symbols and short placeholders (R, X, M) stay centred on the atom.
  */
 function freeLabel(mol: Molecule, atom: Atom, style: DrawingStyle): GroupLabel | null {
-  if (isElementSymbol(atom.el) || atom.el.length < 3 || mol.bondsOf(atom.id).length !== 1) return null;
-  const segs = textSegs(atom.el);
+  if (isElementSymbol(atom.el) || symOf(atom).length < 3 || mol.bondsOf(atom.id).length !== 1) return null;
+  const segs = textSegs(symOf(atom));
   const chars = segs.flatMap((sg, i) => [...sg.text].map((ch, j) => ({ ch, i, j })));
   const visible = chars.filter((c) => !/[\s[\]()-]/.test(c.ch));
   if (!visible.length) return null;
@@ -1695,15 +1698,15 @@ function drawLabel(ctx: Ctx, atom: Atom): void {
   const hLeft = side === 'left';
   const base = p.y + capHalf(fs);
   const sub = subOf(fs);
-  const elW = textWidth(atom.el, fs);
+  const elW = textWidth(symOf(atom), fs);
   const font = `font-family="${s.fontFamily}"`;
   const parts: string[] = [];
   // Element symbol, centred on the atom.
   if (/[_^]/.test(atom.el)) {
     // Free text with markup (L_{ax}, R^1): sub- and superscripts, centred on the atom.
-    const g = layoutSegs(markupSegs(atom.el), fs);
+    const g = layoutSegs(markupSegs(symOf(atom)), fs);
     parts.push(`<text x="${fmt(p.x - g.width / 2)}" y="${fmt(base)}" font-size="${fmt(fs)}" ${font} fill="${col}">${segTspans(g.runs, fs)}</text>`);
-  } else parts.push(`<text x="${fmt(p.x)}" y="${fmt(base)}" text-anchor="middle" font-size="${fmt(fs)}" ${font} fill="${col}">${esc(atom.el)}</text>`);
+  } else parts.push(`<text x="${fmt(p.x)}" y="${fmt(base)}" text-anchor="middle" font-size="${fmt(fs)}" ${font} fill="${col}">${esc(symOf(atom))}</text>`);
   let right = p.x + elW / 2;
   let left = p.x - elW / 2;
   if (h > 0) {
@@ -1745,7 +1748,7 @@ function drawLabel(ctx: Ctx, atom: Atom): void {
   const freeH = freeHAngle(atom) !== null;
   const vUp = side === 'up' && h > 0 && !freeH ? fs * 0.95 : 0;
   const vDown = side === 'down' && h > 0 && !freeH ? fs * 0.95 : 0;
-  const headW = /[_^]/.test(atom.el) ? layoutSegs(markupSegs(atom.el), fs).width : elW;
+  const headW = /[_^]/.test(atom.el) ? layoutSegs(markupSegs(symOf(atom)), fs).width : elW;
   ctx.ext?.set(atom.id, {
     x1: left,
     x2: right,
@@ -1833,7 +1836,7 @@ function electronSpots(mol: Molecule, atom: Atom, s: DrawingStyle, mode: 'off' |
     const ux = Math.cos(angles[idx]);
     const uy = Math.sin(angles[idx]);
     // Outside the symbol box (wider than high), or close to a bare vertex.
-    const box = labelled ? { hw: textWidth(atom.el, fs) / 2, hh: capHalf(fs) } : { hw: s.lineWidth, hh: s.lineWidth };
+    const box = labelled ? { hw: textWidth(symOf(atom), fs) / 2, hh: capHalf(fs) } : { hw: s.lineWidth, hh: s.lineWidth };
     const t = Math.min(Math.abs(ux) > 1e-6 ? box.hw / Math.abs(ux) : Infinity, Math.abs(uy) > 1e-6 ? box.hh / Math.abs(uy) : Infinity);
     const r = t + fs * 0.2;
     return { kind, x: p.x + ux * r, y: p.y + uy * r, ux, uy };
@@ -2276,6 +2279,31 @@ export function labelExtents(mol: Molecule, style: DrawingStyle): Map<number, { 
   const out = new Map<number, { x1: number; y1: number; x2: number; y2: number }>();
   for (const [id, e] of ctx.ext!) out.set(id, { x1: e.x1 / k, y1: e.y1 / k, x2: e.x2 / k, y2: e.y2 / k });
   return out;
+}
+
+/**
+ * Extent (model units) of one atom's drawn label, with its H, count and charge, or null for an
+ * unlabelled vertex. Curved arrows stop at a fixed margin around it, like bonds.
+ */
+export function labelExtentOf(mol: Molecule, atom: Atom, style: DrawingStyle): { x1: number; y1: number; x2: number; y2: number } | null {
+  cur = style;
+  const box = labelBox(mol, atom, style);
+  if (!box) return null;
+  const k = style.bondLength;
+  const ctx: Ctx = { mol, o: { style, colors: 'mono', dativeArrows: true }, pos: (a) => ({ x: a.x * k, y: a.y * k }), boxes: new Map([[atom.id, box]]), out: [], rings: [], aroBonds: new Set(), ext: new Map() };
+  drawLabel(ctx, atom);
+  const e = ctx.ext!.get(atom.id);
+  if (!e) return null;
+  const r = { x1: e.x1, y1: e.y1, x2: e.x2, y2: e.y2 };
+  // The charge written beside the symbol counts too.
+  if (atom.charge && !chargeAtBracket(mol, atom)) {
+    const c = chargeSpot(mol, atom, style).box;
+    r.x1 = Math.min(r.x1, atom.x * k + c.x1);
+    r.y1 = Math.min(r.y1, atom.y * k + c.y1);
+    r.x2 = Math.max(r.x2, atom.x * k + c.x2);
+    r.y2 = Math.max(r.y2, atom.y * k + c.y2);
+  }
+  return { x1: r.x1 / k, y1: r.y1 / k, x2: r.x2 / k, y2: r.y2 / k };
 }
 
 /** Charge text such as "3+", "2−", "+" (IUPAC: number before the sign, no circle for ions). */

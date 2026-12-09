@@ -11,15 +11,16 @@ import { FIXED_ELEMENTS, RecentElements } from './editor/recent-elements';
 import { parseCsz, serializeCsz } from './io/csz';
 import { hitLabel, resolveHit, searchStructures, type SearchHit } from './io/structure-search';
 import { toMolfileV3000 } from './io/molfile';
-import { defaultElementColor, elementColor } from './model/elements';
+import { defaultElementColor, elementColor, shownSymbol } from './model/elements';
 import { ACTIVE_SCHEME_KEY, adoptScheme, cleanScheme, exportScheme, importScheme, loadSchemes, saveSchemes, uniqueName, type ColorScheme } from './io/color-schemes';
 import { Molecule, type BondColoring } from './model/molecule';
 import { cszMetadata, extractCszFromSvg } from './io/svg-embed';
 import { renderSvgDocument } from './render/render';
 import { ARROW_NAMES, arrowIconSvg } from './render/arrows';
+import type { AlignMode } from './editor/align';
 import { curveIconSvg } from './render/curves';
 import { SHAPE_NAMES, shapeIconSvg } from './render/shapes';
-import { SHAPE_KINDS, type ShapeKind } from './model/molecule';
+import { TOOL_SHAPES, type ShapeKind } from './model/molecule';
 import { ARROW_KINDS, type ArrowKind } from './model/molecule';
 import { registerFonts } from './render/fonts';
 import { missingGlyphs, outlineText } from './render/outline';
@@ -261,8 +262,9 @@ arrowButtons.innerHTML =
   `<button data-curve="pair" title="Curved arrow, electron pair (full head): drag from the electrons (an atom's lone pair or a bond) to where they go (an atom or a bond)">${curveIconSvg('pair')}</button>` +
   `<button data-curve="single" title="Fishhook arrow, one electron (half head): drag from the electron to where it goes">${curveIconSvg('single')}</button>` +
   `<button data-plus title="Plus sign between structures: click where it goes">+</button>` +
-  SHAPE_KINDS.map((k) => `<button data-shape="${k}" title="${SHAPE_NAMES[k]}: drag to draw (Shift: ${k === 'line' ? 'angle grid' : k === 'ellipse' ? 'circle' : 'square'}); right-click for dashed outline and fill">${shapeIconSvg(k)}</button>`).join('') +
-  `<button data-arrange title="Arrange scheme: line up the selected structures, arrows and + signs (or everything) on one centre line per row, with even gaps">⇹ Arrange</button>` +
+  TOOL_SHAPES.map((k) => `<button data-shape="${k}" title="${SHAPE_NAMES[k]}: drag to draw (Shift: ${k === 'line' ? 'angle grid' : k === 'ellipse' ? 'circle' : 'square'}); right-click for dashed outline and fill${k === 'rect' ? '; drag the small handle inside its top left corner to round the corners (new rectangles keep the last radius)' : ''}">${shapeIconSvg(k)}</button>`).join('') +
+  `<button data-arrange title="Arrange scheme: line up the structures, arrows and + signs of each row on one centre line, with even gaps (the selection, or everything). Selected atoms that are only part of a structure set its height: they go on the centre line.">⇹ Arrange</button>` +
+  `<button data-align-menu title="Align, distribute or mirror the selected objects" aria-haspopup="true">⊟ Align…</button>` +
   `<button data-numbers title="Compound numbers: a bold number under each selected structure (or every structure), consecutive in reading order; right-click a number to type your own (3a)"><b>1</b>, <b>2</b></button>`;
 function markArrowKind(): void {
   arrowButtons.querySelectorAll<HTMLButtonElement>('[data-arrow]').forEach((b) => b.classList.toggle('active', editor.tool === 'arrow' && b.dataset.arrow === editor.arrowKind));
@@ -272,6 +274,47 @@ function markArrowKind(): void {
 }
 arrowButtons.querySelector('[data-numbers]')!.addEventListener('click', () => editor.addCompoundNumbers());
 arrowButtons.querySelector('[data-arrange]')!.addEventListener('click', () => editor.arrange());
+// Align / distribute / mirror: a small pop-up under its button.
+const ALIGN_ICON = (d: string) => `<svg class="tool-icon" viewBox="0 0 16 14" width="16" height="14" aria-hidden="true">${d}</svg>`;
+const alignPop = document.createElement('div');
+alignPop.className = 'align-pop';
+alignPop.hidden = true;
+alignPop.innerHTML = `
+  <div class="row"><span>Align</span>
+    <button data-align="left" title="Align left edges">${ALIGN_ICON('<path d="M1.5 1V13"/><rect x="3" y="3" width="10" height="3"/><rect x="3" y="8" width="6" height="3"/>')}</button>
+    <button data-align="centerX" title="Centre horizontally (one vertical axis)">${ALIGN_ICON('<path d="M8 1V13" stroke-dasharray="1.5 1.2"/><rect x="2" y="3" width="12" height="3"/><rect x="4.5" y="8" width="7" height="3"/>')}</button>
+    <button data-align="right" title="Align right edges">${ALIGN_ICON('<path d="M14.5 1V13"/><rect x="3" y="3" width="10" height="3"/><rect x="7" y="8" width="6" height="3"/>')}</button>
+    <button data-align="top" title="Align top edges">${ALIGN_ICON('<path d="M1 1.5H15"/><rect x="3" y="3" width="3" height="10"/><rect x="9" y="3" width="3" height="6"/>')}</button>
+    <button data-align="centerY" title="Centre vertically (one horizontal axis)">${ALIGN_ICON('<path d="M1 7H15" stroke-dasharray="1.5 1.2"/><rect x="3" y="1.5" width="3" height="11"/><rect x="9" y="4" width="3" height="6"/>')}</button>
+    <button data-align="bottom" title="Align bottom edges">${ALIGN_ICON('<path d="M1 12.5H15"/><rect x="3" y="1" width="3" height="10"/><rect x="9" y="5" width="3" height="6"/>')}</button>
+  </div>
+  <div class="row"><span>Space</span>
+    <button data-distribute="x" title="Equal horizontal gaps (three or more objects)">${ALIGN_ICON('<rect x="1" y="4" width="3" height="6"/><rect x="6.5" y="4" width="3" height="6"/><rect x="12" y="4" width="3" height="6"/>')}</button>
+    <button data-distribute="y" title="Equal vertical gaps (three or more objects)">${ALIGN_ICON('<rect x="5" y="0.5" width="6" height="3"/><rect x="5" y="5.5" width="6" height="3"/><rect x="5" y="10.5" width="6" height="3"/>')}</button>
+  </div>
+  <div class="row"><span>Mirror</span>
+    <button data-mirror="x" title="Mirror left ↔ right (selection or everything). True mirror image: stereocentres (R/S) and front/back of complexes are inverted.">${ALIGN_ICON('<path d="M8 0.5V13.5" stroke-dasharray="1.5 1.2"/><path d="M6 3L1.5 7L6 11Z"/><path d="M10 3L14.5 7L10 11Z" fill="none"/>')}</button>
+    <button data-mirror="y" title="Mirror top ↔ bottom (selection or everything). True mirror image: stereocentres (R/S) and front/back of complexes are inverted.">${ALIGN_ICON('<path d="M1 7H15" stroke-dasharray="1.5 1.2"/><path d="M4 5.5L8 1L12 5.5Z"/><path d="M4 8.5L8 13L12 8.5Z" fill="none"/>')}</button>
+  </div>`;
+document.body.appendChild(alignPop);
+const alignBtn = arrowButtons.querySelector<HTMLButtonElement>('[data-align-menu]')!;
+alignBtn.addEventListener('click', (e) => {
+  e.stopPropagation();
+  if (!alignPop.hidden) return void (alignPop.hidden = true);
+  const r = alignBtn.getBoundingClientRect();
+  alignPop.style.left = `${Math.max(4, Math.min(r.left, window.innerWidth - 260))}px`;
+  alignPop.style.top = `${r.bottom + 4}px`;
+  alignPop.hidden = false;
+});
+document.addEventListener('pointerdown', (e) => {
+  if (!alignPop.hidden && !alignPop.contains(e.target as Node) && !alignBtn.contains(e.target as Node)) alignPop.hidden = true;
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') alignPop.hidden = true;
+});
+alignPop.querySelectorAll<HTMLButtonElement>('[data-align]').forEach((b) => b.addEventListener('click', () => editor.align(b.dataset.align as AlignMode)));
+alignPop.querySelectorAll<HTMLButtonElement>('[data-distribute]').forEach((b) => b.addEventListener('click', () => editor.distribute(b.dataset.distribute as 'x' | 'y')));
+alignPop.querySelectorAll<HTMLButtonElement>('[data-mirror]').forEach((b) => b.addEventListener('click', () => editor.mirror(b.dataset.mirror as 'x' | 'y')));
 arrowButtons.querySelector('[data-plus]')!.addEventListener('click', (e) => {
   editor.tool = 'plus';
   document.querySelectorAll('[data-tool]').forEach((b) => b.classList.remove('active'));
@@ -470,7 +513,7 @@ const elementBox = $('#element-buttons');
 
 function elementButton(el: string, adaptive: boolean): HTMLButtonElement {
   const b = document.createElement('button');
-  b.textContent = el;
+  b.textContent = shownSymbol(el);
   b.dataset.el = el;
   if (adaptive) b.classList.add('adaptive');
   b.title = `Click atoms to make them ${el} (or hover an atom and type ${el})${adaptive ? ' · adapts to your usage' : ''}`;

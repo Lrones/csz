@@ -197,13 +197,26 @@ export interface TextBox {
  * structures, not an equilibrium), 'retro' ⇒ (retrosynthetic step), 'failed' → crossed out
  * (reaction that does not take place), 'dashed' (assumed or planned step).
  */
-export type ArrowKind = 'forward' | 'equilibrium' | 'resonance' | 'retro' | 'failed' | 'dashed';
-export const ARROW_KINDS: readonly ArrowKind[] = ['forward', 'equilibrium', 'resonance', 'retro', 'failed', 'dashed'];
+export type ArrowKind = 'forward' | 'equilibrium' | 'resonance' | 'retro' | 'failed' | 'blocked' | 'dashed';
+export const ARROW_KINDS: readonly ArrowKind[] = ['forward', 'equilibrium', 'resonance', 'retro', 'failed', 'blocked', 'dashed'];
 
 /**
- * A straight scheme arrow from the tail (x1, y1) to the head (x2, y2), in model units. The
- * reaction conditions are written above and below it (for a vertical arrow: to its right and
- * left), centred on its middle. Text may use the label markup (_x, ^x, *italic*, \alpha).
+ * A point the arrow passes through (model units). (hx, hy): its Bézier handle, the offset of the
+ * outgoing control point; unset = a smooth curve through the points (Catmull-Rom tangents).
+ */
+export interface ArrowPoint {
+  x: number;
+  y: number;
+  hx?: number;
+  hy?: number;
+}
+
+/**
+ * A scheme arrow from the tail (x1, y1) to the head (x2, y2), in model units: straight, or
+ * curved through `via` points (piecewise cubic Bézier). The reaction conditions are written
+ * above and below the chord (for a vertical arrow: to its right and left), centred on its
+ * middle. Text may use the label markup (_x, ^x, *italic*, **bold**, \alpha).
+ * 'failed' is crossed out (x), 'blocked' struck through twice (//).
  */
 export interface Arrow {
   id: number;
@@ -214,6 +227,24 @@ export interface Arrow {
   y2: number;
   above?: string;
   below?: string;
+  via?: ArrowPoint[];
+  /**
+   * Equilibrium only: where it lies, −0.5…0.5. Positive = towards the products (the forward
+   * arrow long, the back arrow shorter by this fraction), negative = the other way.
+   */
+  bias?: number;
+}
+
+/** Moves an arrow with its through points. */
+export function moveArrow(a: Arrow, dx: number, dy: number): void {
+  a.x1 += dx;
+  a.x2 += dx;
+  a.y1 += dy;
+  a.y2 += dy;
+  for (const v of a.via ?? []) {
+    v.x += dx;
+    v.y += dy;
+  }
 }
 
 /**
@@ -221,7 +252,13 @@ export interface Arrow {
  * line. (x1, y1)–(x2, y2) are opposite corners (for a line: its ends), in model units.
  */
 export type ShapeKind = 'rect' | 'roundrect' | 'ellipse' | 'line';
+/** All kinds a file may hold; 'roundrect' is read for old files and becomes a rect with a radius. */
 export const SHAPE_KINDS: readonly ShapeKind[] = ['rect', 'roundrect', 'ellipse', 'line'];
+/** Kinds offered in the tool bar and menus: one rectangle (its corners rounded by `radius`). */
+export const TOOL_SHAPES: readonly ShapeKind[] = ['rect', 'ellipse', 'line'];
+/** Corner radius of a legacy 'roundrect' (model units): a quarter of the shorter side, at most 0.3. */
+export const legacyRadius = (sh: { x1: number; y1: number; x2: number; y2: number }): number =>
+  Math.min(Math.abs(sh.x2 - sh.x1), Math.abs(sh.y2 - sh.y1), 1.2) * 0.25;
 
 export interface Shape {
   id: number;
@@ -236,6 +273,8 @@ export interface Shape {
   fill?: string;
   /** Outline colour (#rrggbb); unset = black. */
   color?: string;
+  /** Rectangle: corner radius in model units (bond lengths); unset = square corners. */
+  radius?: number;
 }
 
 /**
@@ -347,7 +386,7 @@ export class Molecule {
     }
     for (const a of other.arrows.values()) {
       const id = this.newId();
-      this.arrows.set(id, { ...a, id, x1: a.x1 + dx, x2: a.x2 + dx, y1: a.y1 + dy, y2: a.y2 + dy });
+      this.arrows.set(id, { ...a, id, x1: a.x1 + dx, x2: a.x2 + dx, y1: a.y1 + dy, y2: a.y2 + dy, ...(a.via ? { via: a.via.map((v) => ({ ...v, x: v.x + dx, y: v.y + dy })) } : {}) });
     }
     for (const sh of other.shapes.values()) {
       const id = this.newId();
@@ -522,7 +561,7 @@ export class Molecule {
     for (const b of this.brackets.values()) m.brackets.set(b.id, { ...b });
     for (const t of this.texts.values()) m.texts.set(t.id, { ...t });
     for (const f of this.ringFills.values()) m.ringFills.set(f.id, { ...f, atoms: [...f.atoms] });
-    for (const a of this.arrows.values()) m.arrows.set(a.id, { ...a });
+    for (const a of this.arrows.values()) m.arrows.set(a.id, { ...a, ...(a.via ? { via: a.via.map((v) => ({ ...v })) } : {}) });
     for (const c of this.curves.values()) m.curves.set(c.id, { ...c, from: { ...c.from }, to: { ...c.to } });
     for (const sh of this.shapes.values()) m.shapes.set(sh.id, { ...sh });
     m.nextId = this.nextId;

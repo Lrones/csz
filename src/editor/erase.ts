@@ -1,3 +1,4 @@
+import { distToArrow } from '../render/arrows';
 import { curvePartAt } from '../render/curves';
 import { shapePartAt } from '../render/shapes';
 import { bracketDistance, distToSegment, type Molecule, type Point } from '../model/molecule';
@@ -55,7 +56,7 @@ export function eraseAt(mol: Molecule, p: Point): boolean {
     }
   }
   for (const ar of [...mol.arrows.values()]) {
-    if (distToSegment(p, { x: ar.x1, y: ar.y1 }, { x: ar.x2, y: ar.y2 }) < BOND_RADIUS) {
+    if (distToArrow(ar, p) < BOND_RADIUS) {
       mol.arrows.delete(ar.id);
       changed = true;
     }

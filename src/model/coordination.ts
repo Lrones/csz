@@ -201,6 +201,24 @@ export function layoutCoordinationCentres(mol: Molecule, only?: ReadonlySet<numb
   return done;
 }
 
+/** Cost of a layout in which equal ligands are not mirror images of each other (≈ 50° turn of one ligand). */
+const SYMMETRY_PENALTY = 0.8;
+
+/** What makes two ligands equal for the symmetry rule: donor atoms, bond to the metal, fragment. */
+function ligandKey(mol: Molecule, arm: Arm, metal: number): string {
+  const donors = arm.atoms.map((id) => mol.atom(id).abbr ?? mol.atom(id).el).sort().join(',');
+  const bond = arm.bond !== undefined ? `${mol.bonds.get(arm.bond)!.kind}${mol.bonds.get(arm.bond)!.order}` : `η${arm.atoms.length}`;
+  const frag = [...arm.tree]
+    .filter((id) => id !== metal)
+    .map((id) => {
+      const a = mol.atom(id);
+      return `${a.abbr ?? a.el}${a.charge || ''}`;
+    })
+    .sort()
+    .join('');
+  return `${donors}|${bond}|${frag}`;
+}
+
 function arms(mol: Molecule, metal: number): Arm[] {
   const out: Arm[] = [];
   for (const b of mol.bondsOf(metal)) {
@@ -241,6 +259,11 @@ function layoutCentre(mol: Molecule, metalId: number, pinned: Set<number>): bool
     return Math.atan2(c.y - metal.y, c.x - metal.x);
   });
   const isPinned = list.map((arm) => arm.atoms.every((id) => pinned.has(id)));
+  // Equal ligands (same donor and fragment) should sit symmetrically: there must be a mirror
+  // line through the metal that maps every ligand onto an equal one. A small cost only, so a
+  // drawn isomer (cis/trans) is never changed for it.
+  const keys = list.map((arm) => ligandKey(mol, arm, metalId));
+  const symmetric = new Set(keys).size < keys.length;
 
   // Best variant, rotation, mirror and assignment of ligands to sites.
   let best: { cost: number; sites: Site[]; perm: number[] } | null = null;
@@ -275,6 +298,17 @@ function layoutCentre(mol: Molecule, metalId: number, pinned: Set<number>): bool
               if (a > rad(v.penalty ? 75 : 125)) cost += 100;
               else cost += 0.2 * a * a;
             }
+          }
+          if (symmetric && (!best || cost < best.cost)) {
+            const at = list.map((_, i) => sites[perm[i]]);
+            // Wedge and hash may swap too: the picture is then symmetric up to front and back.
+            const swap = (st: string) => (st === 'wedge' ? 'hash' : st === 'hash' ? 'wedge' : st);
+            const mirrored = (flip: (deg: number) => number, sw: boolean) =>
+              at.every((si, i) =>
+                at.some((sj, j) => keys[j] === keys[i] && sj.stereo === (sw ? swap(si.stereo) : si.stereo) && Math.abs(wrap(rad(flip(si.deg) - sj.deg))) < 0.02),
+              );
+            // Mirror lines through the metal: horizontal, vertical and the two diagonals.
+            if (![0, 45, 90, 135].some((ax) => mirrored((d) => 2 * ax - d, false) || mirrored((d) => 2 * ax - d, true))) cost += SYMMETRY_PENALTY;
           }
           if (!best || cost < best.cost) best = { cost, sites, perm };
         }

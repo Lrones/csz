@@ -46,12 +46,16 @@ describe('scheme arrows', () => {
     const m = arrowMetrics(style);
     expect(m.head).toBeCloseTo(10 * style.lineWidth);
     expect(m.width).toBeCloseTo(2.5 * style.lineWidth);
-    // An equilibrium arrow is two half-headed arrows: two triangles of three points each.
+    // An equilibrium arrow is two half-headed arrows: two shafts and two harpoons.
     const eq = arrowSvg({ id: 1, kind: 'equilibrium', x1: 0, y1: 0, x2: 3, y2: 0 }, style);
-    expect(eq.match(/<path d="M[^"]*Z"/g)).toHaveLength(2);
-    expect(eq.match(/<line /g)).toHaveLength(2);
+    expect(eq.match(/<path d="M[^"]*Z" fill/g)).toHaveLength(2);
+    expect(eq.match(/fill="none"/g)).toHaveLength(2);
+    // Crossed out: the two strokes of the cross, each over a white margin.
     const failed = arrowSvg({ id: 1, kind: 'failed', x1: 0, y1: 0, x2: 3, y2: 0 }, style);
-    expect(failed.match(/<line /g)).toHaveLength(3); // shaft and the two strokes of the cross
+    expect(failed.match(/<line /g)).toHaveLength(4);
+    expect(failed.match(/class="halo"/g)).toHaveLength(2);
+    const blocked = arrowSvg({ id: 1, kind: 'blocked', x1: 0, y1: 0, x2: 3, y2: 0 }, style);
+    expect(blocked.match(/class="halo"/g)).toHaveLength(2);
     expect(arrowSvg({ id: 1, kind: 'dashed', x1: 0, y1: 0, x2: 3, y2: 0 }, style)).toContain('stroke-dasharray');
   });
 
@@ -145,5 +149,57 @@ describe('double bond placement', () => {
     const o2 = k.addAtom('O', 1, 0);
     k.addBond(o1.id, c2.id, 2);
     expect(doubleBondPlacement(k, k.addBond(c2.id, o2.id, 2))).toBe(0);
+  });
+});
+
+describe('arrow heads and curves', () => {
+  it('harpoon: the tip lies on the inner edge of the shaft, the barb as wide as a full head', async () => {
+    const { harpoonPath } = await import('../src/render/arrows');
+    const m = arrowMetrics(style);
+    const lw = style.lineWidth;
+    const path = harpoonPath({ x: 100, y: 0 }, { x: 100 - m.center, y: 0 }, { x: 0, y: -1 }, m, lw);
+    const nums = path.match(/-?[\d.]+/g)!.map(Number);
+    // Tip on the inner edge (below the centre line by half the line width).
+    expect(nums[0]).toBeCloseTo(100);
+    expect(nums[1]).toBeCloseTo(lw / 2, 1);
+    // Barb at the full head's half width, outwards.
+    expect(nums[3]).toBeCloseTo(-m.width, 1);
+  });
+
+  it('equilibrium position: the back arrow is shorter when the equilibrium lies on the product side', () => {
+    const k = style.bondLength;
+    const xs = (bias: number) => {
+      const svg = arrowSvg({ id: 1, kind: 'equilibrium', x1: 0, y1: 0, x2: 4, y2: 0, bias }, style);
+      const shafts = [...svg.matchAll(/<path d="M([-\d.]+) [-\d.]+L([-\d.]+) [-\d.]+" fill="none"/g)].map((m) => Math.abs(Number(m[2]) - Number(m[1])));
+      return shafts;
+    };
+    const [even1, even2] = xs(0);
+    const [up, low] = xs(0.3);
+    expect(Math.abs(even1 - even2)).toBeLessThan(1e-6);
+    expect(up).toBeCloseTo(even1);
+    expect(low).toBeLessThan(up - 0.25 * 4 * k);
+  });
+
+  it('curved arrows pass through their points; a point is inserted in order', async () => {
+    const { arrowLine, addArrowPoint, distToArrow } = await import('../src/render/arrows');
+    const a = { id: 1, kind: 'forward' as const, x1: 0, y1: 0, x2: 4, y2: 0, via: [{ x: 2, y: -1 }] };
+    expect(distToArrow(a, { x: 2, y: -1 })).toBeLessThan(0.01);
+    expect(arrowLine(a, 1).curved).toBe(true);
+    addArrowPoint(a, { x: 1, y: -0.8 });
+    addArrowPoint(a, { x: 3, y: -0.8 });
+    expect(a.via.map((v) => v.x)).toEqual([1, 2, 3]);
+    // Conditions of a curved arrow stay centred on the chord, outside the bow.
+    const [above] = conditionBoxes({ ...a, above: 'hv' }, style);
+    expect(above.y2).toBeLessThan(-1 * style.bondLength);
+    expect((above.x1 + above.x2) / 2).toBeCloseTo(2 * style.bondLength);
+  });
+
+  it('keeps through points, handles and the equilibrium position in .csz', async () => {
+    const { parseCsz, serializeCsz } = await import('../src/io/csz');
+    const m = new Molecule();
+    const a = m.addArrow('equilibrium', 0, 0, 4, 0, { bias: 0.25, via: [{ x: 2, y: -1, hx: 0.5, hy: 0 }] });
+    const back = parseCsz(serializeCsz(m)).molecule.arrows.get(a.id)!;
+    expect(back.bias).toBe(0.25);
+    expect(back.via).toEqual([{ x: 2, y: -1, hx: 0.5, hy: 0 }]);
   });
 });

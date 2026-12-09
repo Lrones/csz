@@ -1,4 +1,4 @@
-import { ARROW_KINDS, BRACKET_KINDS, Molecule, type Arrow, type CurveEnd, type CurvedArrow, type Shape, SHAPE_KINDS, legacyRadius, type Atom, type Bond, type BondColoring, type Bracket, type Haptic, type RingFill, type TextBox } from '../model/molecule';
+import { ARROW_KINDS, HEAD_STYLES, isPair, partsOf, type HeadStyle, BRACKET_KINDS, Molecule, type Arrow, type CurveEnd, type CurvedArrow, type Shape, SHAPE_KINDS, legacyRadius, type Atom, type Bond, type BondColoring, type Bracket, type Haptic, type RingFill, type TextBox } from '../model/molecule';
 
 /**
  * The .csz format: plain JSON, the source of truth for every drawing.
@@ -125,7 +125,14 @@ function arrowOut(a: Arrow): Arrow {
       .map((v) => ({ x: round(v.x), y: round(v.y), ...(num(v.hx) && num(v.hy) ? { hx: round(v.hx!), hy: round(v.hy!) } : {}) }));
     if (via.length) out.via = via;
   }
-  if (out.kind === 'equilibrium' && num(a.bias) && a.bias) out.bias = Math.max(-0.5, Math.min(0.5, round(a.bias)));
+  // Own parts (where they differ from the kind), checked against the allowed values.
+  if (HEAD_STYLES.includes(a.head as HeadStyle)) out.head = a.head;
+  if (HEAD_STYLES.includes(a.tail as HeadStyle)) out.tail = a.tail;
+  if (a.line === 'solid' || a.line === 'dashed') out.line = a.line;
+  if (a.lines === 1 || a.lines === 2) out.lines = a.lines;
+  if (a.mark === 'none' || a.mark === 'x' || a.mark === '//') out.mark = a.mark;
+  if (a.stack === 1 || a.stack === 3) out.stack = a.stack;
+  if (isPair(partsOf(out)) && num(a.bias) && a.bias) out.bias = Math.max(-0.8, Math.min(0.8, round(a.bias)));
   return out;
 }
 

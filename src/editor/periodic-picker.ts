@@ -75,15 +75,21 @@ export class PeriodicPicker {
     if (generic) {
       generic.innerHTML = '<span class="periodic-generic-title">Generic groups</span>';
       for (const g of GENERIC_GROUPS) {
+        // Picked and coloured like an element: click picks, press and hold opens the colour.
         const b = document.createElement('button');
         b.className = 'generic-tile';
-        b.innerHTML = shownSymbol(g.el).replace(/\^(\d)/, '<sup>$1</sup>');
-        b.title = `${g.title} · click to pick`;
-        b.addEventListener('click', () => {
-          this.onPick(g.el);
-          this.close();
+        b.innerHTML = `<span class="sym">${shownSymbol(g.el).replace(/\^(\d)/, '<sup>$1</sup>')}</span>`;
+        b.title = `${g.title} · click to pick, hold for options`;
+        b.addEventListener('mouseenter', () => {
+          if (!this.press) this.showInfo(g.el);
         });
+        b.addEventListener('pointerdown', (e) => this.onDown(e, g.el, b));
+        b.addEventListener('pointermove', (e) => this.onMove(e));
+        b.addEventListener('pointerup', () => this.onUp());
+        b.addEventListener('pointercancel', () => this.endPress());
+        b.addEventListener('contextmenu', (e) => e.preventDefault());
         generic.appendChild(b);
+        this.tiles.set(g.el, b);
       }
     }
     root.querySelector('#periodic-legend')!.innerHTML = (Object.keys(LABELS) as Category[])
@@ -235,7 +241,14 @@ export class PeriodicPicker {
   }
 
   private showInfo(symbol: string): void {
-    const c = CELLS.find((x) => x.symbol === symbol)!;
+    const c = CELLS.find((x) => x.symbol === symbol);
+    if (!c) {
+      const g = GENERIC_GROUPS.find((x) => x.el === symbol);
+      this.info.innerHTML =
+        `<div class="title"><b style="color:${this.colors.get(symbol)}">${shownSymbol(symbol).replace(/\^(\d)/, '<sup>$1</sup>')}</b><span class="name">generic group</span></div>` +
+        `<div>${g?.title ?? ''}</div><div>No hydrogens, no mass, no SMILES</div>`;
+      return;
+    }
     const info = element(symbol);
     const pl = placement(c.number);
     const valences = allowedValences(symbol, 0);

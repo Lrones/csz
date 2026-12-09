@@ -16,12 +16,12 @@ import { ACTIVE_SCHEME_KEY, adoptScheme, cleanScheme, exportScheme, importScheme
 import { Molecule, type BondColoring } from './model/molecule';
 import { cszMetadata, extractCszFromSvg } from './io/svg-embed';
 import { renderSvgDocument } from './render/render';
-import { ARROW_NAMES, arrowIconSvg } from './render/arrows';
+import { arrowIconSvg } from './render/arrows';
+import { arrowPanelHtml, bindArrowPanel } from './editor/arrow-panel';
 import type { AlignMode } from './editor/align';
 import { curveIconSvg } from './render/curves';
 import { SHAPE_NAMES, shapeIconSvg } from './render/shapes';
 import { TOOL_SHAPES, type ShapeKind } from './model/molecule';
-import { ARROW_KINDS, type ArrowKind } from './model/molecule';
 import { registerFonts } from './render/fonts';
 import { missingGlyphs, outlineText } from './render/outline';
 import { initStyleDialog } from './style-dialog';
@@ -254,21 +254,25 @@ function clearTemplates(): void {
   document.querySelectorAll('[data-ring].active, #element-buttons button.active').forEach((b) => b.classList.remove('active'));
 }
 
-// Scheme arrows: each kind is a button of the arrow tool; the two curved (electron-pushing)
-// arrows are buttons of the curve tool.
+// Scheme arrows: one button for reaction arrows and one for curved (electron-pushing) arrows.
+// Each shows the kind new arrows get; a click picks the tool and opens the choice of kinds.
 const arrowButtons = $('#arrow-buttons');
 arrowButtons.innerHTML =
-  ARROW_KINDS.map((k) => `<button data-arrow="${k}" title="${ARROW_NAMES[k][1]} · drag to draw, click for a standard arrow">${arrowIconSvg(k)}</button>`).join('') +
-  `<button data-curve="pair" title="Curved arrow, electron pair (full head): drag from the electrons (an atom's lone pair or a bond) to where they go (an atom or a bond)">${curveIconSvg('pair')}</button>` +
-  `<button data-curve="single" title="Fishhook arrow, one electron (half head): drag from the electron to where it goes">${curveIconSvg('single')}</button>` +
+  `<button data-arrow title="Reaction arrows: drag to draw (snaps to the angle grid, Shift: free), click for a standard arrow. Click this button again to choose the kind or build your own (heads, line, mark)." aria-haspopup="true"></button>` +
+  `<button data-curve title="Curved (electron-pushing) arrows: drag from the electrons (an atom's lone pair or a bond) to where they go. Click this button again to choose electron pair or single electron." aria-haspopup="true"></button>` +
   `<button data-plus title="Plus sign between structures: click where it goes">+</button>` +
   TOOL_SHAPES.map((k) => `<button data-shape="${k}" title="${SHAPE_NAMES[k]}: drag to draw (Shift: ${k === 'line' ? 'angle grid' : k === 'ellipse' ? 'circle' : 'square'}); right-click for dashed outline and fill${k === 'rect' ? '; drag the small handle inside its top left corner to round the corners (new rectangles keep the last radius)' : ''}">${shapeIconSvg(k)}</button>`).join('') +
   `<button data-arrange title="Arrange scheme: line up the structures, arrows and + signs of each row on one centre line, with even gaps (the selection, or everything). Selected atoms that are only part of a structure set its height: they go on the centre line.">⇹ Arrange</button>` +
   `<button data-align-menu title="Align, distribute or mirror the selected objects" aria-haspopup="true">⊟ Align…</button>` +
   `<button data-numbers title="Compound numbers: a bold number under each selected structure (or every structure), consecutive in reading order; right-click a number to type your own (3a)"><b>1</b>, <b>2</b></button>`;
 function markArrowKind(): void {
-  arrowButtons.querySelectorAll<HTMLButtonElement>('[data-arrow]').forEach((b) => b.classList.toggle('active', editor.tool === 'arrow' && b.dataset.arrow === editor.arrowKind));
-  arrowButtons.querySelectorAll<HTMLButtonElement>('[data-curve]').forEach((b) => b.classList.toggle('active', editor.tool === 'curve' && b.dataset.curve === editor.curveKind));
+  const ab = arrowButtons.querySelector<HTMLButtonElement>('[data-arrow]')!;
+  const { kind, ...own } = editor.arrowStyle;
+  ab.innerHTML = arrowIconSvg(kind, own);
+  ab.classList.toggle('active', editor.tool === 'arrow');
+  const cb = arrowButtons.querySelector<HTMLButtonElement>('[data-curve]')!;
+  cb.innerHTML = curveIconSvg(editor.curveKind);
+  cb.classList.toggle('active', editor.tool === 'curve');
   arrowButtons.querySelector('[data-plus]')?.classList.toggle('active', editor.tool === 'plus');
   arrowButtons.querySelectorAll<HTMLButtonElement>('[data-shape]').forEach((b) => b.classList.toggle('active', editor.tool === 'shape' && b.dataset.shape === editor.shapeKind));
 }
@@ -284,6 +288,8 @@ alignPop.innerHTML = `
     <button data-align="left" title="Align left edges">${ALIGN_ICON('<path d="M1.5 1V13"/><rect x="3" y="3" width="10" height="3"/><rect x="3" y="8" width="6" height="3"/>')}</button>
     <button data-align="centerX" title="Centre horizontally (one vertical axis)">${ALIGN_ICON('<path d="M8 1V13" stroke-dasharray="1.5 1.2"/><rect x="2" y="3" width="12" height="3"/><rect x="4.5" y="8" width="7" height="3"/>')}</button>
     <button data-align="right" title="Align right edges">${ALIGN_ICON('<path d="M14.5 1V13"/><rect x="3" y="3" width="10" height="3"/><rect x="7" y="8" width="6" height="3"/>')}</button>
+  </div>
+  <div class="row"><span></span>
     <button data-align="top" title="Align top edges">${ALIGN_ICON('<path d="M1 1.5H15"/><rect x="3" y="3" width="3" height="10"/><rect x="9" y="3" width="3" height="6"/>')}</button>
     <button data-align="centerY" title="Centre vertically (one horizontal axis)">${ALIGN_ICON('<path d="M1 7H15" stroke-dasharray="1.5 1.2"/><rect x="3" y="1.5" width="3" height="11"/><rect x="9" y="4" width="3" height="6"/>')}</button>
     <button data-align="bottom" title="Align bottom edges">${ALIGN_ICON('<path d="M1 12.5H15"/><rect x="3" y="1" width="3" height="10"/><rect x="9" y="5" width="3" height="6"/>')}</button>
@@ -297,6 +303,7 @@ alignPop.innerHTML = `
     <button data-mirror="y" title="Mirror top ↔ bottom (selection or everything). True mirror image: stereocentres (R/S) and front/back of complexes are inverted.">${ALIGN_ICON('<path d="M1 7H15" stroke-dasharray="1.5 1.2"/><path d="M4 5.5L8 1L12 5.5Z"/><path d="M4 8.5L8 13L12 8.5Z" fill="none"/>')}</button>
   </div>`;
 document.body.appendChild(alignPop);
+makeDraggable(alignPop);
 const alignBtn = arrowButtons.querySelector<HTMLButtonElement>('[data-align-menu]')!;
 alignBtn.addEventListener('click', (e) => {
   e.stopPropagation();
@@ -312,6 +319,50 @@ document.addEventListener('pointerdown', (e) => {
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') alignPop.hidden = true;
 });
+// Choice of arrow kinds under the two arrow buttons (same look as the Align pop-up).
+const kindPop = document.createElement('div');
+kindPop.className = 'align-pop kind-pop';
+kindPop.hidden = true;
+document.body.appendChild(kindPop);
+let kindPopFor: HTMLButtonElement | null = null;
+function fillKindPop(): void {
+  if (kindPopFor?.dataset.arrow !== undefined) {
+    kindPop.innerHTML = arrowPanelHtml(editor.arrowStyle);
+    bindArrowPanel(
+      kindPop,
+      () => editor.arrowStyle,
+      (st) => {
+        editor.arrowStyle = st;
+        markArrowKind();
+        fillKindPop();
+      },
+    );
+  } else {
+    const k = editor.curveKind;
+    kindPop.innerHTML = `<div class="row arrow-kinds"><span>Curved</span><button data-ck="pair" class="${k === 'pair' ? 'active' : ''}" title="Electron pair (full head)">${curveIconSvg('pair')} Pair</button><button data-ck="single" class="${k === 'single' ? 'active' : ''}" title="One electron (half head, fishhook)">${curveIconSvg('single')} One e⁻</button></div>`;
+    kindPop.querySelectorAll<HTMLButtonElement>('[data-ck]').forEach((b) =>
+      b.addEventListener('click', () => {
+        editor.curveKind = b.dataset.ck as 'pair' | 'single';
+        markArrowKind();
+        kindPop.hidden = true;
+      }),
+    );
+  }
+}
+function openKindPop(btn: HTMLButtonElement): void {
+  kindPopFor = btn;
+  fillKindPop();
+  const r = btn.getBoundingClientRect();
+  kindPop.style.left = `${Math.max(4, Math.min(r.left, window.innerWidth - 380))}px`;
+  kindPop.style.top = `${r.bottom + 4}px`;
+  kindPop.hidden = false;
+}
+document.addEventListener('pointerdown', (e) => {
+  if (!kindPop.hidden && !kindPop.contains(e.target as Node) && !kindPopFor?.contains(e.target as Node)) kindPop.hidden = true;
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') kindPop.hidden = true;
+});
 alignPop.querySelectorAll<HTMLButtonElement>('[data-align]').forEach((b) => b.addEventListener('click', () => editor.align(b.dataset.align as AlignMode)));
 alignPop.querySelectorAll<HTMLButtonElement>('[data-distribute]').forEach((b) => b.addEventListener('click', () => editor.distribute(b.dataset.distribute as 'x' | 'y')));
 alignPop.querySelectorAll<HTMLButtonElement>('[data-mirror]').forEach((b) => b.addEventListener('click', () => editor.mirror(b.dataset.mirror as 'x' | 'y')));
@@ -326,12 +377,12 @@ arrowButtons.querySelectorAll<HTMLButtonElement>('[data-arrow], [data-curve], [d
     if (btn.dataset.shape) {
       editor.tool = 'shape';
       editor.shapeKind = btn.dataset.shape as ShapeKind;
-    } else if (btn.dataset.arrow) {
-      editor.tool = 'arrow';
-      editor.arrowKind = btn.dataset.arrow as ArrowKind;
     } else {
-      editor.tool = 'curve';
-      editor.curveKind = btn.dataset.curve as 'pair' | 'single';
+      // A click picks the tool and opens the choice of kinds; a second click closes it.
+      const tool = btn.dataset.arrow !== undefined ? 'arrow' : 'curve';
+      editor.tool = tool;
+      if (!kindPop.hidden && kindPopFor === btn) kindPop.hidden = true;
+      else openKindPop(btn);
     }
     document.querySelectorAll('[data-tool]').forEach((b) => b.classList.remove('active'));
     markArrowKind();

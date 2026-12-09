@@ -1137,49 +1137,18 @@ function crossingGaps(ctx: Ctx): Map<number, { p: Point; q: Point; width: number
     return v;
   };
   const meet = (b1: Bond, b2: Bond) => near(b1.a, b2.a) || near(b1.a, b2.b) || near(b1.b, b2.a) || near(b1.b, b2.b);
-  for (let i = 0; i < bonds.length; i++) {
-    for (let j = i + 1; j < bonds.length; j++) {
-      const [bi, bj] = [bonds[i], bonds[j]];
-      if (meet(bi, bj)) continue;
-      const [p, p2] = seg[i];
-      const [q, q2] = seg[j];
-      const r = { x: p2.x - p.x, y: p2.y - p.y };
-      const d = { x: q2.x - q.x, y: q2.y - q.y };
-      const den = cross(r, d);
-      if (Math.abs(den) < 1e-9) continue;
-      const w = { x: q.x - p.x, y: q.y - p.y };
-      const t = cross(w, d) / den;
-      const u = cross(w, r) / den;
-      if (t <= 0.02 || t >= 0.98 || u <= 0.02 || u >= 0.98) continue;
-      const iOnTop = crossRank(bi) > crossRank(bj);
-      const tie = crossRank(bi) === crossRank(bj);
-      const [lower, upper, us] = iOnTop ? [bj, bi, seg[i]] : tie || !iOnTop ? [bi, bj, seg[j]] : [bi, bj, seg[j]];
-      const gap = width(upper) + 2 * crossClearance(s);
-      // The hole is a short piece of the upper bond centred on the crossing, just long enough to
-      // cut straight through the lower bond. Running the hole along the whole upper bond would
-      // end it at the upper bond's atom: a crossing near that end was then cut at a slant.
-      const X = { x: p.x + r.x * t, y: p.y + r.y * t };
-      const lu = Math.hypot(us[1].x - us[0].x, us[1].y - us[0].y) || 1;
-      const e = { x: (us[1].x - us[0].x) / lu, y: (us[1].y - us[0].y) / lu };
-      const ls = lower === bi ? seg[i] : seg[j];
-      const ll = Math.hypot(ls[1].x - ls[0].x, ls[1].y - ls[0].y) || 1;
-      const sin = Math.abs(cross(e, { x: (ls[1].x - ls[0].x) / ll, y: (ls[1].y - ls[0].y) / ll })) || 1;
-      // A double bond with its second line on one side is a band beside the bond line: the hole
-      // follows the upper band, and is long enough for the lower band on either side.
-      const sh = bandShift(upper, us);
-      const C = { x: X.x + sh.x, y: X.y + sh.y };
-      const half = (width(lower) + gap / 2) / sin + s.lineWidth;
-      const hp = { x: C.x - e.x * half, y: C.y - e.y * half };
-      const hq = { x: C.x + e.x * half, y: C.y + e.y * half };
-      out.set(lower.id, [...(out.get(lower.id) ?? []), { p: hp, q: hq, width: gap }]);
-    }
-  }
+  const shifted = bonds.map((b, i) => {
+    const sh = bandShift(b, seg[i]);
+    return seg[i].map((q) => ({ x: q.x + sh.x, y: q.y + sh.y }));
+  });
+  // Pairs already settled by a vertex lying on a bond: "lower:upper".
+  const under = new Set<string>();
   // An unlabelled atom that lies on (or right next to) another bond: its bonds run under that
   // bond, so all of them get the gap, not only the one that crosses it. Otherwise the vertex
   // would touch the upper bond and look bonded to it.
-  for (const up of bonds) {
-    const pa = ctx.pos(mol.atom(up.a));
-    const pb = ctx.pos(mol.atom(up.b));
+  for (const [ui, up] of bonds.entries()) {
+    // The drawn band of the upper bond (beside the bond line for a one-sided double bond).
+    const [pa, pb] = shifted[ui];
     const lu = Math.hypot(pb.x - pa.x, pb.y - pa.y) || 1;
     const e = { x: (pb.x - pa.x) / lu, y: (pb.y - pa.y) / lu };
     const gap = width(up) + 2 * crossClearance(s);
@@ -1205,6 +1174,63 @@ function crossingGaps(ctx: Ctx): Map<number, { p: Point; q: Point; width: number
         const hp = { x: X.x - e.x * half, y: X.y - e.y * half };
         const hq = { x: X.x + e.x * half, y: X.y + e.y * half };
         out.set(lb.id, [...(out.get(lb.id) ?? []), { p: hp, q: hq, width: gap }]);
+        under.add(`${lb.id}:${up.id}`);
+      }
+    }
+  }
+  for (let i = 0; i < bonds.length; i++) {
+    for (let j = i + 1; j < bonds.length; j++) {
+      const [bi, bj] = [bonds[i], bonds[j]];
+      if (meet(bi, bj)) continue;
+      // A vertex of one lying on the other already ran it underneath (one consistent order).
+      if (under.has(`${bi.id}:${bj.id}`) || under.has(`${bj.id}:${bi.id}`)) continue;
+      // Where the drawn bands cross: a one-sided double bond is a band beside its bond line.
+      const [p, p2] = shifted[i];
+      const [q, q2] = shifted[j];
+      const r = { x: p2.x - p.x, y: p2.y - p.y };
+      const d = { x: q2.x - q.x, y: q2.y - q.y };
+      const den = cross(r, d);
+      if (Math.abs(den) < 1e-9) continue;
+      const w = { x: q.x - p.x, y: q.y - p.y };
+      const t = cross(w, d) / den;
+      const u = cross(w, r) / den;
+      if (t <= 0.02 || t >= 0.98 || u <= 0.02 || u >= 0.98) continue;
+      const iOnTop = crossRank(bi) > crossRank(bj);
+      const tie = crossRank(bi) === crossRank(bj);
+      const [lower, upper, us] = iOnTop ? [bj, bi, seg[i]] : tie || !iOnTop ? [bi, bj, seg[j]] : [bi, bj, seg[j]];
+      const gap = width(upper) + 2 * crossClearance(s);
+      // The hole is a short piece of the upper bond centred on the crossing, just long enough to
+      // cut straight through the lower bond. Running the hole along the whole upper bond would
+      // end it at the upper bond's atom: a crossing near that end was then cut at a slant.
+      const X = { x: p.x + r.x * t, y: p.y + r.y * t };
+      const lu = Math.hypot(us[1].x - us[0].x, us[1].y - us[0].y) || 1;
+      const e = { x: (us[1].x - us[0].x) / lu, y: (us[1].y - us[0].y) / lu };
+      const ls = lower === bi ? seg[i] : seg[j];
+      const ll = Math.hypot(ls[1].x - ls[0].x, ls[1].y - ls[0].y) || 1;
+      const sin = Math.abs(cross(e, { x: (ls[1].x - ls[0].x) / ll, y: (ls[1].y - ls[0].y) / ll })) || 1;
+      // A double bond with its second line on one side is a band beside the bond line: the hole
+      // follows the upper band, and is long enough for the lower band on either side.
+      const C = X;
+      const half = (width(lower) + gap / 2) / sin + s.lineWidth;
+      const hp = { x: C.x - e.x * half, y: C.y - e.y * half };
+      const hq = { x: C.x + e.x * half, y: C.y + e.y * half };
+      out.set(lower.id, [...(out.get(lower.id) ?? []), { p: hp, q: hq, width: gap }]);
+      // The second line of a lower one-sided double bond is shorter than the bond: a crossing
+      // close to one end would leave a stub of it beyond the hole. Cut it away to that end.
+      const ish = bandShift(lower, ls);
+      if (ish.x || ish.y) {
+        const L = ls.map((q) => ({ x: q.x + 2 * ish.x, y: q.y + 2 * ish.y }));
+        const dl = { x: L[1].x - L[0].x, y: L[1].y - L[0].y };
+        const den2 = cross(e, dl);
+        if (Math.abs(den2) > 1e-9) {
+          const wv = { x: L[0].x - X.x, y: L[0].y - X.y };
+          const v = cross(e, wv) / -den2;
+          const at = (f: number) => ({ x: L[0].x + dl.x * f, y: L[0].y + dl.y * f });
+          const reach = (0.3 * s.bondLength) / ll;
+          const thin = 3 * s.lineWidth;
+          if (v > 0 && v < reach) out.get(lower.id)!.push({ p: at(-0.05), q: at(v), width: thin });
+          else if (v < 1 && v > 1 - reach) out.get(lower.id)!.push({ p: at(v), q: at(1.05), width: thin });
+        }
       }
     }
   }
@@ -2143,7 +2169,12 @@ export function renderBody(mol: Molecule, o: RenderOptions): string {
   for (const f of mol.ringFills.values()) {
     const closed = f.atoms.every((id, i) => mol.atoms.has(id) && mol.bondBetween(id, f.atoms[(i + 1) % f.atoms.length]));
     if (!closed) continue;
-    const pts = f.atoms.map((id) => ctx.pos(mol.atom(id)));
+    // A smaller fill shrinks towards the ring's centre (atoms drawn as they are).
+    const sc = f.scale ?? 1;
+    const raw = f.atoms.map((id) => ctx.pos(mol.atom(id)));
+    const cx = raw.reduce((t, q) => t + q.x, 0) / raw.length;
+    const cy = raw.reduce((t, q) => t + q.y, 0) / raw.length;
+    const pts = raw.map((q) => ({ x: cx + (q.x - cx) * sc, y: cy + (q.y - cy) * sc }));
     ctx.out.push(`<path class="ring-fill" d="M${pts.map((q) => `${fmt(q.x)} ${fmt(q.y)}`).join(' L')} Z" fill="${f.color}" stroke="none"/>`);
   }
   // Bond highlights first, under the atom highlights: broad bands with round ends, so the

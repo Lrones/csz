@@ -275,4 +275,26 @@ describe('freehand chain while drawing', () => {
     // A ring: more bonds than a tree would have.
     expect(final.bonds.size).toBe(final.atoms.size);
   });
+
+  it('keeps the drawn atoms when a long stroke closes on itself', async () => {
+    mod = await import('../src/editor/sketch');
+    // A large loop (radius 2): the chain laid down while drawing stays, the end closes the ring.
+    const stroke: Point[] = [];
+    for (let t = 0; t <= 2 * Math.PI + 0.05; t += 0.03) stroke.push({ x: 2 * Math.sin(t), y: -2 * Math.cos(t) });
+    const { history, final } = draw(stroke);
+    const frozen = history[history.length - 1];
+    expect(final.atoms.size).toBeGreaterThanOrEqual(frozen.length);
+    expect(final.atoms.size).toBeGreaterThan(8);
+    expect(final.bonds.size).toBe(final.atoms.size);
+    for (const b of final.bonds.values()) expect(dist(final.atom(b.a), final.atom(b.b))).toBeLessThan(1.5);
+  });
+
+  it('turns a hexagon-sized circle into a six-membered ring', async () => {
+    mod = await import('../src/editor/sketch');
+    const stroke: Point[] = [];
+    for (let t = 0; t <= 2 * Math.PI + 0.05; t += 0.03) stroke.push({ x: Math.sin(t), y: -Math.cos(t) });
+    const { final } = draw(stroke);
+    expect(final.atoms.size).toBe(6);
+    expect(final.bonds.size).toBe(6);
+  });
 });

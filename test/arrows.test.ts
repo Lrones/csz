@@ -189,7 +189,11 @@ describe('arrow heads and curves', () => {
     expect(arrowLine(a, 1).curved).toBe(true);
     addArrowPoint(a, { x: 1, y: -0.8 });
     addArrowPoint(a, { x: 3, y: -0.8 });
-    expect(a.via.map((v) => v.x)).toEqual([1, 2, 3]);
+    // Points go onto the curve (nearest point), in order along it.
+    const xs = a.via.map((v) => v.x);
+    expect(xs[0]).toBeCloseTo(1, 1);
+    expect(xs[1]).toBe(2);
+    expect(xs[2]).toBeCloseTo(3, 1);
     // Conditions of a curved arrow stay centred on the chord, outside the bow.
     const [above] = conditionBoxes({ ...a, above: 'hv' }, style);
     expect(above.y2).toBeLessThan(-1 * style.bondLength);
@@ -249,5 +253,49 @@ describe('bent arrow with one through point', () => {
       // Passes through the point.
       expect(Math.min(...l.pts.map((q) => Math.hypot(q.x - v.x, q.y - v.y)))).toBeLessThan(1e-6);
     }
+  });
+});
+
+describe('inserting a through point', () => {
+  it('keeps the shape of a bent arrow exactly', async () => {
+    const { arrowLine, addArrowPoint, distToArrow } = await import('../src/render/arrows');
+    const shapes = [
+      { id: 1, kind: 'forward', x1: 0, y1: 0, x2: 3, y2: 0, via: [{ x: 1.5, y: -1 }] },
+      { id: 2, kind: 'forward', x1: 0, y1: 0, x2: 4, y2: 1, via: [{ x: 1, y: -1 }, { x: 3, y: 1.5 }] },
+      { id: 3, kind: 'forward', x1: 0, y1: 0, x2: 3, y2: 0, via: [{ x: 1.5, y: -1, hx: 0.6, hy: 0.4 }] },
+    ] as Arrow[];
+    for (const a of shapes) {
+      const before = arrowLine(a, 1).pts;
+      const n = a.via!.length;
+      for (const f of [0.2, 0.55, 0.9]) {
+        const q = before[Math.round(f * (before.length - 1))];
+        addArrowPoint(a, { x: q.x + 0.03, y: q.y - 0.02 });
+      }
+      expect(a.via!.length).toBe(n + 3);
+      // Every old point of the curve is still on it.
+      for (const p of before) expect(distToArrow(a, p)).toBeLessThan(0.003);
+      // And it survives a .csz round trip.
+      const m = new Molecule();
+      m.arrows.set(a.id, a);
+      const back = parseCsz(serializeCsz(m)).molecule.arrows.get(a.id)!;
+      const flat = (o: unknown): number[] => (typeof o === 'number' ? [o] : o && typeof o === 'object' ? Object.values(o).flatMap(flat) : []);
+      expect(Object.keys(back).sort()).toEqual(Object.keys(a).sort());
+      expect(back.via!.map((v) => Object.keys(v).length)).toEqual(a.via!.map((v) => Object.keys(v).length));
+      flat(back).forEach((v, i) => expect(v).toBeCloseTo(flat(a)[i], 2));
+    }
+  });
+});
+
+describe('coloured arrows', () => {
+  it('draw the arrow in its colour, the conditions black, and keep it in .csz', () => {
+    const m = new Molecule();
+    const a = m.addArrow('forward', 0, 0, 3, 0, { color: '#D62728', above: 'H2' });
+    const svg = arrowSvg(a, style);
+    expect(svg).toContain('#D62728');
+    expect(svg).toMatch(/<text[^>]*fill="#000"/);
+    const c = m.addCurve('pair', { x: 0, y: 1 }, { x: 1, y: 1 }, { color: '#2563eb' });
+    const back = parseCsz(serializeCsz(m)).molecule;
+    expect(back.arrows.get(a.id)!.color).toBe('#d62728');
+    expect(back.curves.get(c.id)!.color).toBe('#2563eb');
   });
 });

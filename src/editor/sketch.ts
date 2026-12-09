@@ -279,7 +279,9 @@ export function applyStroke(mol: Molecule, raw: Point[], tool: BondTool = 'singl
   const c = corners(raw);
   const total = pathLength(raw);
   const closed = c.length >= 4 && dist(start, end) < Math.max(0.45, total * 0.12);
-  if (frozen && frozen.pts.length >= 2 && !closed) return continueFrozen(mol, raw, frozen);
+  // A chain already laid down while drawing stays as it is, also when the stroke closes on
+  // itself: the ring is then closed with one bond (no new regular ring that drops atoms).
+  if (frozen && frozen.pts.length >= 2) return continueFrozen(mol, raw, frozen);
 
   if (closed) {
     const pts = c.slice(0, -1);
@@ -467,7 +469,41 @@ function continueFrozen(mol: Molecule, raw: Point[], frozen: FrozenChain): Strok
   const prevDir = dir(atoms[k - 2], last);
   const lastTurn = k >= 3 ? Math.sign(norm(prevDir - dir(atoms[k - 3], atoms[k - 2]))) : 0;
   const res = trackStroke(mol, rest, last, { prevDir, lastTurn });
-  return { kind: 'chain', atoms: res.atoms[0] === last.id ? [...ids, ...res.atoms.slice(1)] : ids };
+  const chain = res.atoms[0] === last.id ? [...ids, ...res.atoms.slice(1)] : ids;
+  closeOnChain(mol, chain, raw[raw.length - 1]);
+  return { kind: 'chain', atoms: chain };
+}
+
+/**
+ * A stroke that ends on an earlier vertex of its own chain closes a ring there. The vertex keeps
+ * its place: the chain's last atom is bonded to it, or, when the last atom lies (almost) on it,
+ * replaced by it. Changes the chain array in place.
+ */
+function closeOnChain(mol: Molecule, chain: number[], end: Point): void {
+  if (chain.length < 4) return;
+  const lastId = chain[chain.length - 1];
+  const L = mol.atom(lastId);
+  let target: Atom | undefined;
+  let best = 0.5;
+  for (const id of chain.slice(0, -2)) {
+    const a = mol.atom(id);
+    const d = dist(a, end);
+    if (d < best && id !== lastId) {
+      best = d;
+      target = a;
+    }
+  }
+  if (!target) return;
+  if (dist(L, target) < 0.5) {
+    // The last atom is the vertex: hand its bonds over and drop it.
+    const prev = chain[chain.length - 2];
+    mol.removeAtom(lastId);
+    if (prev !== target.id && !mol.bondBetween(prev, target.id)) mol.addBond(prev, target.id);
+    chain[chain.length - 1] = target.id;
+  } else if (dist(L, target) < 1.45 && !mol.bondBetween(lastId, target.id)) {
+    mol.addBond(lastId, target.id);
+    chain.push(target.id);
+  }
 }
 
 /**

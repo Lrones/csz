@@ -85,7 +85,7 @@ export function arrowBeziers(a: Arrow): Cubic[] {
   }
   // One through point without a tangent handle: a circular arc through the three points, so
   // the arrow bends evenly from end to end (no kink at the ends).
-  if (P.length === 3 && (a.via![0].hx === undefined || a.via![0].hy === undefined)) {
+  if (P.length === 3 && !a.t1 && !a.t2 && (a.via![0].hx === undefined || a.via![0].hy === undefined)) {
     const arc = arcBeziers(P[0], P[1], P[2]);
     if (arc) return arc;
   }
@@ -98,12 +98,22 @@ export function arrowBeziers(a: Arrow): Cubic[] {
     const f = i === 0 || i === P.length - 1 ? 1 / 3 : 1 / 6;
     return { x: (next.x - prev.x) * f, y: (next.y - prev.y) * f };
   };
+  // Control point after point i, and before point i (own controls where set).
+  const last = P.length - 1;
+  const after = (i: number): Point => {
+    if (i === 0 && a.t1) return { x: P[0].x + a.t1.x, y: P[0].y + a.t1.y };
+    const h = handle(i);
+    return { x: P[i].x + h.x, y: P[i].y + h.y };
+  };
+  const before = (i: number): Point => {
+    if (i === last && a.t2) return { x: P[last].x + a.t2.x, y: P[last].y + a.t2.y };
+    const v = i > 0 && i < last ? a.via![i - 1] : undefined;
+    if (v && v.hx !== undefined && v.ix !== undefined && v.iy !== undefined) return { x: v.x + v.ix, y: v.y + v.iy };
+    const h = handle(i);
+    return { x: P[i].x - h.x, y: P[i].y - h.y };
+  };
   const out: Cubic[] = [];
-  for (let i = 0; i < P.length - 1; i++) {
-    const h0 = handle(i);
-    const h1 = handle(i + 1);
-    out.push({ p0: P[i], c1: { x: P[i].x + h0.x, y: P[i].y + h0.y }, c2: { x: P[i + 1].x - h1.x, y: P[i + 1].y - h1.y }, p3: P[i + 1] });
-  }
+  for (let i = 0; i < last; i++) out.push({ p0: P[i], c1: after(i), c2: before(i + 1), p3: P[i + 1] });
   return out;
 }
 
@@ -130,7 +140,9 @@ function arcBeziers(p0: Point, m: Point, p3: Point): Cubic[] | null {
   const piece = (a0: number, a1: number): Cubic[] => {
     const sw = sweep(a0, a1);
     // Arcs over 90° are split so the cubic stays close to the circle.
-    const n = Math.max(1, Math.ceil(Math.abs(sw) / (Math.PI / 2)));
+    // One cubic per half arc up to 180° (close enough to the circle, and a point inserted later
+    // keeps the shape exactly); larger arcs are split.
+    const n = Math.max(1, Math.ceil(Math.abs(sw) / Math.PI));
     const out: Cubic[] = [];
     for (let i = 0; i < n; i++) {
       const t0 = a0 + (sw * i) / n;
@@ -426,9 +438,11 @@ export function conditionBoxes(a: Arrow, style: DrawingStyle): ConditionBox[] {
 }
 
 /** The arrow with its conditions as SVG (text as <text>, outlined on export like all text). */
-export function arrowSvg(a: Arrow, style: DrawingStyle, color = '#000'): string {
+export function arrowSvg(a: Arrow, style: DrawingStyle, override?: string): string {
   const fs = style.fontSize;
-  let out = arrowShapeSvg(a, style, color);
+  // The arrow in its own colour; the conditions stay black (unless everything is drawn in one colour).
+  let out = arrowShapeSvg(a, style, override ?? a.color ?? '#000');
+  const color = override ?? '#000';
   for (const b of conditionBoxes(a, style)) {
     const x = b.anchor === 'start' ? b.x1 : b.anchor === 'end' ? b.x2 : (b.x1 + b.x2) / 2;
     b.lines.forEach((line, i) => {
@@ -522,6 +536,11 @@ export function nearestOnArrow(a: Arrow, p: Point): { f: number; x: number; y: n
  * arrow. Returns its index in `via`.
  */
 export function addArrowPoint(a: Arrow, p: Point): number {
+  // On a curve: split the curve at the nearest point, so its shape stays exactly as it is.
+  if (a.via?.length) {
+    const i = splitArrowAt(a, p);
+    if (i !== null) return i;
+  }
   // Order along the arrow as it is drawn now.
   const g = nearestOnArrow(a, p).f;
   const via = (a.via ??= []);
@@ -532,10 +551,54 @@ export function addArrowPoint(a: Arrow, p: Point): number {
   return i;
 }
 
+/**
+ * Inserts a through point on the curve nearest to p by splitting that Bézier segment (de
+ * Casteljau) and gives every point and both ends their present control points, so nothing of
+ * the shape changes. Returns the new point's index, or null if the curve has no simple form.
+ */
+function splitArrowAt(a: Arrow, p: Point): number | null {
+  const segs = arrowBeziers(a);
+  if (segs.length !== (a.via?.length ?? 0) + 1) return null;
+  let best = { d: Infinity, j: 0, t: 0.5 };
+  for (const [j, c] of segs.entries()) {
+    const N = 64;
+    for (let k = 1; k < N; k++) {
+      const q = bez(c, k / N);
+      const d = Math.hypot(q.x - p.x, q.y - p.y);
+      if (d < best.d) best = { d, j, t: k / N };
+    }
+  }
+  const { j, t } = best;
+  const c = segs[j];
+  const L = (u: Point, v: Point) => ({ x: u.x + (v.x - u.x) * t, y: u.y + (v.y - u.y) * t });
+  const a1 = L(c.p0, c.c1);
+  const b1 = L(c.c1, c.c2);
+  const c1 = L(c.c2, c.p3);
+  const a2 = L(a1, b1);
+  const b2 = L(b1, c1);
+  const m = L(a2, b2);
+  const all: Cubic[] = [...segs.slice(0, j), { p0: c.p0, c1: a1, c2: a2, p3: m }, { p0: m, c1: b2, c2: c1, p3: c.p3 }, ...segs.slice(j + 1)];
+  const rel = (q: Point, o: Point) => ({ x: q.x - o.x, y: q.y - o.y });
+  a.via = all.slice(1).map((s, k) => {
+    const o = s.p0;
+    const out = rel(s.c1, o);
+    const inn = rel(all[k].c2, o);
+    return { x: o.x, y: o.y, hx: out.x, hy: out.y, ix: inn.x, iy: inn.y };
+  });
+  a.t1 = rel(all[0].c1, all[0].p0);
+  const z = all[all.length - 1];
+  a.t2 = rel(z.c2, z.p3);
+  return j;
+}
+
 /** Removes through point i; the arrow is straight again when none is left. */
 export function removeArrowPoint(a: Arrow, i: number): void {
   a.via?.splice(i, 1);
-  if (a.via && !a.via.length) delete a.via;
+  if (a.via && !a.via.length) {
+    delete a.via;
+    delete a.t1;
+    delete a.t2;
+  }
 }
 
 /** Outgoing handle (absolute, model units) of every through point, as the curve uses it. */

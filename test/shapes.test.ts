@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parseCsz, serializeCsz } from '../src/io/csz';
-import { Molecule } from '../src/model/molecule';
+import { Molecule, dist } from '../src/model/molecule';
 import { bounds, renderBody } from '../src/render/render';
 import { shapePartAt, shapeSvg } from '../src/render/shapes';
 import { STYLES } from '../src/render/style';
@@ -88,5 +88,29 @@ describe('bold text markup', () => {
     const m = new Molecule();
     m.addText(0, 0, 'see **2**');
     expect(renderBody(m, { style, colors: 'mono', dativeArrows: true })).toContain('font-weight="bold">2<');
+  });
+});
+
+describe('ring fill size', () => {
+  it('shrinks the fill towards the ring centre and keeps the size in .csz', async () => {
+    const { ringFillHandle, ringFillScaleAt } = await import('../src/model/molecule');
+    const m = new Molecule();
+    const ids = [...Array(6)].map((_, i) => m.addAtom('C', Math.cos((i * Math.PI) / 3), Math.sin((i * Math.PI) / 3)).id);
+    ids.forEach((id, i) => m.addBond(id, ids[(i + 1) % 6]));
+    m.setRingFill(ids, '#fff6c2');
+    const f = m.ringFillOf(ids)!;
+    // Dragging the handle half way to the centre halves the fill.
+    const h = ringFillHandle(m, f);
+    f.scale = ringFillScaleAt(m, f, { x: h.x / 2, y: h.y / 2 });
+    expect(f.scale).toBeCloseTo(0.5, 2);
+    expect(dist(ringFillHandle(m, f), { x: 0, y: 0 })).toBeCloseTo(dist(h, { x: 0, y: 0 }) / 2, 3);
+    const path = /class="ring-fill" d="M([-\d.]+) ([-\d.]+)/.exec(renderBody(m, { style, colors: 'mono', dativeArrows: true }))!;
+    expect(Math.hypot(+path[1], +path[2])).toBeCloseTo(0.5 * style.bondLength, 0);
+    // A new colour keeps the size; the size survives a round trip.
+    m.setRingFill(ids, '#e3efff');
+    expect(m.ringFillOf(ids)!.scale).toBe(0.5);
+    expect(parseCsz(serializeCsz(m)).molecule.ringFillOf(ids)!.scale).toBe(0.5);
+    // Near the full size it snaps to the whole ring.
+    expect(ringFillScaleAt(m, f, { x: h.x * 2.1, y: h.y * 2.1 })).toBe(1);
   });
 });

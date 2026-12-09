@@ -307,7 +307,7 @@ alignBtn.addEventListener('click', (e) => {
   alignPop.hidden = false;
 });
 document.addEventListener('pointerdown', (e) => {
-  if (!alignPop.hidden && !alignPop.contains(e.target as Node) && e.target !== alignBtn) alignPop.hidden = true;
+  if (!alignPop.hidden && !alignPop.contains(e.target as Node) && !alignBtn.contains(e.target as Node)) alignPop.hidden = true;
 });
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') alignPop.hidden = true;

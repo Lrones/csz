@@ -1426,6 +1426,9 @@ section.collapsed > :not(h3) {
 }
 
 /* Align / distribute / mirror pop-up of the Scheme section. */
+.align-pop[hidden] {
+  display: none;
+}
 .align-pop {
   position: fixed;
   z-index: 40;

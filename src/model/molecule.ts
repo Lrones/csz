@@ -197,8 +197,69 @@ export interface TextBox {
  * structures, not an equilibrium), 'retro' ⇒ (retrosynthetic step), 'failed' → crossed out
  * (reaction that does not take place), 'dashed' (assumed or planned step).
  */
-export type ArrowKind = 'forward' | 'equilibrium' | 'resonance' | 'retro' | 'failed' | 'blocked' | 'dashed';
-export const ARROW_KINDS: readonly ArrowKind[] = ['forward', 'equilibrium', 'resonance', 'retro', 'failed', 'blocked', 'dashed'];
+export type ArrowKind = 'forward' | 'equilibrium' | 'resonance' | 'retro' | 'failed' | 'blocked' | 'dashed' | 'steps';
+/** The common arrows (presets of the parts below), in menu order. */
+export const ARROW_KINDS: readonly ArrowKind[] = ['forward', 'equilibrium', 'resonance', 'retro', 'failed', 'blocked', 'dashed', 'steps'];
+
+/** End of a scheme arrow: no head, filled head, open head (two strokes), half head (harpoon). */
+export type HeadStyle = 'none' | 'filled' | 'open' | 'half';
+export const HEAD_STYLES: readonly HeadStyle[] = ['none', 'filled', 'open', 'half'];
+
+/**
+ * The parts every scheme arrow is built from. `lines: 2` with a head at both ends is a pair of
+ * opposite arrows (equilibrium); with one head it is a double shaft (retrosynthesis).
+ * `stack: 3` draws three arrows under one another, each a head length further right
+ * (several reaction steps).
+ */
+export interface ArrowParts {
+  head: HeadStyle;
+  tail: HeadStyle;
+  line: 'solid' | 'dashed';
+  lines: 1 | 2;
+  mark: 'none' | 'x' | '//';
+  stack: 1 | 3;
+}
+
+const P = (p: Partial<ArrowParts>): ArrowParts => ({ head: 'filled', tail: 'none', line: 'solid', lines: 1, mark: 'none', stack: 1, ...p });
+export const KIND_PARTS: Record<ArrowKind, ArrowParts> = {
+  forward: P({}),
+  equilibrium: P({ head: 'half', tail: 'half', lines: 2 }),
+  resonance: P({ tail: 'filled' }),
+  retro: P({ head: 'open', lines: 2 }),
+  failed: P({ mark: 'x' }),
+  blocked: P({ mark: '//' }),
+  dashed: P({ line: 'dashed' }),
+  steps: P({ stack: 3 }),
+};
+const PART_KEYS = ['head', 'tail', 'line', 'lines', 'mark', 'stack'] as const;
+
+/** The parts an arrow is drawn with: its kind's, changed by its own settings. */
+export function partsOf(a: Pick<Arrow, 'kind'> & Partial<ArrowParts>): ArrowParts {
+  const out = { ...(KIND_PARTS[a.kind] ?? KIND_PARTS.forward) };
+  for (const k of PART_KEYS) if (a[k] !== undefined) (out as Record<string, unknown>)[k] = a[k];
+  return out;
+}
+
+/**
+ * Gives an arrow these parts: the kind whose preset they match (no own settings), else the
+ * closest kind with the differences as own settings.
+ */
+export function setParts(a: Arrow, parts: ArrowParts): void {
+  for (const k of PART_KEYS) delete a[k];
+  const same = (p: ArrowParts) => PART_KEYS.every((k) => p[k] === parts[k]);
+  const exact = ARROW_KINDS.find((k) => same(KIND_PARTS[k]));
+  if (exact) {
+    a.kind = exact;
+    return;
+  }
+  // Closest preset: most parts in common (the current kind wins ties).
+  const score = (k: ArrowKind) => PART_KEYS.filter((x) => KIND_PARTS[k][x] === parts[x]).length + (k === a.kind ? 0.5 : 0);
+  a.kind = [...ARROW_KINDS].sort((p, q) => score(q) - score(p))[0];
+  for (const k of PART_KEYS) if (KIND_PARTS[a.kind][k] !== parts[k]) (a as unknown as Record<string, unknown>)[k] = parts[k];
+}
+
+/** Arrows drawn as two opposite arrows (equilibrium-like): they have a position (bias). */
+export const isPair = (p: ArrowParts): boolean => p.lines === 2 && p.head !== 'none' && p.tail !== 'none';
 
 /**
  * A point the arrow passes through (model units). (hx, hy): its Bézier handle, the offset of the
@@ -229,10 +290,29 @@ export interface Arrow {
   below?: string;
   via?: ArrowPoint[];
   /**
-   * Equilibrium only: where it lies, −0.5…0.5. Positive = towards the products (the forward
-   * arrow long, the back arrow shorter by this fraction), negative = the other way.
+   * Pairs of opposite arrows (equilibrium) only: where the equilibrium lies, −0.8…0.8. Positive =
+   * towards the head end (the forward arrow long, the back arrow shorter), negative the other way.
    */
   bias?: number;
+  /** Own parts, where they differ from the kind's preset (see partsOf). */
+  head?: HeadStyle;
+  tail?: HeadStyle;
+  line?: 'solid' | 'dashed';
+  lines?: 1 | 2;
+  mark?: 'none' | 'x' | '//';
+  stack?: 1 | 3;
+}
+
+/** Turns an arrow round: tail and head (with their styles) and the through points swap. */
+export function reverseArrow(a: Arrow): void {
+  [a.x1, a.y1, a.x2, a.y2] = [a.x2, a.y2, a.x1, a.y1];
+  if (a.via) {
+    a.via.reverse();
+    for (const v of a.via) if (v.hx !== undefined && v.hy !== undefined) [v.hx, v.hy] = [-v.hx, -v.hy];
+  }
+  const p = partsOf(a);
+  setParts(a, { ...p, head: p.tail, tail: p.head });
+  if (a.bias) a.bias = -a.bias;
 }
 
 /** Moves an arrow with its through points. */

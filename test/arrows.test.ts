@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { parseCsz, serializeCsz } from '../src/io/csz';
-import { ARROW_KINDS, Molecule } from '../src/model/molecule';
-import { arrowExtent, arrowMetrics, arrowPartAt, arrowSvg, conditionBoxes, fitArrowToText } from '../src/render/arrows';
+import { ARROW_KINDS, Molecule, isPair, partsOf, reverseArrow, setParts, type Arrow } from '../src/model/molecule';
+import { arrowExtent, arrowMetrics, arrowPartAt, arrowShapeSvg, arrowSvg, conditionBoxes, fitArrowToText } from '../src/render/arrows';
 import { bounds, renderBody, renderSvgDocument } from '../src/render/render';
 import { STYLES } from '../src/render/style';
 import { eraseAt } from '../src/editor/erase';
@@ -98,7 +98,9 @@ describe('scheme arrows', () => {
     const a = { id: 1, kind: 'forward' as const, x1: 0, y1: 0, x2: 3, y2: 0, above: 'Δ' };
     expect(arrowPartAt(a, { x: 3.05, y: 0 }, style)).toBe('head');
     expect(arrowPartAt(a, { x: 0, y: 0.05 }, style)).toBe('tail');
-    expect(arrowPartAt(a, { x: 1.5, y: 0.1 }, style)).toBe('body');
+    expect(arrowPartAt(a, { x: 1.0, y: 0.1 }, style)).toBe('body');
+    // The round handle in the middle bends the arrow.
+    expect(arrowPartAt(a, { x: 1.5, y: 0.05 }, style)).toBe('bend');
     const box = conditionBoxes(a, style)[0];
     const k = style.bondLength;
     expect(arrowPartAt(a, { x: (box.x1 + box.x2) / 2 / k, y: (box.y1 + box.y2) / 2 / k }, style)).toBe('body');
@@ -201,5 +203,29 @@ describe('arrow heads and curves', () => {
     const back = parseCsz(serializeCsz(m)).molecule.arrows.get(a.id)!;
     expect(back.bias).toBe(0.25);
     expect(back.via).toEqual([{ x: 2, y: -1, hx: 0.5, hy: 0 }]);
+  });
+
+  it('are built from parts: presets, own parts, reversing', () => {
+    const a = { id: 1, kind: 'forward' as const, x1: 0, y1: 0, x2: 3, y2: 0 } as Arrow;
+    setParts(a, { ...partsOf(a), tail: 'half', head: 'half', lines: 2 });
+    expect(a.kind).toBe('equilibrium');
+    expect(a.head).toBeUndefined();
+    setParts(a, { ...partsOf(a), head: 'open', tail: 'open' });
+    expect(partsOf(a)).toMatchObject({ head: 'open', tail: 'open', lines: 2 });
+    expect(isPair(partsOf(a))).toBe(true);
+    const m = new Molecule();
+    const b = m.addArrow('forward', 0, 0, 2, 0, { mark: '//', line: 'dashed' });
+    const r = parseCsz(serializeCsz(m)).molecule.arrows.get(b.id)!;
+    expect(partsOf(r)).toMatchObject({ mark: '//', line: 'dashed', head: 'filled' });
+    // Reversing keeps the place and moves the head to the other end.
+    reverseArrow(b);
+    expect([b.x1, b.x2]).toEqual([2, 0]);
+    expect(partsOf(b)).toMatchObject({ head: 'none', tail: 'filled' });
+    // Several steps: three heads.
+    const st = arrowShapeSvg({ id: 2, kind: 'steps', x1: 0, y1: 0, x2: 3, y2: 0 }, style);
+    expect(st.match(/<path d="[^"]*Z" fill/g)).toHaveLength(3);
+    // An open head at both ends of one line: two open strokes, no filled heads.
+    const open = arrowShapeSvg({ id: 3, kind: 'forward', x1: 0, y1: 0, x2: 3, y2: 0, head: 'open', tail: 'open' }, style);
+    expect(open).not.toMatch(/Z" fill/);
   });
 });

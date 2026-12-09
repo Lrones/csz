@@ -9,7 +9,7 @@ import { bondsIn as chargeFormBondsIn, drawnForm, groupBonds, modelForm, setForm
 import { ABBREVIATIONS, abbreviation, attachmentElement, findAbbreviation } from '../model/abbreviations';
 import { defaultHighlight, elementColor, genericFromTyped, isElementSymbol, isMetal, setCustomElementColors, shownSymbol } from '../model/elements';
 import type { ColorScheme } from '../io/color-schemes';
-import { Molecule, moveArrow, bracketDistance, dist, sameRing, distToSegment, ARROW_KINDS, type Arrow, type ArrowKind, type CurveEnd, type CurvedArrow, type Shape, type ShapeKind, TOOL_SHAPES, type Atom, type Bond, type BondColoring, type BondOrder, type Bracket, type BracketKind, type Point, type TextBox } from '../model/molecule';
+import { Molecule, moveArrow, isPair, partsOf, reverseArrow, bracketDistance, dist, sameRing, distToSegment, type Arrow, type ArrowKind, type CurveEnd, type CurvedArrow, type Shape, type ShapeKind, TOOL_SHAPES, type Atom, type Bond, type BondColoring, type BondOrder, type Bracket, type BracketKind, type Point, type TextBox } from '../model/molecule';
 
 /** Escapes text for an HTML attribute or element. */
 function esc(s: string): string {
@@ -55,10 +55,11 @@ function coloringButtons(current: BondColoring, col: string, el: string): string
 import { PART_ANGLE, hydrogenPosition, labelPartPositions, type LabelPart } from '../render/render';
 import { aromaticRings, bounds, cumulatedCarbon, bracketSvg, doubleBondPlacement, hasLabel, labelExtents, partialPosition, renderBody, ringCircleOverride, textBoxExtent } from '../render/render';
 import { normalizeStyle, styleById, type DrawingStyle } from '../render/style';
-import { ARROW_NAMES, addArrowPoint, arrowExtent, arrowLine, arrowIconSvg, arrowPartAt, arrowHandles, arrowPointAt, arrowShapeSvg, fitArrowToText, removeArrowPoint } from '../render/arrows';
+import { addArrowPoint, arrowExtent, arrowLine, arrowName, arrowPartAt, arrowHandles, bendHandle, arrowPointAt, arrowShapeSvg, fitArrowToText, removeArrowPoint } from '../render/arrows';
 import { addNumbers, renumber, structuresOf } from './numbers';
 import { SHAPE_NAMES, cornerRadius, radiusFromHandle, radiusHandle, shapeIconSvg, shapePartAt, shapeSvg } from '../render/shapes';
 import { arrangeScheme } from './arrange';
+import { applyArrowStyle, arrowPanelHtml, bindArrowPanel, styleOf, type ArrowStyle } from './arrow-panel';
 import { alignObjects, distributeObjects, mirrorObjects, type AlignMode, type ObjectSelection } from './align';
 import { bendThrough, bezierAt, curveGeometry, curveIconSvg, curvePartAt, curveSvg } from '../render/curves';
 import { makeDraggable } from './draggable';
@@ -86,7 +87,7 @@ type Hover =
   | { type: 'bracket'; id: number }
   | { type: 'text'; id: number }
   /** A scheme arrow: its tail or head end (drag to change length and direction) or its body. */
-  | { type: 'arrow'; id: number; part: 'tail' | 'head' | 'body' | 'point' | 'handle'; index?: number }
+  | { type: 'arrow'; id: number; part: 'tail' | 'head' | 'body' | 'bend' | 'point' | 'handle'; index?: number }
   /** A curved (electron-pushing) arrow: drag an end to another atom or bond, the body to bend it. */
   | { type: 'curve'; id: number; part: 'tail' | 'head' | 'body' }
   /** A shape: its corner (resize), the start of a line, or its outline (move). */
@@ -192,6 +193,15 @@ export class Editor {
   bracketKind: BracketKind = 'square';
   /** Kind of new scheme arrows; the last kind picked in an arrow menu or the tool bar. */
   arrowKind: ArrowKind = 'forward';
+  /** Style of new scheme arrows: the kind and parts picked last (tool bar or an arrow's menu). */
+  get arrowStyle(): ArrowStyle {
+    return this.arrowStyleValue;
+  }
+  set arrowStyle(s: ArrowStyle) {
+    this.arrowStyleValue = s;
+    this.arrowKind = s.kind;
+  }
+  private arrowStyleValue: ArrowStyle = { kind: 'forward' };
   /** Kind of new curved arrows: electron pair (full head) or single electron (fishhook). */
   curveKind: CurvedArrow['kind'] = 'pair';
   /** Kind of new shapes. */
@@ -713,6 +723,9 @@ export class Editor {
         const [x, y] = h.part === 'head' ? [ar.x2, ar.y2] : [ar.x1, ar.y1];
         marksOver += `<circle cx="${x * bl}" cy="${y * bl}" r="${0.14 * bl}" fill="#2563eb" fill-opacity="0.3"/>`;
       }
+      // The bend handle in the middle of a straight arrow.
+      const bh = bendHandle(ar);
+      if (bh) marksOver += `<circle cx="${bh.x * bl}" cy="${bh.y * bl}" r="${(h.part === 'bend' ? 0.075 : 0.055) * bl}" fill="#fff" stroke="#2563eb" stroke-width="1"/>`;
       marksOver += this.arrowPointMarks(ar, h.part === 'point' || h.part === 'handle' ? h.index : undefined);
     } else if (h?.type === 'part' && this.mol.atoms.has(h.id)) {
       const a = this.mol.atom(h.id);
@@ -1110,7 +1123,7 @@ export class Editor {
       const step = (this.style.snapAngle * Math.PI) / 180;
       ang = Math.round(ang / step) * step;
     }
-    return { id: 0, kind: this.arrowKind, x1: a.x, y1: a.y, x2: a.x + Math.cos(ang) * len, y2: a.y + Math.sin(ang) * len };
+    return { id: 0, ...this.arrowStyle, x1: a.x, y1: a.y, x2: a.x + Math.cos(ang) * len, y2: a.y + Math.sin(ang) * len };
   }
 
   /** The shape a drag of the shape tool from a to b draws (shift: square or circle, lines on the angle grid). */
@@ -1208,11 +1221,13 @@ export class Editor {
       return `${what} · drag to bend it (or to the other side), right-click for kind and side, Del delete`;
     }
     if (h.type === 'arrow') {
-      const name = ARROW_NAMES[this.mol.arrows.get(h.id)?.kind ?? 'forward'][0];
-      if (h.part === 'point') return `${name} arrow, through point · drag to bend, alt+drag for its tangent, double-click to remove`;
+      const arw = this.mol.arrows.get(h.id);
+      const name = arw ? arrowName(arw) : 'Reaction';
+      if (h.part === 'bend') return `${name} arrow, bend handle · drag to bend the arrow (adds a through point)`;
+      if (h.part === 'point') return `${name} arrow, through point · drag to bend, Ctrl+drag (⌘ on a Mac) for its tangent, double-click to remove`;
       if (h.part === 'handle') return `${name} arrow, tangent handle · drag to shape the curve (shift: angle grid)`;
       if (h.part !== 'body') return `${name} arrow, ${h.part === 'head' ? 'head' : 'tail'} end · drag to change length and direction (snaps to the angle grid, shift: free)`;
-      return `${name} arrow · drag to move (arrow tool: drag to bend), double-click or right-click for conditions and kind, Del delete`;
+      return `${name} arrow · drag to move, drag the round handle in the middle to bend, double-click or right-click for conditions and kind, Del delete`;
     }
     return 'η bond · Del delete, right-click for more';
   }
@@ -1372,7 +1387,15 @@ export class Editor {
           this.cb.onStatus?.('Through point removed');
           return;
         }
-        this.gesture = { mode: 'arrowPoint', id, index, handle: part === 'handle' || e.altKey, start: p, moved: false, client };
+        // Ctrl (⌘ on a Mac) drags the tangent handle; Alt is panning.
+        this.gesture = { mode: 'arrowPoint', id, index, handle: part === 'handle' || e.ctrlKey || e.metaKey, start: p, moved: false, client };
+        return;
+      }
+      if (part === 'bend') {
+        // The round handle in the middle: any tool bends the arrow there.
+        const ar = this.mol.arrows.get(id)!;
+        const mid = { x: (ar.x1 + ar.x2) / 2, y: (ar.y1 + ar.y2) / 2 };
+        this.gesture = { mode: 'arrowPoint', id, handle: false, start: mid, moved: false, client };
         return;
       }
       if (part !== 'body') {
@@ -1806,7 +1829,7 @@ export class Editor {
     if (g.mode === 'arrowPoint') {
       if (g.moved) {
         this.commit();
-        this.cb.onStatus?.('Arrow bent · drag the point to shape it, alt+drag its handle, double-click the point to remove it');
+        this.cb.onStatus?.('Arrow bent · drag the point to shape it, Ctrl+drag (⌘ on a Mac) for its tangent, double-click the point to remove it');
       } else if (g.index === undefined) this.openArrowMenu(g.id, g.client.x, g.client.y);
       return;
     }
@@ -1836,11 +1859,12 @@ export class Editor {
       return;
     }
     if (g.mode === 'arrow') {
-      const ar = this.newArrow(g.start, p, g.free) ?? { id: 0, kind: this.arrowKind, x1: g.start.x, y1: g.start.y, x2: g.start.x + 2.5, y2: g.start.y };
-      const made = this.mol.addArrow(ar.kind, ar.x1, ar.y1, ar.x2, ar.y2);
+      const ar = this.newArrow(g.start, p, g.free) ?? { id: 0, ...this.arrowStyle, x1: g.start.x, y1: g.start.y, x2: g.start.x + 2.5, y2: g.start.y };
+      const { kind, ...own } = this.arrowStyle;
+      const made = this.mol.addArrow(ar.kind, ar.x1, ar.y1, ar.x2, ar.y2, own);
       this.commit();
       this.setHover({ type: 'arrow', id: made.id, part: 'body' });
-      this.cb.onStatus?.(`${ARROW_NAMES[made.kind][0]} arrow added · click it (or right-click) to write the conditions above and below, drag its ends to change it`);
+      this.cb.onStatus?.(`${arrowName(made)} arrow added · click it (or right-click) to write the conditions above and below, drag its ends to change it`);
       return;
     }
     if (g.mode === 'pan') return;
@@ -2371,13 +2395,10 @@ export class Editor {
   private arrowMenu(id: number): void {
     const ar = this.mol.arrows.get(id)!;
     const before = JSON.stringify(ar);
-    const kindBtn = (k: ArrowKind) =>
-      `<button data-kind="${k}" class="${ar.kind === k ? 'active' : ''}" title="${ARROW_NAMES[k][1]}">${arrowIconSvg(k)}</button>`;
     const vertical = Math.abs(ar.x2 - ar.x1) < Math.abs(ar.y2 - ar.y1) * 0.6;
     const [upper, lower] = vertical ? ['Right', 'Left'] : ['Above', 'Below'];
     this.menu.innerHTML = `
-      <div class="row arrow-kinds"><span>Arrow</span>${ARROW_KINDS.map(kindBtn).join('')}</div>
-      <div class="row eq-bias" ${ar.kind === 'equilibrium' ? '' : 'hidden'}><span title="Position of the equilibrium: the arrow towards the favoured side is drawn longer">Position</span><small>left</small><input type="range" data-bias min="-0.4" max="0.4" step="0.05" value="${ar.bias ?? 0}" title="Equilibrium position: middle = balanced; right = products favoured (forward arrow longer)"/><small>right</small><button data-bias0 title="Balanced equilibrium">Even</button></div>
+      <div class="arrow-panel"></div>
       ${ar.via?.length ? '<div class="row"><span>Path</span><button data-straight title="Remove all through points">Straighten</button></div>' : ''}
       <div class="row text-format"><button data-wrap="_" title="Subscript (selection or next character): _{..}">x<sub>2</sub></button><button data-wrap="^" title="Superscript: ^{..}">x<sup>2</sup></button><button data-wrap="*" title="Italic: *..*"><i>I</i></button><button data-wrap="**" title="Bold: **..**"><b>B</b></button></div>
       <div class="greek-pad">${TEXT_PAD.map((c) => `<button data-ins="${c}" title="Insert ${c}">${c}</button>`).join('')}</div>
@@ -2420,24 +2441,56 @@ export class Editor {
         }
       });
     }
-    this.menu.querySelectorAll<HTMLButtonElement>('[data-kind]').forEach((btn) =>
-      btn.addEventListener('click', () => {
-        ar.kind = btn.dataset.kind as ArrowKind;
-        this.arrowKind = ar.kind; // new arrows use the last kind picked
-        this.cb.onArrowKind?.(ar.kind);
-        this.menu.querySelectorAll('[data-kind]').forEach((b) => b.classList.toggle('active', b === btn));
-        (this.menu.querySelector('.eq-bias') as HTMLElement).hidden = ar.kind !== 'equilibrium';
-        this.render();
-      }),
-    );
-    const biasInput = this.menu.querySelector<HTMLInputElement>('[data-bias]')!;
-    const setBias = (v: number) => {
-      ar.bias = Math.abs(v) < 1e-6 ? undefined : Math.round(v * 100) / 100;
-      biasInput.value = String(ar.bias ?? 0);
-      this.render();
+    // Kind, parts and position: rebuilt after each change so the buttons show the state.
+    const panel = this.menu.querySelector<HTMLElement>('.arrow-panel')!;
+    const showPanel = () => {
+      const p = partsOf(ar);
+      const pair = isPair(p);
+      const oneHead = !pair && (p.head === 'none') !== (p.tail === 'none');
+      // Which way the head points on screen: the arrow's main direction.
+      const horiz = Math.abs(ar.x2 - ar.x1) >= Math.abs(ar.y2 - ar.y1);
+      const [neg, pos] = horiz ? ['Left', 'Right'] : ['Up', 'Down'];
+      const headAt = (p.head !== 'none' ? 1 : -1) * Math.sign(horiz ? ar.x2 - ar.x1 : ar.y2 - ar.y1);
+      const posRow = pair
+        ? `<div class="row eq-bias"><span title="Position of the equilibrium: the arrow towards the favoured side is drawn longer">Position</span><small>${neg.toLowerCase()}</small><input type="range" data-bias min="-0.8" max="0.8" step="0.02" value="${ar.bias ?? 0}" title="Equilibrium position: snaps to the middle (balanced); towards the head end = forward arrow longer"/><small>${pos.toLowerCase()}</small></div>`
+        : `<div class="row"><span>Position</span><button data-dir="-1" class="${oneHead && headAt < 0 ? 'active' : ''}" ${oneHead ? '' : 'disabled'} title="${oneHead ? `Head on the ${neg.toLowerCase()}` : 'No effect: the arrow has a head at both ends or none'}">◀ ${neg}</button><button data-dir="1" class="${oneHead && headAt > 0 ? 'active' : ''}" ${oneHead ? '' : 'disabled'} title="${oneHead ? `Head on the ${pos.toLowerCase()}` : 'No effect: the arrow has a head at both ends or none'}">${pos} ▶</button></div>`;
+      panel.innerHTML = arrowPanelHtml(styleOf(ar)) + posRow;
+      bindArrowPanel(
+        panel,
+        () => styleOf(ar),
+        (st) => {
+          applyArrowStyle(ar, st);
+          if (!isPair(partsOf(ar))) delete ar.bias;
+          // New arrows use the style picked last.
+          this.arrowStyle = styleOf(ar);
+          this.cb.onArrowKind?.(ar.kind);
+          this.render();
+          showPanel();
+        },
+      );
+      panel.querySelectorAll<HTMLButtonElement>('[data-dir]').forEach((b) =>
+        b.addEventListener('click', () => {
+          if (Number(b.dataset.dir) !== headAt) reverseArrow(ar);
+          this.render();
+          showPanel();
+        }),
+      );
+      const biasInput = panel.querySelector<HTMLInputElement>('[data-bias]');
+      if (biasInput) {
+        // The slider runs left → right on screen; bias is towards the head end.
+        const toScreen = Math.sign(horiz ? ar.x2 - ar.x1 : ar.y2 - ar.y1) || 1;
+        biasInput.value = String((ar.bias ?? 0) * toScreen);
+        biasInput.addEventListener('input', () => {
+          let v = Number(biasInput.value);
+          if (Math.abs(v) < 0.1) v = 0; // snaps to the middle
+          biasInput.value = String(v);
+          const b = Math.round(v * toScreen * 100) / 100;
+          ar.bias = b === 0 ? undefined : b;
+          this.render();
+        });
+      }
     };
-    biasInput.addEventListener('input', () => setBias(Number(biasInput.value)));
-    this.menu.querySelector('[data-bias0]')!.addEventListener('click', () => setBias(0));
+    showPanel();
     this.menu.querySelector('[data-straight]')?.addEventListener('click', () => {
       delete ar.via;
       this.render();

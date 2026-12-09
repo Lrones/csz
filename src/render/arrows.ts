@@ -1,5 +1,5 @@
 import { textSegs } from '../model/label-parser';
-import type { Arrow, Point } from '../model/molecule';
+import { isPair, partsOf, type Arrow, type ArrowParts, type HeadStyle, type Point } from '../model/molecule';
 import { layoutSegs, segTspans } from './render';
 import type { DrawingStyle } from './style';
 
@@ -183,13 +183,22 @@ function stroke(points: Point[], color: string, style: DrawingStyle, dash = ''):
   return `<path d="${d}" fill="none" stroke="${color}" stroke-width="${fmt(style.lineWidth)}" stroke-linecap="${style.lineCap ?? 'butt'}" stroke-linejoin="round"${dash ? ` stroke-dasharray="${dash}"` : ''}/>`;
 }
 
+/** Half the distance between the two arrows of a pair: wider when a head is full, so heads do not overlap. */
+const pairGap = (p: ArrowParts, m: ArrowMetrics, lw: number) =>
+  p.head === 'half' && p.tail === 'half' ? m.eqGap / 2 : m.width * 1.15 + lw * 0.8;
+
+/** Half the distance between neighbouring arrows of a step stack (pt). */
+const stackGap = (m: ArrowMetrics, lw: number) => m.width * 2 + lw * 1.5;
+
 /** How far the drawn arrow reaches to either side of its centre line (pt). */
 function halfThickness(a: Arrow, style: DrawingStyle): number {
   const m = arrowMetrics(style);
-  if (a.kind === 'equilibrium') return m.eqGap / 2 + m.width;
-  if (a.kind === 'retro') return m.retroHalf * 2.2;
-  if (a.kind === 'failed' || a.kind === 'blocked') return style.bondLength * 0.22;
-  return m.width;
+  const p = partsOf(a);
+  let h = m.width;
+  if (p.lines === 2) h = isPair(p) ? pairGap(p, m, style.lineWidth) + m.width : m.retroHalf * 2.2;
+  if (p.stack === 3) h = stackGap(m, style.lineWidth) + m.width;
+  if (p.mark !== 'none') h = Math.max(h, style.bondLength * 0.22);
+  return h;
 }
 
 /** How far a curved arrow's line bows out from its chord to the side of n (pt, ≥ 0). */
@@ -204,9 +213,19 @@ function bow(a: Arrow, k: number, n: Point): number {
 /** Options for drawing (icons draw their marks larger). */
 interface ShapeOptions {
   markScale?: number;
+  /** Longer dashes (icons). */
+  dashScale?: number;
 }
 
-/** The arrow itself (no text) as SVG. */
+/** Open head (two strokes meeting at the tip); `half`: only the stroke on the side `out`. */
+function openHead(tip: Point, d: Point, n: Point, arm: number, wide: number, color: string, lw: number, half = 0): string {
+  const p1 = at(tip, d, -arm, n, wide);
+  const p2 = at(tip, d, -arm, n, -wide);
+  const path = half > 0 ? `M${pt(p1)}L${pt(tip)}` : half < 0 ? `M${pt(p2)}L${pt(tip)}` : `M${pt(p1)}L${pt(tip)}L${pt(p2)}`;
+  return `<path d="${path}" fill="none" stroke="${color}" stroke-width="${fmt(lw)}" stroke-linecap="butt" stroke-linejoin="miter" stroke-miterlimit="4"/>`;
+}
+
+/** The arrow itself (no text) as SVG, built from its parts (see partsOf). */
 export function arrowShapeSvg(a: Arrow, style: DrawingStyle, color = '#000', opt: ShapeOptions = {}): string {
   const m = arrowMetrics(style);
   const lw = style.lineWidth;
@@ -214,87 +233,108 @@ export function arrowShapeSvg(a: Arrow, style: DrawingStyle, color = '#000', opt
   const f = frame(a, k);
   const line = arrowLine(a, k);
   const L = line.len;
+  const p = partsOf(a);
   const fill = (path: string) => `<path d="${path}" fill="${color}"/>`;
+  const ds = opt.dashScale ?? 1;
+  const dash = p.line === 'dashed' ? `${fmt(k * 0.14 * ds)} ${fmt(k * 0.09 * ds)}` : '';
   // Heads never take more than the arrow's length.
   const shrink = Math.min(1, L / (m.head * 2.2));
   const mm: ArrowMetrics = { ...m, head: m.head * shrink, center: m.center * shrink, width: m.width * Math.max(shrink, 0.6) };
   const P = (s: number, off = 0) => part(line, s, s, off, f.turn)[0];
-  switch (a.kind) {
-    case 'equilibrium': {
-      const g = m.eqGap / 2;
-      // Upper arrow to the head (barb outwards, above), lower arrow back to the tail (barb below).
-      // bias > 0: the back arrow is shorter (equilibrium on the product side), < 0 the other way.
-      const b = Math.max(-0.5, Math.min(0.5, a.bias ?? 0));
-      const cutUp = b < 0 ? (-b * L) / 2 : 0;
-      const cutLo = b > 0 ? (b * L) / 2 : 0;
-      const nUp = (s: number) => {
-        const d = along(line, s).d;
-        return { x: d.y * f.turn, y: -d.x * f.turn };
-      };
-      const up0 = cutUp;
-      const up1 = L - cutUp;
-      const lo0 = cutLo;
-      const lo1 = L - cutLo;
-      const upTip = P(up1, g);
-      const upNotch = P(up1 - mm.center, g);
-      const loTip = P(lo0, -g);
-      const loNotch = P(lo0 + mm.center, -g);
-      const nu = nUp(up1);
-      const nl = nUp(lo0);
-      return [
-        stroke(part(line, up0, up1 - mm.center, g, f.turn), color, style),
-        fill(harpoonPath(upTip, upNotch, nu, mm, lw)),
-        stroke(part(line, lo0 + mm.center, lo1, -g, f.turn), color, style),
-        fill(harpoonPath(loTip, loNotch, { x: -nl.x, y: -nl.y }, mm, lw)),
-      ].join('');
-    }
-    case 'resonance':
-      return [stroke(part(line, mm.center, L - mm.center, 0, f.turn), color, style), fill(headPath(P(L), P(L - mm.center), mm)), fill(headPath(P(0), P(mm.center), mm))].join('');
-    case 'retro': {
-      // Two parallel lines ending in an open chevron (⇒), corners mitred.
-      const r = m.retroHalf;
-      const arm = r * 2.2;
-      const tip = P(L);
-      const d = unit(tip.x - P(L - arm).x, tip.y - P(L - arm).y);
-      const n = { x: d.y * f.turn, y: -d.x * f.turn };
-      const p1 = at(tip, d, -arm, n, arm);
-      const p2 = at(tip, d, -arm, n, -arm);
-      return (
-        stroke(part(line, 0, L - r, r, f.turn), color, style) +
-        stroke(part(line, 0, L - r, -r, f.turn), color, style) +
-        `<path d="M${pt(p1)}L${pt(tip)}L${pt(p2)}" fill="none" stroke="${color}" stroke-width="${fmt(lw)}" stroke-linecap="butt" stroke-linejoin="miter" stroke-miterlimit="4"/>`
-      );
-    }
-    default: {
-      const dash = a.kind === 'dashed' ? `${fmt(k * 0.14)} ${fmt(k * 0.09)}` : '';
-      let out = stroke(part(line, 0, L - mm.center, 0, f.turn), color, style, dash) + fill(headPath(P(L), P(L - mm.center), mm));
-      if (a.kind === 'failed' || a.kind === 'blocked') {
-        // Over the middle of the arrow, with a white margin so that the mark lies on top of it:
-        // a cross (the reaction does not take place) or two strokes (//, blocked).
-        const { p: c, d } = along(line, L / 2);
-        const n = { x: d.y * f.turn, y: -d.x * f.turn };
-        const s = k * 0.22 * (opt.markScale ?? 1);
-        const strokes: [Point, Point][] = [];
-        if (a.kind === 'failed') {
-          const u = { x: (d.x + n.x) * Math.SQRT1_2, y: (d.y + n.y) * Math.SQRT1_2 };
-          const v = { x: (d.x - n.x) * Math.SQRT1_2, y: (d.y - n.y) * Math.SQRT1_2 };
-          strokes.push([at(c, u, -s), at(c, u, s)], [at(c, v, -s), at(c, v, s)]);
-        } else {
-          // Two parallel strokes leaning forwards (about 60° to the arrow), a little apart.
-          const lean = { x: d.x * 0.5 + n.x * 0.866, y: d.y * 0.5 + n.y * 0.866 };
-          const gap = s * 0.45;
-          for (const o of [-gap, gap]) {
-            const m0 = at(c, d, o);
-            strokes.push([at(m0, lean, -s), at(m0, lean, s)]);
-          }
-        }
-        const halo = lw * 3.2 * Math.max(1, (opt.markScale ?? 1) * 0.7);
-        for (const [p, q] of strokes) out += `<line x1="${fmt(p.x)}" y1="${fmt(p.y)}" x2="${fmt(q.x)}" y2="${fmt(q.y)}" stroke="#fff" stroke-width="${fmt(halo)}" stroke-linecap="round" class="halo"/>`;
-        for (const [p, q] of strokes) out += `<line x1="${fmt(p.x)}" y1="${fmt(p.y)}" x2="${fmt(q.x)}" y2="${fmt(q.y)}" stroke="${color}" stroke-width="${fmt(lw)}" stroke-linecap="${style.lineCap ?? 'butt'}"/>`;
+  /** Unit normal towards "above" at arc length s. */
+  const nAt = (s: number) => {
+    const d = along(line, s).d;
+    return { x: d.y * f.turn, y: -d.x * f.turn };
+  };
+  /** How far a head of this style reaches back along the line from its tip (where the shaft ends). */
+  const inset = (h: HeadStyle) => (h === 'filled' || h === 'half' ? mm.center : h === 'open' ? lw * 0.6 : 0);
+  /**
+   * One single-line arrow from arc length s0 to s1 at sideways offset `off`: a head at s1
+   * (style `h1`) and at s0 (style `h0`); half heads put their barb on side `side1` / `side0`.
+   */
+  const single = (s0: number, s1: number, off: number, h0: HeadStyle, h1: HeadStyle, side0: number, side1: number): string => {
+    let out = stroke(part(line, s0 + inset(h0), s1 - inset(h1), off, f.turn), color, style, dash);
+    const end = (s: number, h: HeadStyle, back: number, side: number) => {
+      if (h === 'none') return '';
+      const tip = P(s, off);
+      const notch = P(s - back * mm.center, off);
+      if (h === 'filled') return fill(headPath(tip, notch, mm));
+      const n = nAt(s);
+      if (h === 'half') return fill(harpoonPath(tip, notch, { x: n.x * side, y: n.y * side }, mm, lw));
+      const d = unit(tip.x - notch.x, tip.y - notch.y);
+      const nn = { x: -d.y, y: d.x };
+      return openHead(tip, d, nn, mm.head, mm.width * 1.15, color, lw);
+    };
+    out += end(s1, h1, 1, side1) + end(s0, h0, -1, side0);
+    return out;
+  };
+  let out = '';
+  if (p.lines === 2 && isPair(p)) {
+    // Two opposite arrows: the upper one to the head, the lower one back to the tail, barbs
+    // outwards. bias > 0: the back arrow is shorter (equilibrium on the head side).
+    const g = pairGap(p, m, lw);
+    const b = Math.max(-0.8, Math.min(0.8, a.bias ?? 0));
+    const cutUp = b < 0 ? (-b * L) / 2 : 0;
+    const cutLo = b > 0 ? (b * L) / 2 : 0;
+    out += single(cutUp, L - cutUp, g, 'none', p.head, 1, 1);
+    out += single(cutLo, L - cutLo, -g, p.tail, 'none', -1, -1);
+  } else if (p.lines === 2) {
+    // A double shaft (⇒) with a head over both lines at the end that has one.
+    const r = m.retroHalf;
+    const arm = r * 2.2;
+    const ends: { s: number; h: HeadStyle; sign: number }[] = [
+      { s: L, h: p.head, sign: 1 },
+      { s: 0, h: p.tail, sign: -1 },
+    ];
+    const cut = (h: HeadStyle) => (h === 'none' ? 0 : h === 'filled' ? arm * 1.6 : r);
+    for (const o of [r, -r]) out += stroke(part(line, cut(p.tail), L - cut(p.head), o, f.turn), color, style, dash);
+    for (const e of ends) {
+      if (e.h === 'none') continue;
+      const tip = P(e.s);
+      const back = P(e.s - e.sign * arm);
+      const d = unit(tip.x - back.x, tip.y - back.y);
+      const n = { x: -d.y, y: d.x };
+      if (e.h === 'filled') {
+        const bk = at(tip, d, -arm * 1.9);
+        const notch = at(tip, d, -arm * 1.6);
+        out += fill(`M${pt(tip)}L${pt(at(bk, n, arm * 1.1))}L${pt(notch)}L${pt(at(bk, n, -arm * 1.1))}Z`);
+      } else {
+        const nu = nAt(e.s);
+        const side = (n.x * nu.x + n.y * nu.y > 0 ? 1 : -1) * e.sign;
+        out += openHead(tip, d, n, arm, arm, color, lw, e.h === 'half' ? side : 0);
       }
-      return out;
     }
+  } else if (p.stack === 3) {
+    // Several steps: three arrows under one another, each a head length further on.
+    const g = stackGap(m, lw);
+    const sh = Math.min(mm.head, L / 4);
+    [g, 0, -g].forEach((o, i) => (out += single(i * sh, L - (2 - i) * sh, o, p.tail, p.head, -1, 1)));
+  } else out += single(0, L, 0, p.tail, p.head, -1, 1);
+  if (p.mark !== 'none') {
+    // Over the middle of the arrow, with a white margin so that the mark lies on top of it:
+    // a cross (the reaction does not take place) or two strokes (//, blocked).
+    const { p: c, d } = along(line, L / 2);
+    const n = { x: d.y * f.turn, y: -d.x * f.turn };
+    const s = k * 0.22 * (opt.markScale ?? 1);
+    const strokes: [Point, Point][] = [];
+    if (p.mark === 'x') {
+      const u = { x: (d.x + n.x) * Math.SQRT1_2, y: (d.y + n.y) * Math.SQRT1_2 };
+      const v = { x: (d.x - n.x) * Math.SQRT1_2, y: (d.y - n.y) * Math.SQRT1_2 };
+      strokes.push([at(c, u, -s), at(c, u, s)], [at(c, v, -s), at(c, v, s)]);
+    } else {
+      // Two parallel strokes leaning forwards (about 60° to the arrow), a little apart.
+      const lean = { x: d.x * 0.5 + n.x * 0.866, y: d.y * 0.5 + n.y * 0.866 };
+      const gap = s * 0.45;
+      for (const o of [-gap, gap]) {
+        const m0 = at(c, d, o);
+        strokes.push([at(m0, lean, -s), at(m0, lean, s)]);
+      }
+    }
+    const halo = lw * 3.2 * Math.max(1, (opt.markScale ?? 1) * 0.7);
+    for (const [q0, q1] of strokes) out += `<line x1="${fmt(q0.x)}" y1="${fmt(q0.y)}" x2="${fmt(q1.x)}" y2="${fmt(q1.y)}" stroke="#fff" stroke-width="${fmt(halo)}" stroke-linecap="round" class="halo"/>`;
+    for (const [q0, q1] of strokes) out += `<line x1="${fmt(q0.x)}" y1="${fmt(q0.y)}" x2="${fmt(q1.x)}" y2="${fmt(q1.y)}" stroke="${color}" stroke-width="${fmt(lw)}" stroke-linecap="${style.lineCap ?? 'butt'}"/>`;
   }
+  return out;
 }
 
 export interface ConditionBox {
@@ -460,11 +500,19 @@ export function arrowPointAt(a: Arrow, p: Point, reach = 0.15): { index: number;
   return null;
 }
 
-/** Arrow end or body under p (model units): 'tail', 'head' or 'body', or null. */
-export function arrowPartAt(a: Arrow, p: Point, style: DrawingStyle, reach = 0.18): 'tail' | 'head' | 'body' | null {
+/** The round handle in the middle of a straight arrow: dragging it bends the arrow. */
+export function bendHandle(a: Arrow): Point | null {
+  if (a.via?.length || Math.hypot(a.x2 - a.x1, a.y2 - a.y1) < 0.8) return null;
+  return { x: (a.x1 + a.x2) / 2, y: (a.y1 + a.y2) / 2 };
+}
+
+/** Arrow end, bend handle or body under p (model units), or null. */
+export function arrowPartAt(a: Arrow, p: Point, style: DrawingStyle, reach = 0.18): 'tail' | 'head' | 'bend' | 'body' | null {
   const end = Math.max(reach, 0.16);
   if (Math.hypot(p.x - a.x2, p.y - a.y2) < end) return 'head';
   if (Math.hypot(p.x - a.x1, p.y - a.y1) < end) return 'tail';
+  const bh = bendHandle(a);
+  if (bh && Math.hypot(p.x - bh.x, p.y - bh.y) < 0.11) return 'bend';
   const k = style.bondLength;
   const thick = halfThickness(a, style) / k;
   if (distToArrow(a, p) < reach + thick) return 'body';
@@ -474,11 +522,21 @@ export function arrowPartAt(a: Arrow, p: Point, style: DrawingStyle, reach = 0.1
 }
 
 /** Small picture of an arrow kind for menus and the tool bar (28 × 14 px). */
-export function arrowIconSvg(kind: Arrow['kind']): string {
-  const style = { bondLength: 10, lineWidth: 1.2, fontSize: 10, fontFamily: 'Arimo', lineCap: 'round' } as DrawingStyle;
-  // The marks of the struck-out arrows drawn larger, so that they read at icon size.
-  const shape = arrowShapeSvg({ id: 0, kind, x1: 0.25, y1: 0.7, x2: 2.55, y2: 0.7 }, style, 'currentColor', { markScale: 2.1 }).replace(/stroke="#fff"/g, 'stroke="var(--icon-bg, #fff)"');
+export function arrowIconSvg(kind: Arrow['kind'], parts?: Partial<ArrowParts>): string {
+  const stacked = partsOf({ kind, ...parts }).stack === 3;
+  const style = { bondLength: 10, lineWidth: stacked ? 0.7 : 1.2, fontSize: 10, fontFamily: 'Arimo', lineCap: 'round' } as DrawingStyle;
+  // The marks of the struck-out arrows and the dashes drawn larger, so that they read at icon size.
+  const shape = arrowShapeSvg({ id: 0, kind, x1: 0.25, y1: 0.7, x2: 2.55, y2: 0.7, ...parts }, style, 'currentColor', { markScale: 2.1, dashScale: 2.2 }).replace(
+    /stroke="#fff"/g,
+    'stroke="var(--icon-bg, #fff)"',
+  );
   return `<svg class="arrow-icon" viewBox="0 0 28 14" width="28" height="14" aria-hidden="true">${shape}</svg>`;
+}
+
+/** Name of an arrow for the status line: its kind, or "Arrow" when its parts were changed. */
+export function arrowName(a: Arrow): string {
+  const own = (['head', 'tail', 'line', 'lines', 'mark', 'stack'] as const).some((k) => a[k] !== undefined);
+  return own ? 'Arrow' : ARROW_NAMES[a.kind][0];
 }
 
 /** Names of the arrow kinds, for menus and tooltips. */
@@ -490,4 +548,5 @@ export const ARROW_NAMES: Record<Arrow['kind'], [string, string]> = {
   failed: ['No reaction (x)', 'Crossed-out arrow (x): the reaction does not take place'],
   blocked: ['No reaction (//)', 'Arrow struck through twice (//): the reaction does not take place'],
   dashed: ['Dashed', 'Dashed arrow: assumed, planned or several-step transformation'],
+  steps: ['Multiple steps', 'Several reaction steps: three arrows under one another'],
 };

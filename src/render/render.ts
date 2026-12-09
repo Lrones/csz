@@ -1113,6 +1113,14 @@ function crossingGaps(ctx: Ctx): Map<number, { p: Point; q: Point; width: number
     if (b.order > 1 && !ctx.aroBonds.has(b.id)) return (b.order - 1) * s.bondSpacing * s.bondLength + lw;
     return lw;
   };
+  /** Offset from the bond line to the middle of what is drawn (one-sided double bonds). */
+  const bandShift = (b: Bond, sg: Point[]): Point => {
+    if (b.order !== 2 || ctx.aroBonds.has(b.id) || b.stereo === 'bold' || b.stereo === 'wedge') return { x: 0, y: 0 };
+    const side = doubleBondSide(ctx, b);
+    const l = Math.hypot(sg[1].x - sg[0].x, sg[1].y - sg[0].y) || 1;
+    const h = (side * s.bondSpacing * s.bondLength) / 2;
+    return { x: (-(sg[1].y - sg[0].y) / l) * h, y: ((sg[1].x - sg[0].x) / l) * h };
+  };
   for (let i = 0; i < bonds.length; i++) {
     for (let j = i + 1; j < bonds.length; j++) {
       const [bi, bj] = [bonds[i], bonds[j]];
@@ -1140,9 +1148,13 @@ function crossingGaps(ctx: Ctx): Map<number, { p: Point; q: Point; width: number
       const ls = lower === bi ? seg[i] : seg[j];
       const ll = Math.hypot(ls[1].x - ls[0].x, ls[1].y - ls[0].y) || 1;
       const sin = Math.abs(cross(e, { x: (ls[1].x - ls[0].x) / ll, y: (ls[1].y - ls[0].y) / ll })) || 1;
-      const half = (width(lower) / 2 + gap / 2) / sin + s.lineWidth;
-      const hp = { x: X.x - e.x * half, y: X.y - e.y * half };
-      const hq = { x: X.x + e.x * half, y: X.y + e.y * half };
+      // A double bond with its second line on one side is a band beside the bond line: the hole
+      // follows the upper band, and is long enough for the lower band on either side.
+      const sh = bandShift(upper, us);
+      const C = { x: X.x + sh.x, y: X.y + sh.y };
+      const half = (width(lower) + gap / 2) / sin + s.lineWidth;
+      const hp = { x: C.x - e.x * half, y: C.y - e.y * half };
+      const hq = { x: C.x + e.x * half, y: C.y + e.y * half };
       out.set(lower.id, [...(out.get(lower.id) ?? []), { p: hp, q: hq, width: gap }]);
     }
   }
@@ -1168,7 +1180,11 @@ function crossingGaps(ctx: Ctx): Map<number, { p: Point; q: Point; width: number
         if (crossRank(lb) > crossRank(up)) continue;
         const o = ctx.pos(mol.atom(lb.a === at.id ? lb.b : lb.a));
         const lo = Math.hypot(o.x - q.x, o.y - q.y) || 1;
-        const sin = Math.max(0.3, Math.abs(cross(e, { x: (o.x - q.x) / lo, y: (o.y - q.y) / lo })));
+        const sin0 = Math.abs(cross(e, { x: (o.x - q.x) / lo, y: (o.y - q.y) / lo }));
+        // A bond lying along the upper one (two rings drawn over each other) is not cut: both
+        // would vanish where they overlap. They are drawn on top of each other instead.
+        if (sin0 < 0.2) continue;
+        const sin = Math.max(0.3, sin0);
         const half = (width(lb) / 2 + gap / 2) / sin + off + s.lineWidth;
         const hp = { x: X.x - e.x * half, y: X.y - e.y * half };
         const hq = { x: X.x + e.x * half, y: X.y + e.y * half };

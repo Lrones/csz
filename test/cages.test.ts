@@ -102,6 +102,26 @@ describe('crossing bonds', () => {
     expect(renderBody(m, o).match(/<g mask=/g)).toHaveLength(3);
   });
 
+  it('cuts the gap along the drawn band of a one-sided double bond', () => {
+    const m = new Molecule();
+    const up = m.addBond(m.addAtom('C', 0, 0).id, m.addAtom('C', 1, 0).id, 2, { depth: 'front' });
+    up.position = 1;
+    m.addBond(m.addAtom('C', 0.5, -0.6).id, m.addAtom('C', 0.5, 0.6).id);
+    const hole = renderBody(m, o).match(/<mask[^]*?<line x1="[-\d.]+" y1="([-\d.]+)"[^>]*y2="([-\d.]+)"/)!;
+    // The hole's middle line lies half the bond spacing off the bond line, towards the second line.
+    const k = STYLES[0].bondLength;
+    expect(Math.abs(+hole[1])).toBeCloseTo((STYLES[0].bondSpacing * k) / 2, 1);
+    expect(+hole[1]).toBeCloseTo(+hole[2], 3);
+  });
+
+  it('keeps bonds of two rings drawn over each other where they overlap', () => {
+    const m = new Molecule();
+    m.addBond(m.addAtom('C', 0, 0).id, m.addAtom('C', 1, 0).id);
+    // A second bond along the first one, its atom lying on the first bond.
+    m.addBond(m.addAtom('C', 0.5, 0).id, m.addAtom('C', 1.5, 0).id);
+    expect(renderBody(m, o)).not.toContain('<mask');
+  });
+
   it('leaves bonds that only meet at an atom alone', () => {
     const m = new Molecule();
     const a = m.addAtom('C', 0, 0);

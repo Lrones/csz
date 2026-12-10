@@ -334,7 +334,10 @@ export async function cleanStructure(mol: Molecule, ids?: Iterable<number>): Pro
       }
     }
     // Wedges: RDKit chooses them for the new layout (only where wedges or hashes were drawn,
-    // and only at movable stereocentres); a mirrored group swaps wedge and hash.
+    // and only at movable stereocentres); a mirrored group swaps wedge and hash. Wedges and
+    // hashes at atoms that are no stereocentre (RDKit wedges nothing there) show perspective,
+    // e.g. methyl groups on an arene in front of a metal: they stay as drawn (Leon 2026-12-10).
+    const stereoCentres = new Set([...fresh.bonds.values()].filter((fb) => fb.stereo === 'wedge' || fb.stereo === 'hash').map((fb) => idOf.get(fb.a)!));
     for (const fb of fresh.bonds.values()) {
       const a = idOf.get(fb.a)!;
       const b = idOf.get(fb.b)!;
@@ -342,6 +345,7 @@ export async function cleanStructure(mol: Molecule, ids?: Iterable<number>): Pro
       const bond = mol.bondBetween(a, b);
       if (!bond || (bond.stereo !== 'wedge' && bond.stereo !== 'hash' && fb.stereo === 'none')) continue;
       if (bond.stereo !== 'wedge' && bond.stereo !== 'hash' && bond.stereo !== 'none') continue;
+      if ((bond.stereo === 'wedge' || bond.stereo === 'hash') && fb.stereo === 'none' && !stereoCentres.has(bond.a)) continue;
       let st: 'wedge' | 'hash' | 'none' = fb.stereo === 'wedge' || fb.stereo === 'hash' ? fb.stereo : 'none';
       if (mirrored.has(a) && st !== 'none') st = st === 'wedge' ? 'hash' : 'wedge';
       bond.stereo = st;

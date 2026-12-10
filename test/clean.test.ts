@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { analyse, cleanStructure, smilesToMolecule } from '../src/chem/rdkit';
 import { alignRigid, components, rotateAtoms, separateParts, straightenAngle } from '../src/model/layout';
 import { Molecule } from '../src/model/molecule';
+import { ferrocene } from '../src/examples';
 
 const lengths = (m: Molecule) => [...m.bonds.values()].map((b) => Math.hypot(m.atom(b.a).x - m.atom(b.b).x, m.atom(b.a).y - m.atom(b.b).y));
 
@@ -203,5 +204,27 @@ describe('Clean with a selection', () => {
     });
     // Unselected ring atoms stay where they were.
     expect(a.ring[3].x).toBeCloseTo(-1, 9);
+  });
+  it('keeps perspective wedges at atoms that are no stereocentre (methyls on an arene)', async () => {
+    const m = ferrocene();
+    const top = [...m.atoms.values()].filter((a) => a.el === 'C').reduce((b, a) => (a.y < b.y ? a : b));
+    const ring: number[] = [];
+    const cy = top.y - 2.3;
+    for (let i = 0; i < 6; i++) {
+      const t = Math.PI / 2 + (i * Math.PI) / 3;
+      ring.push(m.addAtom('C', top.x + Math.cos(t) * 1.1, cy + Math.sin(t)).id);
+    }
+    for (let i = 0; i < 6; i++) m.addBond(ring[i], ring[(i + 1) % 6], i % 2 ? 2 : 1);
+    const link = m.addBond(top.id, ring[0], 1, { stereo: 'wedge' });
+    const methyl: number[] = [];
+    for (let i = 1; i < 6; i++) {
+      const t = Math.PI / 2 + (i * Math.PI) / 3;
+      const me = m.addAtom('C', top.x + 2.2 * Math.cos(t), cy + 2 * Math.sin(t));
+      methyl.push((i === 5 ? m.addBond(me.id, ring[i], 1, { stereo: 'wedge' }) : m.addBond(ring[i], me.id, 1, { stereo: i === 1 ? 'hash' : 'bold' })).id);
+    }
+    const before = methyl.map((id) => m.bonds.get(id)!.stereo);
+    await cleanStructure(m);
+    expect(m.bonds.get(link.id)!.stereo).toBe('wedge');
+    expect(methyl.map((id) => m.bonds.get(id)!.stereo)).toEqual(before);
   });
 });

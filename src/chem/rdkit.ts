@@ -51,6 +51,9 @@ export interface Analysis {
   atomCip: Map<number, string>;
   /** E/Z descriptors by CSZ bond id. */
   bondCip: Map<number, string>;
+  /** Standard InChI and InChIKey (IUPAC); empty where the structure has none (placeholders, η bonds). */
+  inchi?: string;
+  inchiKey?: string;
   warning?: string;
 }
 
@@ -140,8 +143,18 @@ export async function analyse(mol: Molecule): Promise<Analysis | null> {
     }
     // η bonds have no SMILES representation; rather show nothing than a wrong structure.
     const smiles = mol.haptics.size ? '' : rd.get_smiles();
-    const warning = mol.haptics.size ? 'No SMILES: η bonds cannot be expressed in SMILES.' : undefined;
-    return { smiles, atomCip, bondCip, warning };
+    const warning = mol.haptics.size ? 'No SMILES or InChI: η bonds cannot be expressed in them.' : undefined;
+    let inchi = '';
+    let inchiKey = '';
+    if (!mol.haptics.size) {
+      try {
+        inchi = rd.get_inchi();
+        inchiKey = inchi ? R.get_inchikey_for_inchi(inchi) : '';
+      } catch {
+        /* no InChI for this structure */
+      }
+    }
+    return { smiles, atomCip, bondCip, inchi, inchiKey, warning };
   } finally {
     rd.delete();
   }

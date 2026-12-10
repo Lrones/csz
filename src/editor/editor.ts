@@ -150,7 +150,7 @@ export interface ViewSettings {
 }
 
 export interface EditorCallbacks {
-  onChange?: (info: { formula: string; mw: string; exact: string; smiles: string; note: string }) => void;
+  onChange?: (info: { formula: string; mw: string; exact: string; smiles: string; inchi: string; inchiKey: string; note: string }) => void;
   onStatus?: (text: string) => void;
   /** The app clipboard changed (copy or cut). */
   onClipboard?: () => void;
@@ -269,6 +269,8 @@ export class Editor {
   private atomCip = new Map<number, string>();
   private bondCip = new Map<number, string>();
   private smiles = '';
+  private inchi = '';
+  private inchiKey = '';
   private note = '';
   private analysisTimer: number | undefined;
   private analysisSeq = 0;
@@ -866,6 +868,8 @@ export class Editor {
     const seq = ++this.analysisSeq;
     if (this.mol.atoms.size === 0) {
       this.smiles = '';
+      this.inchi = '';
+      this.inchiKey = '';
       this.note = '';
       return this.emitInfoOnly();
     }
@@ -880,9 +884,14 @@ export class Editor {
       if (seq !== this.analysisSeq) return;
       if (!res) {
         this.smiles = '';
+        this.inchi = '';
+        this.inchiKey = '';
         this.note = 'RDKit could not interpret this structure (check valences).';
       } else {
         this.smiles = part ? (partRes?.smiles ?? '') : res.smiles;
+        const r = part ? partRes : res;
+        this.inchi = r?.inchi ?? '';
+        this.inchiKey = r?.inchiKey ?? '';
         this.note = (part ? `Selection: ${part.fragment.atoms.size} of ${this.mol.atoms.size} atoms. ` : '') + ((part ? partRes?.warning : res.warning) ?? '');
         this.atomCip = res.atomCip;
         this.bondCip = res.bondCip;
@@ -919,6 +928,8 @@ export class Editor {
       mw: target.atoms.size ? f.mw.toFixed(3) : '–',
       exact: target.atoms.size ? f.exactMass.toFixed(4) : '–',
       smiles: this.smiles || '–',
+      inchi: this.inchi || '–',
+      inchiKey: this.inchiKey || '–',
       note: [this.note, valenceMessage(valenceProblems(this.mol))].filter(Boolean).join(' '),
     });
   }

@@ -317,3 +317,45 @@ describe('freehand chain while drawing', () => {
     for (const b of final.bonds.values()) expect(dist(final.atom(b.a), final.atom(b.b))).toBeCloseTo(1, 2);
   });
 });
+
+describe('freehand chain over existing atoms', () => {
+  it('a stroke over an atom bonds the chain to it and goes on from there', () => {
+    const m = new Molecule();
+    // An existing atom with one bond (a stub pointing up).
+    const x = m.addAtom('N', 3, 0);
+    const up = m.addAtom('C', 3, -1);
+    m.addBond(x.id, up.id);
+    const pts: Point[] = [];
+    for (let s = 0; s <= 6; s += 0.05) pts.push({ x: s, y: 0.15 * Math.sin(s * 3) });
+    const r = applyStroke(m, pts);
+    expect(r.kind).toBe('chain');
+    expect(r.atoms).toContain(x.id);
+    // The N now has bonds on both sides of the stroke: the chain runs through it.
+    const nb = m.neighbors(x.id).filter((a) => a.id !== up.id);
+    expect(nb.length).toBe(2);
+    expect(nb.some((a) => a.x < 3) && nb.some((a) => a.x > 3)).toBe(true);
+    // No atom was laid on top of the N.
+    for (const a of m.atoms.values()) if (a.id !== x.id) expect(dist(a, x)).toBeGreaterThan(0.6);
+  });
+
+  it('works while drawing (live preview with the frozen chain)', async () => {
+    const { applyStroke: apply, freezeChain } = await import('../src/editor/sketch');
+    const base = new Molecule();
+    const x = base.addAtom('O', 2.6, 0.01);
+    let frozen: ReturnType<typeof freezeChain>;
+    const stroke: Point[] = [];
+    for (let s = 0; s <= 6; s += 0.05) stroke.push({ x: s, y: 0.5 * Math.sin(s * 1.2) });
+    for (let i = 2; i <= stroke.length; i++) {
+      const pts = stroke.slice(0, i);
+      const copy = base.clone();
+      const res = apply(copy, pts, 'single', frozen);
+      frozen = freezeChain(base, copy, res, pts, frozen);
+    }
+    const final = base.clone();
+    const res = apply(final, stroke, 'single', frozen);
+    expect(res.atoms).toContain(x.id);
+    expect(final.neighbors(x.id).length).toBe(2);
+    expect(final.atoms.size).toBeGreaterThan(5);
+    for (const a of final.atoms.values()) if (a.id !== x.id) expect(dist(a, x)).toBeGreaterThan(0.6);
+  });
+});

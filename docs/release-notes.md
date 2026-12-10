@@ -4,6 +4,13 @@ Firefox, Safari; PC or tablet). It is one self-contained file, works offline and
 Please read the [notes for testers](https://github.com/Lrones/csz/blob/main/docs/beta-testing.md) for a quick
 tour, known limitations and how to give feedback.
 
+New in the next beta (milestone M3, formats and export):
+- Export menu: ChemDraw CDXML, PDF and EPS (vector, text as outlines), PNG at 300 or 600 dpi, SVG and MOL; InChI copy
+- CDXML import and export: structures with group labels, η bonds, colours, double bond positions; scheme arrows (straight, arcs, free Bézier curves) with conditions; curved electron arrows; text, compound numbers, brackets, frames, ovals, lines and ring fills
+- PNG pictures carry the drawing and open again in CSZ; Open also reads CDXML and Molfiles
+- InChI and InChIKey under Properties (computed locally)
+- Freehand: a chain drawn over an existing atom is bonded to it and goes on from there
+
 New in beta 4:
 - Wilkinson's catalyst from the library drawn symmetrically (PPh3 above, left and right, phenyl rings fanned out without overlap)
 - Clean with a selection rearranges only the selected atoms; the rest of the molecule no longer influences the result

@@ -299,3 +299,17 @@ describe('coloured arrows', () => {
     expect(back.curves.get(c.id)!.color).toBe('#2563eb');
   });
 });
+
+describe('tangent handles', () => {
+  it('are found on both sides of every point, and freezing keeps the shape', async () => {
+    const { arrowLine, arrowControls, arrowPointAt, freezeArrowControls, distToArrow } = await import('../src/render/arrows');
+    const a = { id: 1, kind: 'forward', x1: 0, y1: 0, x2: 3, y2: 0, via: [{ x: 1.5, y: -1 }] } as Arrow;
+    const [c] = arrowControls(a);
+    expect(arrowPointAt(a, c.out)).toEqual({ index: 0, handle: true });
+    expect(arrowPointAt(a, c.in)).toEqual({ index: 0, handle: true, inHandle: true });
+    const before = arrowLine(a, 1).pts;
+    expect(freezeArrowControls(a)).toBe(true);
+    for (const p of before) expect(distToArrow(a, p)).toBeLessThan(0.003);
+    expect(a.t1 && a.t2 && a.via![0].hx !== undefined && a.via![0].ix !== undefined).toBeTruthy();
+  });
+});

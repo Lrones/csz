@@ -281,7 +281,30 @@ export function applyStroke(mol: Molecule, raw: Point[], tool: BondTool = 'singl
   const closed = c.length >= 4 && dist(start, end) < Math.max(0.45, total * 0.12);
   // A chain already laid down while drawing stays as it is, also when the stroke closes on
   // itself: the ring is then closed with one bond (no new regular ring that drops atoms).
-  if (frozen && frozen.pts.length >= 2) return continueFrozen(mol, raw, frozen);
+  if (frozen && frozen.pts.length >= 2) {
+    const existing = new Set(mol.atoms.keys());
+    // Closing on the chain (its start, or an earlier vertex): the last run of the stroke only
+    // closes the ring and adds no atoms; the ring is then made regular.
+    // The stroke also closes when it comes back onto itself (a loop at the end of a chain).
+    let back = 0;
+    let selfClosed = false;
+    for (let i = raw.length - 2; i >= 0 && !selfClosed; i--) {
+      back += dist(raw[i], raw[i + 1]);
+      if (back > 2.5 && dist(raw[i], end) < 0.5) selfClosed = true;
+    }
+    const closesOn = closed || selfClosed || frozen.pts.slice(0, -2).some((q) => dist(q, end) < 0.7);
+    let body = raw;
+    if (closesOn && c.length >= 3) {
+      const lc = c[c.length - 2];
+      let idx = raw.length - 1;
+      for (let i = raw.length - 1; i >= 0; i--) if (raw[i] === lc || (raw[i].x === lc.x && raw[i].y === lc.y)) {
+        idx = i;
+        break;
+      }
+      body = raw.slice(0, idx + 1);
+    }
+    return continueFrozen(mol, body, frozen, closesOn ? { end, existing } : undefined);
+  }
 
   if (closed) {
     const pts = c.slice(0, -1);
@@ -449,7 +472,7 @@ export interface FrozenChain {
 }
 
 /** Builds the frozen part of a chain, then turns the rest of the stroke into structure from its last vertex. */
-function continueFrozen(mol: Molecule, raw: Point[], frozen: FrozenChain): StrokeResult {
+function continueFrozen(mol: Molecule, raw: Point[], frozen: FrozenChain, close?: { end: Point; existing: Set<number> }): StrokeResult {
   const atoms: Atom[] = [];
   for (const [i, p] of frozen.pts.entries()) {
     const r = frozen.refs[i];
@@ -462,7 +485,10 @@ function continueFrozen(mol: Molecule, raw: Point[], frozen: FrozenChain): Strok
   // stroke, on the zigzag: starting there would add that offset to the length every time).
   const rest = raw.slice(frozen.index);
   const ids = atoms.map((a) => a.id);
-  if (pathLength(rest) < CLICK_LENGTH) return { kind: 'chain', atoms: ids };
+  if (pathLength(rest) < CLICK_LENGTH) {
+    if (close) closeOnChain(mol, ids, close.end, close.existing, true);
+    return { kind: 'chain', atoms: ids };
+  }
   // The rest continues the zigzag from the last vertex (120° on, a vertex it meets closes a ring).
   const dir = (a: Atom, b: Atom) => Math.atan2(b.y - a.y, b.x - a.x);
   const k = atoms.length;
@@ -470,7 +496,8 @@ function continueFrozen(mol: Molecule, raw: Point[], frozen: FrozenChain): Strok
   const lastTurn = k >= 3 ? Math.sign(norm(prevDir - dir(atoms[k - 3], atoms[k - 2]))) : 0;
   const res = trackStroke(mol, rest, last, { prevDir, lastTurn });
   const chain = res.atoms[0] === last.id ? [...ids, ...res.atoms.slice(1)] : ids;
-  closeOnChain(mol, chain, raw[raw.length - 1]);
+  if (close) closeOnChain(mol, chain, close.end, close.existing, true);
+  else closeOnChain(mol, chain, raw[raw.length - 1]);
   return { kind: 'chain', atoms: chain };
 }
 
@@ -479,12 +506,12 @@ function continueFrozen(mol: Molecule, raw: Point[], frozen: FrozenChain): Strok
  * its place: the chain's last atom is bonded to it, or, when the last atom lies (almost) on it,
  * replaced by it. Changes the chain array in place.
  */
-function closeOnChain(mol: Molecule, chain: number[], end: Point): void {
-  if (chain.length < 4) return;
+function closeOnChain(mol: Molecule, chain: number[], end: Point, existing?: Set<number>, regular = false): void {
+  if (chain.length < (regular ? 3 : 4)) return;
   const lastId = chain[chain.length - 1];
   const L = mol.atom(lastId);
   let target: Atom | undefined;
-  let best = 0.5;
+  let best = regular ? 1.5 : 0.5;
   for (const id of chain.slice(0, -2)) {
     const a = mol.atom(id);
     const d = dist(a, end);
@@ -494,6 +521,16 @@ function closeOnChain(mol: Molecule, chain: number[], end: Point): void {
     }
   }
   if (!target) return;
+  if (regular) {
+    // The ring runs from the vertex closed on to the last atom; all of them stay, they are only
+    // moved onto a regular polygon (3 atoms: an equilateral triangle).
+    const k = chain.indexOf(target.id);
+    const ring = chain.slice(k);
+    if (ring.length >= 3 && !mol.bondBetween(lastId, target.id)) mol.addBond(lastId, target.id);
+    if (ring.length >= 3) makeRegular(mol, ring, existing ?? new Set());
+    chain.push(target.id);
+    return;
+  }
   if (dist(L, target) < 0.5) {
     // The last atom is the vertex: hand its bonds over and drop it.
     const prev = chain[chain.length - 2];
@@ -503,6 +540,37 @@ function closeOnChain(mol: Molecule, chain: number[], end: Point): void {
   } else if (dist(L, target) < 1.45 && !mol.bondBetween(lastId, target.id)) {
     mol.addBond(lastId, target.id);
     chain.push(target.id);
+  }
+}
+
+/**
+ * Moves the atoms of a ring (in order, ring[0] = the vertex it was closed on, which stays)
+ * onto a regular polygon of bond length 1, on the side where the drawn ring lies and in the
+ * drawn direction. Nothing moves if another ring atom was there before the stroke.
+ */
+function makeRegular(mol: Molecule, ring: number[], existing: Set<number>): void {
+  if (ring.slice(1).some((id) => existing.has(id))) return;
+  const pts = ring.map((id) => mol.atom(id));
+  const n = ring.length;
+  let area = 0;
+  for (let i = 0; i < n; i++) {
+    const a = pts[i];
+    const b = pts[(i + 1) % n];
+    area += a.x * b.y - b.x * a.y;
+  }
+  const turn = area >= 0 ? 1 : -1;
+  const v0 = pts[0];
+  const cen = { x: pts.reduce((t, q) => t + q.x, 0) / n, y: pts.reduce((t, q) => t + q.y, 0) / n };
+  let u = { x: cen.x - v0.x, y: cen.y - v0.y };
+  const lu = Math.hypot(u.x, u.y) || 1;
+  u = { x: u.x / lu, y: u.y / lu };
+  const R = 1 / (2 * Math.sin(Math.PI / n));
+  const c = { x: v0.x + u.x * R, y: v0.y + u.y * R };
+  const t0 = Math.atan2(v0.y - c.y, v0.x - c.x);
+  for (let k = 1; k < n; k++) {
+    const t = t0 + (turn * 2 * Math.PI * k) / n;
+    const a = mol.atom(ring[k]);
+    [a.x, a.y] = [c.x + R * Math.cos(t), c.y + R * Math.sin(t)];
   }
 }
 

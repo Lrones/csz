@@ -289,12 +289,31 @@ describe('freehand chain while drawing', () => {
     for (const b of final.bonds.values()) expect(dist(final.atom(b.a), final.atom(b.b))).toBeLessThan(1.5);
   });
 
-  it('turns a hexagon-sized circle into a six-membered ring', async () => {
+  it('closes a ring with the atoms drawn so far, made regular', async () => {
     mod = await import('../src/editor/sketch');
     const stroke: Point[] = [];
     for (let t = 0; t <= 2 * Math.PI + 0.05; t += 0.03) stroke.push({ x: Math.sin(t), y: -Math.cos(t) });
+    const { final, frozen } = draw(stroke);
+    // Every atom of the chain laid down stays; the ring is a regular polygon of bond length 1.
+    expect(final.atoms.size).toBeGreaterThanOrEqual(frozen!.pts.length);
+    expect(final.bonds.size).toBe(final.atoms.size);
+    const at = [...final.atoms.values()];
+    const c = { x: at.reduce((t, a) => t + a.x, 0) / at.length, y: at.reduce((t, a) => t + a.y, 0) / at.length };
+    const r = dist(at[0], c);
+    for (const a of at) expect(dist(a, c)).toBeCloseTo(r, 5);
+    for (const b of final.bonds.values()) expect(dist(final.atom(b.a), final.atom(b.b))).toBeCloseTo(1, 5);
+  });
+
+  it('closes three drawn atoms into an equilateral triangle', async () => {
+    mod = await import('../src/editor/sketch');
+    // Three atoms drawn as a zigzag (two bonds at 120°), then a straight run back to the start.
+    const P = [{ x: 0, y: 0 }, { x: 0.87, y: -0.5 }, { x: 1.73, y: 0 }, { x: 0, y: 0 }];
+    const stroke: Point[] = [];
+    for (let i = 0; i < P.length - 1; i++) for (let f = 0; f < 1; f += 0.05) stroke.push({ x: P[i].x + (P[i + 1].x - P[i].x) * f, y: P[i].y + (P[i + 1].y - P[i].y) * f });
+    stroke.push(P[P.length - 1]);
     const { final } = draw(stroke);
-    expect(final.atoms.size).toBe(6);
-    expect(final.bonds.size).toBe(6);
+    expect(final.atoms.size).toBe(3);
+    expect(final.bonds.size).toBe(3);
+    for (const b of final.bonds.values()) expect(dist(final.atom(b.a), final.atom(b.b))).toBeCloseTo(1, 2);
   });
 });

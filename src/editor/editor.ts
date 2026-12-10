@@ -55,7 +55,7 @@ function coloringButtons(current: BondColoring, col: string, el: string): string
 import { PART_ANGLE, hydrogenPosition, labelPartPositions, type LabelPart } from '../render/render';
 import { aromaticRings, bounds, cumulatedCarbon, bracketSvg, doubleBondPlacement, hasLabel, labelExtents, partialPosition, renderBody, ringCircleOverride, textBoxExtent } from '../render/render';
 import { normalizeStyle, styleById, type DrawingStyle } from '../render/style';
-import { addArrowPoint, arrowExtent, arrowLine, arrowName, arrowPartAt, arrowHandles, bendHandle, arrowPointAt, arrowShapeSvg, fitArrowToText, removeArrowPoint } from '../render/arrows';
+import { addArrowPoint, arrowControls, freezeArrowControls, arrowExtent, arrowLine, arrowName, arrowPartAt, bendHandle, arrowPointAt, arrowShapeSvg, fitArrowToText, removeArrowPoint } from '../render/arrows';
 import { addNumbers, renumber, structuresOf } from './numbers';
 import { SHAPE_NAMES, cornerRadius, radiusFromHandle, radiusHandle, shapePartAt, shapeSvg } from '../render/shapes';
 import { arrangeScheme } from './arrange';
@@ -89,7 +89,7 @@ type Hover =
   | { type: 'bracket'; id: number }
   | { type: 'text'; id: number }
   /** A scheme arrow: its tail or head end (drag to change length and direction) or its body. */
-  | { type: 'arrow'; id: number; part: 'tail' | 'head' | 'body' | 'bend' | 'point' | 'handle'; index?: number }
+  | { type: 'arrow'; id: number; part: 'tail' | 'head' | 'body' | 'bend' | 'point' | 'handle'; index?: number; inHandle?: boolean }
   /** A curved (electron-pushing) arrow: drag an end to another atom or bond, the body to bend it. */
   | { type: 'curve'; id: number; part: 'tail' | 'head' | 'body' }
   /** A shape: its corner (resize), the start of a line, or its outline (move). */
@@ -112,7 +112,7 @@ type Gesture =
   | { mode: 'arrowEnd'; id: number; end: 'tail' | 'head'; moved: boolean }
   /** A through point of a scheme arrow (or, with alt, its tangent handle) is dragged; with the
    *  arrow tool a drag of the body first adds the point (index undefined until it moves). */
-  | { mode: 'arrowPoint'; id: number; index?: number; handle: boolean; start: Point; moved: boolean; client: Point; offset?: Point }
+  | { mode: 'arrowPoint'; id: number; index?: number; handle: boolean; inHandle?: boolean; start: Point; moved: boolean; client: Point; offset?: Point }
   | { mode: 'curve'; from: CurveEnd; start: Point; end: Point }
   | { mode: 'shape'; start: Point; end: Point; square: boolean }
   | { mode: 'shapeEnd'; id: number; end: 'corner' | 'start' | 'radius'; moved: boolean }
@@ -990,7 +990,7 @@ export class Editor {
     if (t) return { type: 'text', id: t.id };
     for (const ar of [...this.mol.arrows.values()].reverse()) {
       const pt = arrowPointAt(ar, p, 0.14);
-      if (pt) return { type: 'arrow', id: ar.id, part: pt.handle ? 'handle' : 'point', index: pt.index };
+      if (pt) return { type: 'arrow', id: ar.id, part: pt.handle ? 'handle' : 'point', index: pt.index, ...(pt.inHandle ? { inHandle: true } : {}) };
       const part = arrowPartAt(ar, p, this.style);
       if (part) return { type: 'arrow', id: ar.id, part };
     }
@@ -1128,15 +1128,14 @@ export class Editor {
   private arrowPointMarks(ar: Arrow, active?: number): string {
     if (!ar.via?.length) return '';
     const bl = this.style.bondLength;
-    const hs = arrowHandles(ar);
+    const ctl = arrowControls(ar);
     let out = '';
     for (const [i, v] of ar.via.entries()) {
-      const own = v.hx !== undefined && v.hy !== undefined;
-      if (i === active) {
-        const q = hs[i];
-        const back = v.ix !== undefined && v.iy !== undefined ? { x: v.x + v.ix, y: v.y + v.iy } : { x: 2 * v.x - q.x, y: 2 * v.y - q.y };
-        out += `<path d="M${back.x * bl} ${back.y * bl}L${q.x * bl} ${q.y * bl}" stroke="#2563eb" stroke-opacity="0.5" stroke-width="0.6"/>`;
-        out += `<circle cx="${q.x * bl}" cy="${q.y * bl}" r="${0.05 * bl}" fill="${own ? '#2563eb' : '#fff'}" stroke="#2563eb" stroke-width="0.6"/>`;
+      // The tangent of every point: a line through it with a round handle at each end.
+      const c = ctl[i];
+      if (c) {
+        out += `<path d="M${c.in.x * bl} ${c.in.y * bl}L${c.out.x * bl} ${c.out.y * bl}" stroke="#2563eb" stroke-opacity="0.5" stroke-width="0.6"/>`;
+        for (const q of [c.in, c.out]) out += `<circle cx="${q.x * bl}" cy="${q.y * bl}" r="${(i === active ? 0.055 : 0.045) * bl}" fill="#fff" stroke="#2563eb" stroke-width="0.7"/>`;
       }
       const r = (i === active ? 0.08 : 0.06) * bl;
       out += `<rect x="${v.x * bl - r}" y="${v.y * bl - r}" width="${2 * r}" height="${2 * r}" fill="#fff" stroke="#2563eb" stroke-width="0.8"/>`;
@@ -1258,9 +1257,11 @@ export class Editor {
       const arw = this.mol.arrows.get(h.id);
       const name = arw ? arrowName(arw) : 'Reaction';
       if (h.part === 'bend') return `${name} arrow, bend handle · drag to bend the arrow (adds a through point)`;
-      if (h.part === 'point') return `${name} arrow, through point · drag to bend, Ctrl+drag (⌘ on a Mac) for its tangent, double-click to remove`;
+      if (h.part === 'point') return `${name} arrow, through point · drag to move it, drag a round handle for its tangent, double-click to remove`;
       if (h.part === 'handle') return `${name} arrow, tangent handle · drag to shape the curve (shift: angle grid)`;
       if (h.part !== 'body') return `${name} arrow, ${h.part === 'head' ? 'head' : 'tail'} end · drag to change length and direction (snaps to the angle grid, shift: free)`;
+      const bent = !!this.mol.arrows.get(h.id)?.via?.length;
+      if (bent && !this.arrowSelection.has(h.id)) return `${name} arrow · drag the curve to add a point there (the shape stays), click to select (then drag to move), double-click or right-click for conditions and kind, Del delete`;
       return `${name} arrow · drag to move, drag the round handle in the middle to bend, double-click or right-click for conditions and kind, Del delete`;
     }
     return 'η bond · Del delete, right-click for more';
@@ -1315,7 +1316,9 @@ export class Editor {
       this.gesture = { mode: 'partial', id: this.hover.id, moved: false };
       return;
     }
-    const objSet = this.tool === 'select' || this.tool === 'lasso' ? this.objectSet(this.hover) : null;
+    // A bent arrow that is not selected: dragging its curve adds a point (handled below).
+    const bentFree = this.hover?.type === 'arrow' && !e.shiftKey && !!this.mol.arrows.get(this.hover.id)?.via?.length && !this.arrowSelection.has(this.hover.id);
+    const objSet = (this.tool === 'select' || this.tool === 'lasso') && !bentFree ? this.objectSet(this.hover) : null;
     if (objSet) {
       // Select tools: texts, arrows, curved arrows and shapes are selected like atoms (shift
       // adds or removes) and dragged with the whole selection; a double click opens their menu.
@@ -1425,8 +1428,11 @@ export class Editor {
           this.cb.onStatus?.('Through point removed');
           return;
         }
-        // Ctrl (⌘ on a Mac) drags the tangent handle; Alt is panning.
-        this.gesture = { mode: 'arrowPoint', id, index, handle: part === 'handle' || e.ctrlKey || e.metaKey, start: p, moved: false, client };
+        // The round tangent handles (or Ctrl/⌘ on the point) set the tangent; Alt is panning.
+        const handle = part === 'handle' || e.ctrlKey || e.metaKey;
+        // From now on every point keeps its own controls: the tangent changes only here.
+        if (handle) freezeArrowControls(ar);
+        this.gesture = { mode: 'arrowPoint', id, index, handle, inHandle: part === 'handle' && this.hover.inHandle, start: p, moved: false, client };
         return;
       }
       if (part === 'bend') {
@@ -1440,8 +1446,20 @@ export class Editor {
         this.gesture = { mode: 'arrowEnd', id, end: part, moved: false };
         return;
       }
-      if (this.tool === 'arrow' && !this.arrowSelection.has(id)) {
-        // The arrow tool bends: a drag of the body adds a through point there; a click opens the menu.
+      const curved = !!this.mol.arrows.get(id)?.via?.length;
+      if ((this.tool === 'arrow' || curved) && !this.arrowSelection.has(id)) {
+        // The arrow tool, and any tool on a bent arrow, adds a through point where the body is
+        // dragged (on the curve: its shape stays). A click opens the menu (arrow tool) or selects.
+        const now = performance.now();
+        const last = this.lastSelectTap;
+        const double = !!last && now - last.time < DOUBLE_TAP_MS && Math.hypot(e.clientX - last.x, e.clientY - last.y) < 12;
+        this.lastSelectTap = double ? null : { time: now, x: e.clientX, y: e.clientY, count: 1 };
+        if (double) {
+          this.gesture = null;
+          const [cx, cy] = [e.clientX, e.clientY];
+          window.setTimeout(() => this.openArrowMenu(id, cx, cy), 0);
+          return;
+        }
         this.gesture = { mode: 'arrowPoint', id, handle: false, start: p, moved: false, client };
         return;
       }
@@ -1700,7 +1718,19 @@ export class Editor {
       // The point keeps its distance to the pointer (a point inserted on the curve stays on it
       // until the pointer moves, and does not jump to where the curve was grabbed).
       g.offset ??= { x: v.x - g.start.x, y: v.y - g.start.y };
-      if (g.handle) {
+      if (g.handle && g.inHandle) {
+        // The incoming tangent handle; the outgoing one turns with it (smooth), keeping its length.
+        let [ix, iy] = [p.x - v.x, p.y - v.y];
+        if (e.shiftKey) {
+          const step = (this.style.snapAngle * Math.PI) / 180;
+          const ang = Math.round(Math.atan2(iy, ix) / step) * step;
+          const r = Math.hypot(ix, iy);
+          [ix, iy] = [Math.cos(ang) * r, Math.sin(ang) * r];
+        }
+        const lh = Math.hypot(v.hx ?? 0, v.hy ?? 0);
+        const li = Math.hypot(ix, iy) || 1;
+        [v.ix, v.iy, v.hx, v.hy] = [ix, iy, (-ix / li) * lh, (-iy / li) * lh];
+      } else if (g.handle) {
         // The tangent handle: shift keeps its direction on the angle grid.
         let [hx, hy] = [p.x - v.x, p.y - v.y];
         if (e.shiftKey) {
@@ -1907,7 +1937,16 @@ export class Editor {
       if (g.moved) {
         this.commit();
         this.cb.onStatus?.('Arrow bent · drag the point to shape it, Ctrl+drag (⌘ on a Mac) for its tangent, double-click the point to remove it');
-      } else if (g.index === undefined) this.openArrowMenu(g.id, g.client.x, g.client.y);
+      } else if (g.index === undefined) {
+        if (this.tool === 'arrow' || this.tool === 'text') this.openArrowMenu(g.id, g.client.x, g.client.y);
+        else {
+          // A click on a bent arrow selects it (drag the selection to move it).
+          if (!e.shiftKey) this.clearSelections();
+          this.arrowSelection.add(g.id);
+          this.renderOverlay();
+          this.emitChange();
+        }
+      }
       return;
     }
     if (g.mode === 'curveEnd') {

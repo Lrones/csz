@@ -578,16 +578,7 @@ function splitArrowAt(a: Arrow, p: Point): number | null {
   const b2 = L(b1, c1);
   const m = L(a2, b2);
   const all: Cubic[] = [...segs.slice(0, j), { p0: c.p0, c1: a1, c2: a2, p3: m }, { p0: m, c1: b2, c2: c1, p3: c.p3 }, ...segs.slice(j + 1)];
-  const rel = (q: Point, o: Point) => ({ x: q.x - o.x, y: q.y - o.y });
-  a.via = all.slice(1).map((s, k) => {
-    const o = s.p0;
-    const out = rel(s.c1, o);
-    const inn = rel(all[k].c2, o);
-    return { x: o.x, y: o.y, hx: out.x, hy: out.y, ix: inn.x, iy: inn.y };
-  });
-  a.t1 = rel(all[0].c1, all[0].p0);
-  const z = all[all.length - 1];
-  a.t2 = rel(z.c2, z.p3);
+  setControls(a, all);
   return j;
 }
 
@@ -608,12 +599,49 @@ export function arrowHandles(a: Arrow): Point[] {
 }
 
 /** The through point (index) or its handle under p, if any. */
-export function arrowPointAt(a: Arrow, p: Point, reach = 0.15): { index: number; handle: boolean } | null {
-  for (const [i, v] of (a.via ?? []).entries()) {
-    if (v.hx !== undefined && v.hy !== undefined && Math.hypot(p.x - v.x - v.hx, p.y - v.y - v.hy) < reach) return { index: i, handle: true };
-    if (Math.hypot(p.x - v.x, p.y - v.y) < reach) return { index: i, handle: false };
+export function arrowPointAt(a: Arrow, p: Point, reach = 0.15): { index: number; handle: boolean; inHandle?: boolean } | null {
+  const via = a.via ?? [];
+  for (const [i, v] of via.entries()) if (Math.hypot(p.x - v.x, p.y - v.y) < reach) return { index: i, handle: false };
+  // The tangent handles of every point (both sides), a little smaller to grab.
+  const ctl = arrowControls(a);
+  for (const [i, c] of ctl.entries()) {
+    if (Math.hypot(p.x - c.out.x, p.y - c.out.y) < reach * 0.8) return { index: i, handle: true };
+    if (Math.hypot(p.x - c.in.x, p.y - c.in.y) < reach * 0.8) return { index: i, handle: true, inHandle: true };
   }
   return null;
+}
+
+/** The control points on both sides of every through point (absolute), as the curve uses them. */
+export function arrowControls(a: Arrow): { in: Point; out: Point }[] {
+  const segs = arrowBeziers(a);
+  const via = a.via ?? [];
+  if (segs.length !== via.length + 1) return [];
+  return via.map((_, i) => ({ in: segs[i].c2, out: segs[i + 1].c1 }));
+}
+
+/**
+ * Gives every through point and both ends the control points the curve has now, so that later
+ * changes (a moved tangent, a new point) leave the rest of the shape as it is. False if the
+ * curve has no simple form (one cubic between neighbouring points).
+ */
+export function freezeArrowControls(a: Arrow): boolean {
+  const segs = arrowBeziers(a);
+  if (!a.via?.length || segs.length !== a.via.length + 1) return false;
+  setControls(a, segs);
+  return true;
+}
+
+function setControls(a: Arrow, all: Cubic[]): void {
+  const rel = (q: Point, o: Point) => ({ x: q.x - o.x, y: q.y - o.y });
+  a.via = all.slice(1).map((sg, k) => {
+    const o = sg.p0;
+    const out = rel(sg.c1, o);
+    const inn = rel(all[k].c2, o);
+    return { x: o.x, y: o.y, hx: out.x, hy: out.y, ix: inn.x, iy: inn.y };
+  });
+  a.t1 = rel(all[0].c1, all[0].p0);
+  const z = all[all.length - 1];
+  a.t2 = rel(z.c2, z.p3);
 }
 
 /** The round handle in the middle of a straight arrow: dragging it bends the arrow. */

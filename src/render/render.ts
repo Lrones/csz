@@ -1121,12 +1121,72 @@ function crossingGaps(ctx: Ctx): Map<number, { p: Point; q: Point; width: number
     const h = (side * s.bondSpacing * s.bondLength) / 2;
     return { x: (-(sg[1].y - sg[0].y) / l) * h, y: ((sg[1].x - sg[0].x) / l) * h };
   };
+  // Atoms drawn (almost) on top of each other count as one corner: bonds meeting there do not
+  // cross (two rings drawn over each other, a vertex of one on a vertex of the other).
+  const nearR = 0.25 * s.bondLength;
+  const nearCache = new Map<string, boolean>();
+  const near = (x: number, y: number): boolean => {
+    if (x === y) return true;
+    const key = x < y ? `${x},${y}` : `${y},${x}`;
+    let v = nearCache.get(key);
+    if (v === undefined) {
+      const [px, py] = [ctx.pos(mol.atom(x)), ctx.pos(mol.atom(y))];
+      v = !ctx.boxes.get(x) && !ctx.boxes.get(y) && Math.hypot(px.x - py.x, px.y - py.y) < nearR;
+      nearCache.set(key, v);
+    }
+    return v;
+  };
+  const meet = (b1: Bond, b2: Bond) => near(b1.a, b2.a) || near(b1.a, b2.b) || near(b1.b, b2.a) || near(b1.b, b2.b);
+  const shifted = bonds.map((b, i) => {
+    const sh = bandShift(b, seg[i]);
+    return seg[i].map((q) => ({ x: q.x + sh.x, y: q.y + sh.y }));
+  });
+  // Pairs already settled by a vertex lying on a bond: "lower:upper".
+  const under = new Set<string>();
+  // An unlabelled atom that lies on (or right next to) another bond: its bonds run under that
+  // bond, so all of them get the gap, not only the one that crosses it. Otherwise the vertex
+  // would touch the upper bond and look bonded to it.
+  for (const [ui, up] of bonds.entries()) {
+    // The drawn band of the upper bond (beside the bond line for a one-sided double bond).
+    const [pa, pb] = shifted[ui];
+    const lu = Math.hypot(pb.x - pa.x, pb.y - pa.y) || 1;
+    const e = { x: (pb.x - pa.x) / lu, y: (pb.y - pa.y) / lu };
+    const gap = width(up) + 2 * crossClearance(s);
+    for (const at of mol.atoms.values()) {
+      if (near(at.id, up.a) || near(at.id, up.b) || ctx.boxes.get(at.id)) continue;
+      const q = ctx.pos(at);
+      const along = (q.x - pa.x) * e.x + (q.y - pa.y) * e.y;
+      if (along <= 0.05 * lu || along >= 0.95 * lu) continue;
+      const off = Math.abs(cross(e, { x: q.x - pa.x, y: q.y - pa.y }));
+      if (off >= gap / 2) continue;
+      const X = { x: pa.x + e.x * along, y: pa.y + e.y * along };
+      for (const lb of mol.bondsOf(at.id)) {
+        if (meet(lb, up)) continue;
+        if (crossRank(lb) > crossRank(up)) continue;
+        const o = ctx.pos(mol.atom(lb.a === at.id ? lb.b : lb.a));
+        const lo = Math.hypot(o.x - q.x, o.y - q.y) || 1;
+        const sin0 = Math.abs(cross(e, { x: (o.x - q.x) / lo, y: (o.y - q.y) / lo }));
+        // A bond lying along the upper one (two rings drawn over each other) is not cut: both
+        // would vanish where they overlap. They are drawn on top of each other instead.
+        if (sin0 < 0.2) continue;
+        const sin = Math.max(0.3, sin0);
+        const half = (width(lb) / 2 + gap / 2) / sin + off + s.lineWidth;
+        const hp = { x: X.x - e.x * half, y: X.y - e.y * half };
+        const hq = { x: X.x + e.x * half, y: X.y + e.y * half };
+        out.set(lb.id, [...(out.get(lb.id) ?? []), { p: hp, q: hq, width: gap }]);
+        under.add(`${lb.id}:${up.id}`);
+      }
+    }
+  }
   for (let i = 0; i < bonds.length; i++) {
     for (let j = i + 1; j < bonds.length; j++) {
       const [bi, bj] = [bonds[i], bonds[j]];
-      if (bi.a === bj.a || bi.a === bj.b || bi.b === bj.a || bi.b === bj.b) continue;
-      const [p, p2] = seg[i];
-      const [q, q2] = seg[j];
+      if (meet(bi, bj)) continue;
+      // A vertex of one lying on the other already ran it underneath (one consistent order).
+      if (under.has(`${bi.id}:${bj.id}`) || under.has(`${bj.id}:${bi.id}`)) continue;
+      // Where the drawn bands cross: a one-sided double bond is a band beside its bond line.
+      const [p, p2] = shifted[i];
+      const [q, q2] = shifted[j];
       const r = { x: p2.x - p.x, y: p2.y - p.y };
       const d = { x: q2.x - q.x, y: q2.y - q.y };
       const den = cross(r, d);
@@ -1150,45 +1210,27 @@ function crossingGaps(ctx: Ctx): Map<number, { p: Point; q: Point; width: number
       const sin = Math.abs(cross(e, { x: (ls[1].x - ls[0].x) / ll, y: (ls[1].y - ls[0].y) / ll })) || 1;
       // A double bond with its second line on one side is a band beside the bond line: the hole
       // follows the upper band, and is long enough for the lower band on either side.
-      const sh = bandShift(upper, us);
-      const C = { x: X.x + sh.x, y: X.y + sh.y };
+      const C = X;
       const half = (width(lower) + gap / 2) / sin + s.lineWidth;
       const hp = { x: C.x - e.x * half, y: C.y - e.y * half };
       const hq = { x: C.x + e.x * half, y: C.y + e.y * half };
       out.set(lower.id, [...(out.get(lower.id) ?? []), { p: hp, q: hq, width: gap }]);
-    }
-  }
-  // An unlabelled atom that lies on (or right next to) another bond: its bonds run under that
-  // bond, so all of them get the gap, not only the one that crosses it. Otherwise the vertex
-  // would touch the upper bond and look bonded to it.
-  for (const up of bonds) {
-    const pa = ctx.pos(mol.atom(up.a));
-    const pb = ctx.pos(mol.atom(up.b));
-    const lu = Math.hypot(pb.x - pa.x, pb.y - pa.y) || 1;
-    const e = { x: (pb.x - pa.x) / lu, y: (pb.y - pa.y) / lu };
-    const gap = width(up) + 2 * crossClearance(s);
-    for (const at of mol.atoms.values()) {
-      if (at.id === up.a || at.id === up.b || ctx.boxes.get(at.id)) continue;
-      const q = ctx.pos(at);
-      const along = (q.x - pa.x) * e.x + (q.y - pa.y) * e.y;
-      if (along <= 0.05 * lu || along >= 0.95 * lu) continue;
-      const off = Math.abs(cross(e, { x: q.x - pa.x, y: q.y - pa.y }));
-      if (off >= gap / 2) continue;
-      const X = { x: pa.x + e.x * along, y: pa.y + e.y * along };
-      for (const lb of mol.bondsOf(at.id)) {
-        if (lb.a === up.a || lb.a === up.b || lb.b === up.a || lb.b === up.b) continue;
-        if (crossRank(lb) > crossRank(up)) continue;
-        const o = ctx.pos(mol.atom(lb.a === at.id ? lb.b : lb.a));
-        const lo = Math.hypot(o.x - q.x, o.y - q.y) || 1;
-        const sin0 = Math.abs(cross(e, { x: (o.x - q.x) / lo, y: (o.y - q.y) / lo }));
-        // A bond lying along the upper one (two rings drawn over each other) is not cut: both
-        // would vanish where they overlap. They are drawn on top of each other instead.
-        if (sin0 < 0.2) continue;
-        const sin = Math.max(0.3, sin0);
-        const half = (width(lb) / 2 + gap / 2) / sin + off + s.lineWidth;
-        const hp = { x: X.x - e.x * half, y: X.y - e.y * half };
-        const hq = { x: X.x + e.x * half, y: X.y + e.y * half };
-        out.set(lb.id, [...(out.get(lb.id) ?? []), { p: hp, q: hq, width: gap }]);
+      // The second line of a lower one-sided double bond is shorter than the bond: a crossing
+      // close to one end would leave a stub of it beyond the hole. Cut it away to that end.
+      const ish = bandShift(lower, ls);
+      if (ish.x || ish.y) {
+        const L = ls.map((q) => ({ x: q.x + 2 * ish.x, y: q.y + 2 * ish.y }));
+        const dl = { x: L[1].x - L[0].x, y: L[1].y - L[0].y };
+        const den2 = cross(e, dl);
+        if (Math.abs(den2) > 1e-9) {
+          const wv = { x: L[0].x - X.x, y: L[0].y - X.y };
+          const v = cross(e, wv) / -den2;
+          const at = (f: number) => ({ x: L[0].x + dl.x * f, y: L[0].y + dl.y * f });
+          const reach = (0.3 * s.bondLength) / ll;
+          const thin = 3 * s.lineWidth;
+          if (v > 0 && v < reach) out.get(lower.id)!.push({ p: at(-0.05), q: at(v), width: thin });
+          else if (v < 1 && v > 1 - reach) out.get(lower.id)!.push({ p: at(v), q: at(1.05), width: thin });
+        }
       }
     }
   }
@@ -2127,7 +2169,12 @@ export function renderBody(mol: Molecule, o: RenderOptions): string {
   for (const f of mol.ringFills.values()) {
     const closed = f.atoms.every((id, i) => mol.atoms.has(id) && mol.bondBetween(id, f.atoms[(i + 1) % f.atoms.length]));
     if (!closed) continue;
-    const pts = f.atoms.map((id) => ctx.pos(mol.atom(id)));
+    // A smaller fill shrinks towards the ring's centre (atoms drawn as they are).
+    const sc = f.scale ?? 1;
+    const raw = f.atoms.map((id) => ctx.pos(mol.atom(id)));
+    const cx = raw.reduce((t, q) => t + q.x, 0) / raw.length;
+    const cy = raw.reduce((t, q) => t + q.y, 0) / raw.length;
+    const pts = raw.map((q) => ({ x: cx + (q.x - cx) * sc, y: cy + (q.y - cy) * sc }));
     ctx.out.push(`<path class="ring-fill" d="M${pts.map((q) => `${fmt(q.x)} ${fmt(q.y)}`).join(' L')} Z" fill="${f.color}" stroke="none"/>`);
   }
   // Bond highlights first, under the atom highlights: broad bands with round ends, so the

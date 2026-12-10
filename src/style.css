@@ -1482,3 +1482,16 @@ section.collapsed > :not(h3) {
   font-size: 12px;
   font-weight: 600;
 }
+
+/* Arrow kind pop-ups: pictograms only, four per row (curved arrows: two). */
+.kind-grid {
+  display: grid;
+  grid-template-columns: repeat(4, auto);
+  gap: 3px;
+}
+.kind-grid.two {
+  grid-template-columns: repeat(2, auto);
+}
+.kind-grid button {
+  padding: 3px 4px;
+}

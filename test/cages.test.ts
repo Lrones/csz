@@ -122,6 +122,36 @@ describe('crossing bonds', () => {
     expect(renderBody(m, o)).not.toContain('<mask');
   });
 
+  it('leaves the corners of two rings drawn almost on top of each other uncut', () => {
+    const m = new Molecule();
+    const ring = (cx: number, cy: number, dbl: number[]) => {
+      const ids = [...Array(6)].map((_, i) => m.addAtom('C', cx + Math.cos(((-90 + 60 * i) * Math.PI) / 180), cy + Math.sin(((-90 + 60 * i) * Math.PI) / 180)).id);
+      ids.forEach((id, i) => m.addBond(id, ids[(i + 1) % 6], dbl.includes(i) ? 2 : 1));
+    };
+    // Two Kekulé benzenes, one edge of each lying almost on the other (vertices 0.08 apart).
+    ring(0, 0, [0, 2, 4]);
+    ring(-0.826, 1.43, [1, 3, 5]);
+    expect(renderBody(m, { ...o, aromaticCircles: false })).not.toContain('<mask');
+  });
+
+  it('runs a vertex lying on the second line of a double bond under it, with one consistent order', () => {
+    const m = new Molecule();
+    const ring = (cx: number, cy: number) => {
+      const ids = [...Array(6)].map((_, i) => m.addAtom('C', cx + Math.cos(((-90 + 60 * i) * Math.PI) / 180), cy + Math.sin(((-90 + 60 * i) * Math.PI) / 180)).id);
+      ids.forEach((id, i) => m.addBond(id, ids[(i + 1) % 6], i % 2 === 0 ? 2 : 1));
+    };
+    // Two Kekulé benzenes crossing sideways: the second ring's upper left vertex lies on the
+    // inner line of the first ring's upper right double bond.
+    ring(0, 0);
+    ring(0.97, -0.27);
+    const k = STYLES[0].bondLength;
+    const masked = [...renderBody(m, { ...o, aromaticCircles: false }).matchAll(/<g mask="url\(#csz-gap-\d+\)">(.*?)<\/g>/gs)].map((x) => x[1]).join('');
+    // The double bond on top stays whole; both bonds of the vertex below it are cut.
+    expect(masked).not.toContain(`x1="0" y1="${-k}"`);
+    const vx = Math.round((0.97 - Math.cos(Math.PI / 6)) * k * 100) / 100;
+    expect(masked.split(`x1="${vx}"`).length - 1 + masked.split(`x2="${vx}"`).length - 1).toBeGreaterThanOrEqual(2);
+  });
+
   it('leaves bonds that only meet at an atom alone', () => {
     const m = new Molecule();
     const a = m.addAtom('C', 0, 0);

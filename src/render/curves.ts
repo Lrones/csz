@@ -249,7 +249,8 @@ const PAIR_GAP = 0.1;
 let lastStyle: DrawingStyle | null = null;
 
 /** The curved arrow as SVG (pt). */
-export function curveSvg(mol: Molecule, c: CurvedArrow, style: DrawingStyle, color = '#000'): string {
+export function curveSvg(mol: Molecule, c: CurvedArrow, style: DrawingStyle, override?: string): string {
+  const color = override ?? c.color ?? '#000';
   lastStyle = style;
   const g = curveGeometry(mol, c, style);
   if (!g) return '';

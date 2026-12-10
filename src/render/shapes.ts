@@ -12,18 +12,23 @@ function box(sh: Shape): { x1: number; y1: number; x2: number; y2: number } {
 
 export function shapeSvg(sh: Shape, style: DrawingStyle, override?: string): string {
   const k = style.bondLength;
-  const lw = style.lineWidth;
+  const lw = sh.bold ? Math.max(style.boldWidth, style.lineWidth * 2) : style.lineWidth;
   const stroke = override ?? sh.color ?? '#000';
   const fill = override ? 'none' : (sh.fill ?? 'none');
-  const dash = sh.dashed ? ` stroke-dasharray="${fmt(lw * 5)} ${fmt(lw * 3.5)}"` : '';
+  // Dots: zero-length dashes with round caps, one line width across.
+  const dash = sh.dotted
+    ? ` stroke-dasharray="0 ${fmt(lw * 2.2)}" stroke-linecap="round"`
+    : sh.dashed
+      ? ` stroke-dasharray="${fmt(lw * 5)} ${fmt(lw * 3.5)}"`
+      : '';
   const attrs = `fill="${fill}" stroke="${stroke}" stroke-width="${fmt(lw)}"${dash}`;
   if (sh.kind === 'line')
-    return `<line class="shape" x1="${fmt(sh.x1 * k)}" y1="${fmt(sh.y1 * k)}" x2="${fmt(sh.x2 * k)}" y2="${fmt(sh.y2 * k)}" ${attrs} stroke-linecap="round"/>`;
+    return `<line class="shape" x1="${fmt(sh.x1 * k)}" y1="${fmt(sh.y1 * k)}" x2="${fmt(sh.x2 * k)}" y2="${fmt(sh.y2 * k)}" ${attrs}${sh.dotted ? '' : ' stroke-linecap="round"'}/>`;
   const b = box(sh);
   const [x, y, w, h] = [b.x1 * k, b.y1 * k, (b.x2 - b.x1) * k, (b.y2 - b.y1) * k];
   if (sh.kind === 'ellipse') return `<ellipse class="shape" cx="${fmt(x + w / 2)}" cy="${fmt(y + h / 2)}" rx="${fmt(w / 2)}" ry="${fmt(h / 2)}" ${attrs}/>`;
   const r = Math.min(cornerRadius(sh) * k, w / 2, h / 2);
-  return `<rect class="shape" x="${fmt(x)}" y="${fmt(y)}" width="${fmt(w)}" height="${fmt(h)}"${r ? ` rx="${fmt(r)}"` : ''} ${attrs} stroke-linejoin="miter"/>`;
+  return `<rect class="shape" x="${fmt(x)}" y="${fmt(y)}" width="${fmt(w)}" height="${fmt(h)}"${r ? ` rx="${fmt(r)}"` : ''} ${attrs}${sh.dotted ? '' : ' stroke-linejoin="miter"'}/>`;
 }
 
 /** Corner radius of a rectangle (model units); 0 = square corners. */

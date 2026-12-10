@@ -116,14 +116,26 @@ function textOut(t: TextBox): TextBox {
 
 function arrowOut(a: Arrow): Arrow {
   const out: Arrow = { id: a.id, kind: ARROW_KINDS.includes(a.kind) ? a.kind : 'forward', x1: round(a.x1), y1: round(a.y1), x2: round(a.x2), y2: round(a.y2) };
+  if (typeof a.color === 'string' && HEX.test(a.color)) out.color = a.color.toLowerCase();
   if (a.above) out.above = String(a.above);
   if (a.below) out.below = String(a.below);
   const num = (v: unknown) => typeof v === 'number' && Number.isFinite(v);
   if (Array.isArray(a.via)) {
     const via = a.via
       .filter((v) => v && num(v.x) && num(v.y))
-      .map((v) => ({ x: round(v.x), y: round(v.y), ...(num(v.hx) && num(v.hy) ? { hx: round(v.hx!), hy: round(v.hy!) } : {}) }));
-    if (via.length) out.via = via;
+      .map((v) => ({
+        x: round(v.x),
+        y: round(v.y),
+        ...(num(v.hx) && num(v.hy) ? { hx: round(v.hx!), hy: round(v.hy!) } : {}),
+        ...(num(v.hx) && num(v.ix) && num(v.iy) ? { ix: round(v.ix!), iy: round(v.iy!) } : {}),
+      }));
+    if (via.length) {
+      out.via = via;
+      for (const k of ['t1', 't2'] as const) {
+        const t = a[k];
+        if (t && num(t.x) && num(t.y)) out[k] = { x: round(t.x), y: round(t.y) };
+      }
+    }
   }
   // Own parts (where they differ from the kind), checked against the allowed values.
   if (HEAD_STYLES.includes(a.head as HeadStyle)) out.head = a.head;
@@ -145,7 +157,9 @@ function shapeOut(sh: Shape): Shape {
   const out: Shape = { id: sh.id, kind, x1: round(sh.x1), y1: round(sh.y1), x2: round(sh.x2), y2: round(sh.y2) };
   const radius = legacy && sh.radius === undefined ? legacyRadius(sh) : sh.radius;
   if (kind === 'rect' && typeof radius === 'number' && Number.isFinite(radius) && radius > 0) out.radius = round(radius);
-  if (sh.dashed === true) out.dashed = true;
+  if (sh.dotted === true) out.dotted = true;
+  else if (sh.dashed === true) out.dashed = true;
+  if (sh.bold === true) out.bold = true;
   if (typeof sh.fill === 'string' && HEX.test(sh.fill)) out.fill = sh.fill.toLowerCase();
   if (typeof sh.color === 'string' && HEX.test(sh.color)) out.color = sh.color.toLowerCase();
   return out;
@@ -163,6 +177,7 @@ function curveOut(c: CurvedArrow): CurvedArrow | null {
   if (!from || !to || typeof c.id !== 'number') return null;
   const out: CurvedArrow = { id: c.id, kind: c.kind === 'single' ? 'single' : 'pair', from, to };
   if (typeof c.bend === 'number' && Number.isFinite(c.bend)) out.bend = Math.round(c.bend * 1e3) / 1e3;
+  if (typeof c.color === 'string' && HEX.test(c.color)) out.color = c.color.toLowerCase();
   return out;
 }
 
@@ -176,7 +191,7 @@ export function toCsz(mol: Molecule, settings?: Record<string, unknown>): CszDoc
       haptics: [...mol.haptics.values()].map((h) => ({ id: h.id, metal: h.metal, atoms: [...h.atoms] })),
       ...(mol.brackets.size ? { brackets: [...mol.brackets.values()].map(bracketOut) } : {}),
       ...(mol.texts.size ? { texts: [...mol.texts.values()].map(textOut) } : {}),
-      ...(mol.ringFills.size ? { ringFills: [...mol.ringFills.values()].map((f) => ({ id: f.id, atoms: [...f.atoms], color: f.color })) } : {}),
+      ...(mol.ringFills.size ? { ringFills: [...mol.ringFills.values()].map((f) => ({ id: f.id, atoms: [...f.atoms], color: f.color, ...(f.scale !== undefined && f.scale < 1 ? { scale: Math.round(f.scale * 100) / 100 } : {}) })) } : {}),
       ...(mol.arrows.size ? { arrows: [...mol.arrows.values()].map(arrowOut) } : {}),
       ...(mol.shapes.size ? { shapes: [...mol.shapes.values()].map(shapeOut) } : {}),
       ...(mol.curves.size ? { curves: [...mol.curves.values()].map(curveOut).filter((c): c is CurvedArrow => c !== null) } : {}),
@@ -217,7 +232,8 @@ export function parseCsz(text: string): { molecule: Molecule; settings?: Record<
   for (const f of doc.molecule.ringFills ?? []) {
     if (typeof f.id !== 'number' || !Array.isArray(f.atoms) || f.atoms.length < 3 || !f.atoms.every((x) => mol.atoms.has(x))) throw new Error('Invalid ring fill');
     if (typeof f.color !== 'string' || !/^#[0-9a-f]{6}$/i.test(f.color)) throw new Error('Invalid ring fill colour');
-    mol.ringFills.set(f.id, { id: f.id, atoms: [...f.atoms], color: f.color.toLowerCase() });
+    const scale = typeof f.scale === 'number' && Number.isFinite(f.scale) && f.scale < 1 ? Math.max(0.15, f.scale) : undefined;
+    mol.ringFills.set(f.id, { id: f.id, atoms: [...f.atoms], color: f.color.toLowerCase(), ...(scale !== undefined ? { scale } : {}) });
   }
   for (const a of doc.molecule.arrows ?? []) {
     if (typeof a.id !== 'number' || ![a.x1, a.y1, a.x2, a.y2].every((v) => typeof v === 'number' && Number.isFinite(v))) throw new Error('Invalid arrow');

@@ -268,8 +268,12 @@ export const isPair = (p: ArrowParts): boolean => p.lines === 2 && p.head !== 'n
 export interface ArrowPoint {
   x: number;
   y: number;
+  /** Own tangent: offset from the point to the control point after it. */
   hx?: number;
   hy?: number;
+  /** Own incoming control point (offset from the point), where it is not opposite the outgoing one. */
+  ix?: number;
+  iy?: number;
 }
 
 /**
@@ -289,6 +293,11 @@ export interface Arrow {
   above?: string;
   below?: string;
   via?: ArrowPoint[];
+  /** Colour of the arrow (#rrggbb; the conditions stay black); unset = black. */
+  color?: string;
+  /** Own control point after the tail / before the head (offsets from the end), set when a point is inserted into a curve. */
+  t1?: { x: number; y: number };
+  t2?: { x: number; y: number };
   /**
    * Pairs of opposite arrows (equilibrium) only: where the equilibrium lies, −0.8…0.8. Positive =
    * towards the head end (the forward arrow long, the back arrow shorter), negative the other way.
@@ -308,11 +317,24 @@ export function reverseArrow(a: Arrow): void {
   [a.x1, a.y1, a.x2, a.y2] = [a.x2, a.y2, a.x1, a.y1];
   if (a.via) {
     a.via.reverse();
-    for (const v of a.via) if (v.hx !== undefined && v.hy !== undefined) [v.hx, v.hy] = [-v.hx, -v.hy];
+    for (const v of a.via) {
+      if (v.hx === undefined || v.hy === undefined) continue;
+      // The incoming control becomes the outgoing one.
+      if (v.ix !== undefined && v.iy !== undefined) [v.hx, v.hy, v.ix, v.iy] = [v.ix, v.iy, v.hx, v.hy];
+      else [v.hx, v.hy] = [-v.hx, -v.hy];
+    }
   }
+  [a.t1, a.t2] = [a.t2, a.t1];
+  if (!a.t1) delete a.t1;
+  if (!a.t2) delete a.t2;
   const p = partsOf(a);
   setParts(a, { ...p, head: p.tail, tail: p.head });
   if (a.bias) a.bias = -a.bias;
+}
+
+/** A deep copy of an arrow (through points and end controls). */
+export function copyArrow(a: Arrow): Arrow {
+  return { ...a, ...(a.via ? { via: a.via.map((v) => ({ ...v })) } : {}), ...(a.t1 ? { t1: { ...a.t1 } } : {}), ...(a.t2 ? { t2: { ...a.t2 } } : {}) };
 }
 
 /** Moves an arrow with its through points. */
@@ -349,6 +371,10 @@ export interface Shape {
   y2: number;
   /** Dashed outline. */
   dashed?: boolean;
+  /** Dotted outline (round dots; wins over dashed). */
+  dotted?: boolean;
+  /** Wide outline (the style's bold width instead of the line width). */
+  bold?: boolean;
   /** Fill colour (#rrggbb) behind the drawing; unset = no fill. */
   fill?: string;
   /** Outline colour (#rrggbb); unset = black. */
@@ -376,6 +402,8 @@ export interface CurvedArrow {
   from: CurveEnd;
   to: CurveEnd;
   bend?: number;
+  /** Colour (#rrggbb); unset = black. */
+  color?: string;
 }
 
 /**
@@ -387,6 +415,42 @@ export interface RingFill {
   id: number;
   atoms: number[];
   color: string;
+  /** Size of the filled area towards the ring's centre, 0.15…1; unset = the whole ring. */
+  scale?: number;
+}
+
+/** The ring fill's area: the ring polygon shrunk towards its centre by the fill's scale. */
+export function ringFillPolygon(mol: Molecule, f: RingFill): Point[] {
+  const pts = f.atoms.map((id) => ({ x: mol.atom(id).x, y: mol.atom(id).y }));
+  const s = f.scale ?? 1;
+  if (s >= 1) return pts;
+  const c = { x: pts.reduce((t, q) => t + q.x, 0) / pts.length, y: pts.reduce((t, q) => t + q.y, 0) / pts.length };
+  return pts.map((q) => ({ x: c.x + (q.x - c.x) * s, y: c.y + (q.y - c.y) * s }));
+}
+
+/** Centre of the ring and the corner the size handle sits towards (the top left one). */
+function fillAxis(mol: Molecule, f: RingFill): { c: Point; v: Point } {
+  const pts = f.atoms.map((id) => mol.atom(id));
+  const c = { x: pts.reduce((t, q) => t + q.x, 0) / pts.length, y: pts.reduce((t, q) => t + q.y, 0) / pts.length };
+  const v = pts.reduce((b, q) => (q.x + q.y < b.x + b.y ? q : b));
+  return { c, v: { x: v.x, y: v.y } };
+}
+
+/** The handle that sets a ring fill's size: inside the fill, towards its top left corner. */
+export function ringFillHandle(mol: Molecule, f: RingFill): Point {
+  const { c, v } = fillAxis(mol, f);
+  const k = (f.scale ?? 1) * 0.8;
+  return { x: c.x + (v.x - c.x) * k, y: c.y + (v.y - c.y) * k };
+}
+
+/** Fill size for the handle dragged to p: 0.15…1 (1 near the full size). */
+export function ringFillScaleAt(mol: Molecule, f: RingFill, p: Point): number {
+  const { c, v } = fillAxis(mol, f);
+  const d = { x: v.x - c.x, y: v.y - c.y };
+  const l2 = d.x * d.x + d.y * d.y || 1;
+  const k = ((p.x - c.x) * d.x + (p.y - c.y) * d.y) / l2 / 0.8;
+  const s = Math.max(0.15, Math.min(1, k));
+  return s > 0.96 ? 1 : Math.round(s * 100) / 100;
 }
 
 /** Same ring, regardless of start atom and direction. */
@@ -462,11 +526,11 @@ export class Molecule {
     }
     for (const f of other.ringFills.values()) {
       const id = this.newId();
-      this.ringFills.set(id, { id, atoms: f.atoms.map((x) => map.get(x)!), color: f.color });
+      this.ringFills.set(id, { id, atoms: f.atoms.map((x) => map.get(x)!), color: f.color, ...(f.scale !== undefined ? { scale: f.scale } : {}) });
     }
     for (const a of other.arrows.values()) {
       const id = this.newId();
-      this.arrows.set(id, { ...a, id, x1: a.x1 + dx, x2: a.x2 + dx, y1: a.y1 + dy, y2: a.y2 + dy, ...(a.via ? { via: a.via.map((v) => ({ ...v, x: v.x + dx, y: v.y + dy })) } : {}) });
+      this.arrows.set(id, { ...copyArrow(a), id, x1: a.x1 + dx, x2: a.x2 + dx, y1: a.y1 + dy, y2: a.y2 + dy, ...(a.via ? { via: a.via.map((v) => ({ ...v, x: v.x + dx, y: v.y + dy })) } : {}) });
     }
     for (const sh of other.shapes.values()) {
       const id = this.newId();
@@ -485,9 +549,11 @@ export class Molecule {
 
   /** Fills a ring (replacing an earlier fill of the same ring); color undefined removes the fill. */
   setRingFill(atoms: number[], color: string | undefined): void {
+    // A new colour keeps the fill's size.
+    const scale = this.ringFillOf(atoms)?.scale;
     for (const f of [...this.ringFills.values()]) if (sameRing(f.atoms, atoms)) this.ringFills.delete(f.id);
     if (!color) return;
-    const f: RingFill = { id: this.newId(), atoms: [...atoms], color };
+    const f: RingFill = { id: this.newId(), atoms: [...atoms], color, ...(scale !== undefined ? { scale } : {}) };
     this.ringFills.set(f.id, f);
   }
 
@@ -641,7 +707,7 @@ export class Molecule {
     for (const b of this.brackets.values()) m.brackets.set(b.id, { ...b });
     for (const t of this.texts.values()) m.texts.set(t.id, { ...t });
     for (const f of this.ringFills.values()) m.ringFills.set(f.id, { ...f, atoms: [...f.atoms] });
-    for (const a of this.arrows.values()) m.arrows.set(a.id, { ...a, ...(a.via ? { via: a.via.map((v) => ({ ...v })) } : {}) });
+    for (const a of this.arrows.values()) m.arrows.set(a.id, copyArrow(a));
     for (const c of this.curves.values()) m.curves.set(c.id, { ...c, from: { ...c.from }, to: { ...c.to } });
     for (const sh of this.shapes.values()) m.shapes.set(sh.id, { ...sh });
     m.nextId = this.nextId;

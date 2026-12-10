@@ -222,7 +222,10 @@ export function mirrorObjects(mol: Molecule, style: DrawingStyle, sel: ObjectSel
       fp(v);
       if (axis === 'x' && v.hx !== undefined) v.hx = -v.hx;
       if (axis === 'y' && v.hy !== undefined) v.hy = -v.hy;
+      if (axis === 'x' && v.ix !== undefined) v.ix = -v.ix;
+      if (axis === 'y' && v.iy !== undefined) v.iy = -v.iy;
     }
+    for (const t of [a.t1, a.t2]) if (t) axis === 'x' ? (t.x = -t.x) : (t.y = -t.y);
   }
   const k = style.bondLength;
   for (const id of texts) {

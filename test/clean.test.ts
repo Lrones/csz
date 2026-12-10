@@ -227,4 +227,21 @@ describe('Clean with a selection', () => {
     expect(m.bonds.get(link.id)!.stereo).toBe('wedge');
     expect(methyl.map((id) => m.bonds.get(id)!.stereo)).toEqual(before);
   });
+  it('falls back to RDKit\'s own depictor where CoordGen stretches bonds (fused macrocycle)', async () => {
+    const m = (await smilesToMolecule('C1CCC2C(C1)C1CCCCC1C1CCCCC1CCC1CC3CCCC3CC1CC2'))!;
+    expect(Math.max(...lengths(m))).toBeLessThan(1.3);
+    jitter(m);
+    await cleanStructure(m);
+    expect(Math.max(...lengths(m))).toBeLessThan(1.3);
+  });
+  it('treats bonds of rings larger than 12 atoms as ring bonds', () => {
+    const m = new Molecule();
+    const ids = Array.from({ length: 14 }, (_, i) => m.addAtom('C', Math.cos(i / 2.2), Math.sin(i / 2.2)).id);
+    for (let i = 0; i < 14; i++) m.addBond(ids[i], ids[(i + 1) % 14]);
+    const tail = m.addAtom('C', 3, 0);
+    m.addBond(ids[0], tail.id);
+    const keys = m.cycleBondKeys();
+    expect(keys.size).toBe(14);
+    expect(keys.has(`${ids[0]}-${tail.id}`)).toBe(false);
+  });
 });

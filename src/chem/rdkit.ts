@@ -160,14 +160,37 @@ export async function analyse(mol: Molecule): Promise<Analysis | null> {
   }
 }
 
+/** Largest relative deviation of a bond length from the median bond length (0 = all equal). */
+function bondSpread(mol: Molecule): number {
+  // Bonds to metals are laid out longer on purpose (coordination templates) and do not count.
+  const l = [...mol.bonds.values()].filter((b) => !isMetal(mol.atom(b.a).el) && !isMetal(mol.atom(b.b).el)).map((b) => Math.hypot(mol.atom(b.a).x - mol.atom(b.b).x, mol.atom(b.a).y - mol.atom(b.b).y)).sort((x, y) => x - y);
+  if (!l.length) return 0;
+  const med = l[l.length >> 1] || 1;
+  return Math.max(...l.map((x) => Math.abs(x / med - 1)));
+}
+
+/**
+ * New 2D coordinates from RDKit. CoordGen is preferred (nicer rings and chains), but it can fail
+ * on large fused macrocycles and leave bonds several times too long (Leon 2026-12-10); then
+ * RDKit's own depictor is used when it does better.
+ */
+function freshLayout(rd: { set_new_coords(useCoordGen?: boolean): boolean; get_v3Kmolblock(): string }): Molecule {
+  rd.set_new_coords(true);
+  const coordgen = fromMolfileV3000(rd.get_v3Kmolblock());
+  const bad = bondSpread(coordgen);
+  if (bad < 0.8) return coordgen; // small distortions (crowded complexes) are fixed later
+  rd.set_new_coords(false);
+  const plain = fromMolfileV3000(rd.get_v3Kmolblock());
+  return bondSpread(plain) < bad - 0.3 ? plain : coordgen;
+}
+
 /** Parses SMILES and lays it out with RDKit's CoordGen. Returns null on a parse error. */
 export async function smilesToMolecule(smiles: string): Promise<Molecule | null> {
   const R = await loadRDKit();
   const rd = R.get_mol(smiles.trim());
   if (!rd) return null;
   try {
-    rd.set_new_coords(true);
-    const mol = fromMolfileV3000(rd.get_v3Kmolblock());
+    const mol = freshLayout(rd);
     layoutCages(mol);
     metallacyclopropanesToEta2(mol);
     straightenCumulated(mol);
@@ -269,8 +292,7 @@ export async function cleanStructure(mol: Molecule, ids?: Iterable<number>): Pro
     }
     let fresh: Molecule;
     try {
-      rd.set_new_coords(true);
-      fresh = fromMolfileV3000(rd.get_v3Kmolblock());
+      fresh = freshLayout(rd);
     } finally {
       rd.delete();
     }

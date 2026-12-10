@@ -773,6 +773,18 @@ export class Molecule {
     return rings;
   }
 
+  /**
+   * Bonds that lie on a cycle of any size (keys "lowId-highId"), macrocycles included: such a
+   * bond cannot be turned about without tearing the ring. rings() only lists rings up to 12 atoms.
+   */
+  cycleBondKeys(): Set<string> {
+    const out = new Set<string>();
+    for (const bond of this.bonds.values()) {
+      if (this.shortestPath(bond.b, bond.a, bond.id)) out.add(bond.a < bond.b ? `${bond.a}-${bond.b}` : `${bond.b}-${bond.a}`);
+    }
+    return out;
+  }
+
   private shortestPath(from: number, to: number, skipBond: number): number[] | null {
     const prev = new Map<number, number>([[from, -1]]);
     const queue = [from];

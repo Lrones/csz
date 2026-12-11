@@ -96,7 +96,7 @@
           </span>
         </div>
       </details>
-      <button type="button" id="props-toggle" title="Structure properties: formula, masses, SMILES, InChI; molecular formula label and mass spectrum">Properties</button>
+      <button type="button" id="props-toggle" title="Structure properties: formula, masses, SMILES, InChI (click to copy); label with the ticked properties and mass spectrum">Properties</button>
       <div class="group">
         <button data-cmd="undo" class="icon-btn" title="Undo (Ctrl+Z)" aria-label="Undo" disabled><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg></button>
         <button data-cmd="redo" class="icon-btn" title="Redo (Ctrl+Y / Ctrl+Shift+Z)" aria-label="Redo" disabled><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="m15 14 5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/></svg></button>
@@ -211,17 +211,17 @@
             <span class="ms-scope">selection, or the whole drawing</span>
             <button type="button" class="ms-close" id="props-close" title="Close" aria-label="Close">×</button>
           </div>
-          <dl class="props">
-            <dt>Formula</dt><dd id="p-formula">–</dd>
-            <dt>Mol. weight</dt><dd id="p-mw">–</dd>
-            <dt>Exact mass</dt><dd id="p-exact">–</dd>
-            <dt>SMILES</dt><dd id="p-smiles" class="mono">–</dd>
-            <dt title="IUPAC International Chemical Identifier (standard InChI), computed locally">InChI</dt><dd id="p-inchi" class="mono">–</dd>
-            <dt title="Hashed InChI for searching databases and the web">InChIKey</dt><dd id="p-inchikey" class="mono">–</dd>
+          <dl class="props props-pick">
+            <dt><label title="Show Formula in the label (Label button)"><input type="checkbox" data-label-field="formula" /> Formula</label></dt><dd id="p-formula" class="copyable" title="Click to copy" tabindex="0" role="button">–</dd>
+            <dt><label title="Show Mol. weight in the label (Label button)"><input type="checkbox" data-label-field="mw" /> Mol. weight</label></dt><dd id="p-mw" class="copyable" title="Click to copy" tabindex="0" role="button">–</dd>
+            <dt><label title="Show Exact mass in the label (Label button)"><input type="checkbox" data-label-field="exact" /> Exact mass</label></dt><dd id="p-exact" class="copyable" title="Click to copy" tabindex="0" role="button">–</dd>
+            <dt><label title="Show SMILES in the label (Label button)"><input type="checkbox" data-label-field="smiles" /> SMILES</label></dt><dd id="p-smiles" class="copyable mono" title="Click to copy" tabindex="0" role="button">–</dd>
+            <dt><label title="Show InChI in the label (Label button)"><input type="checkbox" data-label-field="inchi" /> InChI</label></dt><dd id="p-inchi" class="copyable mono" title="Click to copy" tabindex="0" role="button">–</dd>
+            <dt><label title="Show InChIKey in the label (Label button)"><input type="checkbox" data-label-field="inchiKey" /> InChIKey</label></dt><dd id="p-inchikey" class="copyable mono" title="Click to copy" tabindex="0" role="button">–</dd>
           </dl>
           <p id="p-note" class="note"></p>
           <div class="props-actions">
-            <button type="button" data-cmd="formula" title="Insert the molecular formula and molar mass below the selected structure (or below the whole drawing when nothing is selected)">C<sub>x</sub>H<sub>y</sub> Formula label</button>
+            <button type="button" data-cmd="formula" title="Insert a text label with the ticked properties below the selected structure (or below the whole drawing when nothing is selected)">Label</button>
             <button type="button" data-cmd="hrms" title="Simulate the high-resolution mass spectrum of the selected atoms (a fragment keeps its hydrogens as drawn) or the whole drawing: isotope pattern, fine structure, adducts, resolving power. Computed locally."><svg class="tool-icon" viewBox="0 0 16 14" width="15" height="13" aria-hidden="true"><path d="M1 13H15M3.5 13V4M6 13V9.5M8.5 13V1.5M11 13V8M13.5 13V11.5"/></svg> MS spectrum</button>
           </div>
         </div>
@@ -259,7 +259,7 @@
             <li><b>Figures</b>: <b>1, 2</b> numbers the structures in bold (consecutively, renumbered on their own), <b>+</b> places plus signs, <b>Arrange</b> lines up a row of structures, arrows and + signs (select a few atoms per structure to put those on the line). <b>Align…</b> aligns, spaces or mirrors the selected objects (both under Actions). With the arrow tool, drag an arrow's body to bend it. Frames, ellipses and lines are under Scheme too.</li>
             <li><b>Mechanisms</b>: with a curved arrow (Scheme), drag from the electrons (an atom with its lone pair, or a bond) to where they go. It stays attached; drag it to bend it.</li>
             <li><b>Tools and actions</b>: buttons under Tool, Scheme, Bond, Ring and Element stay on until you pick another; Actions run once on the selection (or everything).</li>
-            <li><b>Properties</b> (top bar): formula, masses, SMILES and InChI of the selection or drawing, the formula label (C<sub>x</sub>H<sub>y</sub>) and the mass spectrum (MS).</li>
+            <li><b>Properties</b> (top bar): formula, masses, SMILES and InChI of the selection or drawing, click a value to copy it; Label writes the ticked properties under the structure; MS opens the mass spectrum.</li>
             <li><kbd>Del</kbd> deletes, right-click for more, <kbd>Ctrl</kbd>+<kbd>Z</kbd>/<kbd>Y</kbd> undo/redo, wheel zooms.</li>
           </ul>
           <p class="note">All shortcuts: <a href="#" data-open-tab="hotkeys">Hotkeys</a> tab or <kbd>?</kbd>.</p>

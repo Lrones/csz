@@ -1,6 +1,6 @@
 import './style.css';
 import { expandAbbreviations, smilesToMolecule } from './chem/rdkit';
-import { Editor, type Tool } from './editor/editor';
+import { Editor, LABEL_FIELDS, type LabelField, type Tool } from './editor/editor';
 import type { BondTool } from './editor/sketch';
 import { arrangeWilkinson, ferrocene, SMILES_EXAMPLES, zeise } from './examples';
 import { buildGeometry, GEOMETRIES, geometryIcon } from './templates';
@@ -87,6 +87,61 @@ function showProps(show: boolean): void {
 propsToggle.addEventListener('click', () => showProps(propsPanel.hidden === true));
 $('#props-close').addEventListener('click', () => showProps(false));
 showProps(storage?.getItem(PROPS_OPEN_KEY) === '1');
+// Which properties the Label button writes (ticked in the window; remembered).
+const LABEL_FIELDS_KEY = 'csz.labelFields.v1';
+const labelBoxes = [...propsPanel.querySelectorAll<HTMLInputElement>('[data-label-field]')];
+let savedFields: string[] = ['formula', 'mw'];
+try {
+  const v = JSON.parse(storage?.getItem(LABEL_FIELDS_KEY) ?? 'null');
+  if (Array.isArray(v)) savedFields = v;
+} catch {
+  /* defaults */
+}
+for (const b of labelBoxes) {
+  b.checked = savedFields.includes(b.dataset.labelField!);
+  b.addEventListener('change', () => {
+    try {
+      storage?.setItem(LABEL_FIELDS_KEY, JSON.stringify(labelFields()));
+    } catch {
+      /* not remembered */
+    }
+  });
+}
+function labelFields(): LabelField[] {
+  return LABEL_FIELDS.filter((k) => labelBoxes.some((b) => b.checked && b.dataset.labelField === k));
+}
+// A click on a value copies it (plain text) to the clipboard.
+async function copyText(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand('copy');
+    ta.remove();
+    return ok;
+  }
+}
+propsPanel.querySelectorAll<HTMLElement>('dd.copyable').forEach((dd) => {
+  const copy = async () => {
+    const text = (dd.textContent ?? '').trim();
+    if (!text || text === '–') return;
+    const name = dd.previousElementSibling?.textContent?.trim() ?? 'Value';
+    statusEl.textContent = (await copyText(text)) ? `${name} copied: ${text.length > 60 ? text.slice(0, 57) + '…' : text}` : 'Could not copy (clipboard blocked)';
+    dd.classList.add('copied');
+    setTimeout(() => dd.classList.remove('copied'), 700);
+  };
+  dd.addEventListener('click', copy);
+  dd.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      void copy();
+    }
+  });
+});
 // Redraw once the built-in fonts are ready (the first drawing may use a fallback font).
 void document.fonts?.ready.then(() => editor.render());
 editor.fit();
@@ -1205,7 +1260,7 @@ const commands: Record<string, () => void> = {
   'export-png-600': () => void exportPng(600),
   'copy-inchi': () => void copyInchi(),
   email: () => void emailDrawing(),
-  formula: () => editor.insertFormula(),
+  formula: () => editor.insertFormula(labelFields()),
   hrms: () => msPanel.toggle(),
   // Group abbreviations are written out in full (needs RDKit for their layout).
   'export-mol': async () =>

@@ -1779,3 +1779,27 @@ details.menu .menu-form .search-hits button {
   background: var(--accent-soft);
   border-color: var(--accent);
 }
+
+/* Properties window: tick = part of the label, click a value = copy it. */
+.props-pick dt label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.props-pick dt input {
+  margin: 0;
+}
+.props dd.copyable {
+  cursor: copy;
+  border-radius: 4px;
+  padding: 0 3px;
+  margin-left: -3px;
+}
+.props dd.copyable:hover {
+  background: var(--accent-soft);
+}
+.props dd.copied {
+  background: #d7f5dd;
+}

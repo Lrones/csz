@@ -1780,26 +1780,57 @@ details.menu .menu-form .search-hits button {
   border-color: var(--accent);
 }
 
-/* Properties window: tick = part of the label, click a value = copy it. */
-.props-pick dt label {
-  display: inline-flex;
+/* Properties window: click a value = copy it, tick on the right = part of the label. */
+.props-pick {
+  grid-template-columns: auto 1fr auto;
   align-items: center;
-  gap: 5px;
-  cursor: pointer;
-  white-space: nowrap;
 }
-.props-pick dt input {
+.props-pick .pick {
+  justify-self: end;
+  display: flex;
+}
+.props-pick .pick input {
   margin: 0;
 }
+.props-pick .pick-head {
+  justify-self: end;
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+  margin-bottom: -2px;
+}
 .props dd.copyable {
+  position: relative;
   cursor: copy;
   border-radius: 4px;
   padding: 0 3px;
   margin-left: -3px;
+  transition: background-color 0.25s;
 }
 .props dd.copyable:hover {
   background: var(--accent-soft);
 }
-.props dd.copied {
-  background: #d7f5dd;
+.props dd.copied,
+.props dd.copied:hover {
+  background: #c9f2d2;
+}
+.copied-badge {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 3px;
+  border-radius: 4px;
+  background: #c9f2d2;
+  color: #166534;
+  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  font-size: 12px;
+  font-weight: 600;
+}
+.copied-badge svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
 }

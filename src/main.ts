@@ -131,8 +131,17 @@ propsPanel.querySelectorAll<HTMLElement>('dd.copyable').forEach((dd) => {
     if (!text || text === '–') return;
     const name = dd.previousElementSibling?.textContent?.trim() ?? 'Value';
     statusEl.textContent = (await copyText(text)) ? `${name} copied: ${text.length > 60 ? text.slice(0, 57) + '…' : text}` : 'Could not copy (clipboard blocked)';
+    // Feedback: the field lights up green and shows a copy symbol and "Copied!" instead of the value.
+    dd.querySelector('.copied-badge')?.remove();
+    const badge = document.createElement('span');
+    badge.className = 'copied-badge';
+    badge.innerHTML = `<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/></svg>Copied!`;
+    dd.appendChild(badge);
     dd.classList.add('copied');
-    setTimeout(() => dd.classList.remove('copied'), 700);
+    setTimeout(() => {
+      dd.classList.remove('copied');
+      badge.remove();
+    }, 900);
   };
   dd.addEventListener('click', copy);
   dd.addEventListener('keydown', (e) => {

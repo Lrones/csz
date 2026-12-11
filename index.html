@@ -212,12 +212,13 @@
             <button type="button" class="ms-close" id="props-close" title="Close" aria-label="Close">×</button>
           </div>
           <dl class="props props-pick">
-            <dt><label title="Show Formula in the label (Label button)"><input type="checkbox" data-label-field="formula" /> Formula</label></dt><dd id="p-formula" class="copyable" title="Click to copy" tabindex="0" role="button">–</dd>
-            <dt><label title="Show Mol. weight in the label (Label button)"><input type="checkbox" data-label-field="mw" /> Mol. weight</label></dt><dd id="p-mw" class="copyable" title="Click to copy" tabindex="0" role="button">–</dd>
-            <dt><label title="Show Exact mass in the label (Label button)"><input type="checkbox" data-label-field="exact" /> Exact mass</label></dt><dd id="p-exact" class="copyable" title="Click to copy" tabindex="0" role="button">–</dd>
-            <dt><label title="Show SMILES in the label (Label button)"><input type="checkbox" data-label-field="smiles" /> SMILES</label></dt><dd id="p-smiles" class="copyable mono" title="Click to copy" tabindex="0" role="button">–</dd>
-            <dt><label title="Show InChI in the label (Label button)"><input type="checkbox" data-label-field="inchi" /> InChI</label></dt><dd id="p-inchi" class="copyable mono" title="Click to copy" tabindex="0" role="button">–</dd>
-            <dt><label title="Show InChIKey in the label (Label button)"><input type="checkbox" data-label-field="inchiKey" /> InChIKey</label></dt><dd id="p-inchikey" class="copyable mono" title="Click to copy" tabindex="0" role="button">–</dd>
+            <span class="pick-head" aria-hidden="true"></span><span></span><span class="pick-head" title="Ticked properties go into the label (Label button)">Label</span>
+            <dt>Formula</dt><dd id="p-formula" class="copyable" title="Click to copy" tabindex="0" role="button">–</dd><span class="pick"><input type="checkbox" data-label-field="formula" title="Show Formula in the label (Label button)" aria-label="Formula in the label" /></span>
+            <dt>Mol. weight</dt><dd id="p-mw" class="copyable" title="Click to copy" tabindex="0" role="button">–</dd><span class="pick"><input type="checkbox" data-label-field="mw" title="Show Mol. weight in the label (Label button)" aria-label="Mol. weight in the label" /></span>
+            <dt>Exact mass</dt><dd id="p-exact" class="copyable" title="Click to copy" tabindex="0" role="button">–</dd><span class="pick"><input type="checkbox" data-label-field="exact" title="Show Exact mass in the label (Label button)" aria-label="Exact mass in the label" /></span>
+            <dt>SMILES</dt><dd id="p-smiles" class="copyable mono" title="Click to copy" tabindex="0" role="button">–</dd><span class="pick"><input type="checkbox" data-label-field="smiles" title="Show SMILES in the label (Label button)" aria-label="SMILES in the label" /></span>
+            <dt>InChI</dt><dd id="p-inchi" class="copyable mono" title="Click to copy" tabindex="0" role="button">–</dd><span class="pick"><input type="checkbox" data-label-field="inchi" title="Show InChI in the label (Label button)" aria-label="InChI in the label" /></span>
+            <dt>InChIKey</dt><dd id="p-inchikey" class="copyable mono" title="Click to copy" tabindex="0" role="button">–</dd><span class="pick"><input type="checkbox" data-label-field="inchiKey" title="Show InChIKey in the label (Label button)" aria-label="InChIKey in the label" /></span>
           </dl>
           <p id="p-note" class="note"></p>
           <div class="props-actions">

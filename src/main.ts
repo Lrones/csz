@@ -832,7 +832,9 @@ async function insertSmiles(smiles: string, replace: boolean): Promise<boolean> 
 for (const g of GEOMETRIES) {
   const btn = document.createElement('button');
   btn.title = `${g.name} (CN ${g.cn})`;
-  btn.innerHTML = `${geometryIcon(g)}<span>${g.name}</span>`;
+  // Icon only: the name is in the tooltip (and aria-label).
+  btn.innerHTML = geometryIcon(g);
+  btn.setAttribute('aria-label', g.name);
   btn.addEventListener('click', () => editor.insertTemplate(buildGeometry(g.id)));
   $('#geo-buttons').appendChild(btn);
 }

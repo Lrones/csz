@@ -1862,3 +1862,8 @@ details.menu .menu-form .search-hits button {
 .style-dialog > .drag-grip {
   margin: 0 0 -6px;
 }
+/* Metal complex templates: icons only (names in the tooltips). */
+#geo-buttons button {
+  min-height: 36px;
+  justify-content: center;
+}

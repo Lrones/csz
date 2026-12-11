@@ -3124,7 +3124,10 @@ export class Editor {
     } else if (h?.type === 'bond') {
       const b = this.mol.bonds.get(h.id)!;
       const stereoTool = this.bondTool === 'single' || this.bondTool === 'wedge' || this.bondTool === 'hash';
-      if (b.stereo !== 'none' && stereoTool) {
+      if ((b.stereo === 'bold' || b.stereo === 'wavy') && this.bondTool === 'single') {
+        // The normal bond tool turns a bold or wavy bond back into a normal one (order kept).
+        b.stereo = 'none';
+      } else if (b.stereo !== 'none' && stereoTool) {
         // Clicking a wedge or hashed wedge flips its direction and keeps its style.
         [b.a, b.b] = [b.b, b.a];
       } else if (this.bondTool === 'single') {

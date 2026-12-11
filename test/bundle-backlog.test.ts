@@ -131,3 +131,22 @@ describe('property label', () => {
     expect(pasted.describes).toEqual([c.id]);
   });
 });
+
+describe('bold bond at a branched atom', () => {
+  it('leaves the other bonds plain lines (no pseudo-wedges at a spiro atom)', () => {
+    const m = new Molecule();
+    const s = m.addAtom('C', 0, 0);
+    const ring = [s, m.addAtom('C', -0.95, -0.31), m.addAtom('C', -0.59, -1.12), m.addAtom('C', 0.59, -1.12), m.addAtom('C', 0.95, -0.31)];
+    for (let i = 0; i < 5; i++) m.addBond(ring[i].id, ring[(i + 1) % 5].id, 1);
+    const t1 = m.addAtom('C', -0.5, 0.87);
+    const t2 = m.addAtom('C', 0.5, 0.87);
+    m.addBond(s.id, t1.id, 1);
+    m.addBond(s.id, t2.id, 1);
+    m.addBond(t1.id, t2.id, 1);
+    const u = m.addAtom('C', 0, -0.6);
+    m.addBond(s.id, u.id, 1, { stereo: 'bold' });
+    const svg = renderBody(m, { style, colors: 'mono', dativeArrows: true });
+    // Eight normal bonds, each a plain stroked line.
+    expect(svg.match(/<line /g)?.length).toBe(8);
+  });
+});

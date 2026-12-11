@@ -1488,8 +1488,12 @@ function drawBond(ctx: Ctx, bond: Bond): void {
     // Where the line meets a bold bond at a bare vertex, it ends flat at the atom, so that the
     // bold band's mitred end forms the corner (one inner and one outer corner, no round cap
     // beside the band).
-    const jointA = !ba && meetsBold(ctx, a.id, bond.id);
-    const jointB = !bb && meetsBold(ctx, b.id, bond.id);
+    // Only a true corner (the atom has just this line and the band) or a side edge of a ring
+    // in perspective joins the band; at a branched atom the other lines stay plain lines, they
+    // must never widen into pseudo-wedges (Leon 2026-12-11, spiro atom).
+    const joins = (at: Atom) => meetsBold(ctx, at.id, bond.id) && (ctx.mol.bondsOf(at.id).length === 2 || !!perspectiveSide(ctx, bond));
+    const jointA = !ba && joins(a);
+    const jointB = !bb && joins(b);
     if (!jointA && !jointB) return line(ctx, pa, pb, ca, cb);
     const sh = (s.lineCap ?? 'round') === 'round' ? s.lineWidth / 2 : 0;
     if (ca !== cb) {

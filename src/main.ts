@@ -68,6 +68,25 @@ const editor = new Editor($('#canvas') as unknown as SVGSVGElement, $('#context-
 });
 // Simulated HRMS of the selection (refreshed from onChange, which runs its microtasks after this line).
 const msPanel = initMassSpectrumPanel(editor, $('.canvas-wrap'));
+
+// Structure properties: a movable window, opened from the top bar (open or closed is remembered).
+const PROPS_OPEN_KEY = 'csz.propsOpen.v1';
+const propsPanel = $('#props-panel');
+const propsToggle = $<HTMLButtonElement>('#props-toggle');
+makeDraggable(propsPanel);
+function showProps(show: boolean): void {
+  propsPanel.hidden = !show;
+  propsToggle.classList.toggle('active', show);
+  propsToggle.setAttribute('aria-pressed', String(show));
+  try {
+    storage?.setItem(PROPS_OPEN_KEY, show ? '1' : '0');
+  } catch {
+    /* not remembered */
+  }
+}
+propsToggle.addEventListener('click', () => showProps(propsPanel.hidden === true));
+$('#props-close').addEventListener('click', () => showProps(false));
+showProps(storage?.getItem(PROPS_OPEN_KEY) === '1');
 // Redraw once the built-in fonts are ready (the first drawing may use a fallback font).
 void document.fonts?.ready.then(() => editor.render());
 editor.fit();
@@ -204,24 +223,31 @@ const lonePairSel = $<HTMLSelectElement>('#lone-pairs');
 lonePairSel.addEventListener('change', () => editor.updateSettings({ lonePairs: lonePairSel.value as 'off' | 'dots' | 'bar' }));
 const cip = $<HTMLInputElement>('#show-cip');
 cip.addEventListener('change', () => editor.updateSettings({ showCip: cip.checked }));
-// The toolbar is shown and hidden with the handle on its edge; the state is remembered.
-const TOOLBAR_HIDDEN_KEY = 'csz.toolbarHidden.v1';
-const toolbarHandle = $<HTMLButtonElement>('#toolbar-handle');
-function setToolbarHidden(hidden: boolean): void {
-  $('#toolbar').classList.toggle('hidden', hidden);
-  document.body.classList.toggle('toolbar-hidden', hidden);
-  toolbarHandle.setAttribute('aria-expanded', String(!hidden));
-  toolbarHandle.title = hidden ? 'Show the toolbar' : 'Hide the toolbar (click the handle again to show it)';
-  toolbarHandle.querySelector('span')!.textContent = hidden ? '›' : '‹';
-  try {
-    storage?.setItem(TOOLBAR_HIDDEN_KEY, hidden ? '1' : '0');
-  } catch {
-    /* not remembered */
-  }
-  editor.render();
+// The toolbar (left) and the side bar (right) are shown and hidden with the handle on their
+// inner edge; the state is remembered in this browser.
+function sideHandle(handleSel: string, barSel: string, key: string, name: string, side: 'left' | 'right'): (hidden: boolean) => void {
+  const handle = $<HTMLButtonElement>(handleSel);
+  const bar = $(barSel);
+  const set = (hidden: boolean, remember = true) => {
+    bar.classList.toggle('hidden', hidden);
+    handle.setAttribute('aria-expanded', String(!hidden));
+    handle.title = hidden ? `Show the ${name}` : `Hide the ${name} (click the handle again to show it)`;
+    handle.querySelector('span')!.textContent = hidden === (side === 'left') ? '›' : '‹';
+    if (remember) {
+      try {
+        storage?.setItem(key, hidden ? '1' : '0');
+      } catch {
+        /* not remembered */
+      }
+    }
+    editor.render();
+  };
+  handle.addEventListener('click', () => set(!bar.classList.contains('hidden')));
+  set(storage?.getItem(key) === '1', false);
+  return set;
 }
-toolbarHandle.addEventListener('click', () => setToolbarHidden(!$('#toolbar').classList.contains('hidden')));
-if (storage?.getItem(TOOLBAR_HIDDEN_KEY) === '1') setToolbarHidden(true);
+sideHandle('#toolbar-handle', '#toolbar', 'csz.toolbarHidden.v1', 'toolbar', 'left');
+const setSidePanelHidden = sideHandle('#panel-handle', '#side-panel', 'csz.sidePanelHidden.v1', 'side bar', 'right');
 
 function syncSettingsUi(): void {
   styleUi.fillSelect();
@@ -282,9 +308,14 @@ arrowButtons.innerHTML =
   `<button data-curve title="Curved (electron-pushing) arrows: drag from the electrons (an atom's lone pair or a bond) to where they go. Click this button again to choose electron pair or single electron." aria-haspopup="true"></button>` +
   `<button data-plus title="Plus sign between structures: click where it goes">+</button>` +
   TOOL_SHAPES.map((k) => `<button data-shape="${k}" title="${SHAPE_NAMES[k]}: drag to draw (Shift: ${k === 'line' ? 'angle grid' : k === 'ellipse' ? 'circle' : 'square'}); right-click for line style (dashed, dotted, wide), colour and fill${k === 'rect' ? '; drag the small handle inside its top left corner to round the corners (new rectangles keep the last radius)' : ''}">${shapeIconSvg(k)}</button>`).join('') +
+  '';
+const actionButtons = $('#action-buttons');
+actionButtons.insertAdjacentHTML(
+  'beforeend',
   `<button data-arrange title="Arrange scheme: line up the structures, arrows and + signs of each row on one centre line, with even gaps (the selection, or everything). Selected atoms that are only part of a structure set its height: they go on the centre line.">⇹ Arrange</button>` +
   `<button data-align-menu title="Align, distribute or mirror the selected objects" aria-haspopup="true">⊟ Align…</button>` +
-  `<button data-numbers title="Compound numbers: a bold number under each selected structure (or every structure), consecutive in reading order; right-click a number to type your own (3a)"><b>1</b>, <b>2</b></button>`;
+  `<button data-numbers title="Compound numbers: a bold number under each selected structure (or every structure), consecutive in reading order; right-click a number to type your own (3a)"><b>1</b>, <b>2</b></button>`,
+);
 function markArrowKind(): void {
   const ab = arrowButtons.querySelector<HTMLButtonElement>('[data-arrow]')!;
   const { kind, ...own } = editor.arrowStyle;
@@ -319,8 +350,8 @@ function markToolKinds(): void {
   bracketBtn.innerHTML = `${BRACKET_GLYPHS[editor.bracketKind]}<span class="subsup"><sup>+</sup><sub>n</sub></span>`;
 }
 markArrowKind();
-arrowButtons.querySelector('[data-numbers]')!.addEventListener('click', () => editor.addCompoundNumbers());
-arrowButtons.querySelector('[data-arrange]')!.addEventListener('click', () => editor.arrange());
+actionButtons.querySelector('[data-numbers]')!.addEventListener('click', () => editor.addCompoundNumbers());
+actionButtons.querySelector('[data-arrange]')!.addEventListener('click', () => editor.arrange());
 // Align / distribute / mirror: a small pop-up under its button.
 const ALIGN_ICON = (d: string) => `<svg class="tool-icon" viewBox="0 0 16 14" width="16" height="14" aria-hidden="true">${d}</svg>`;
 const alignPop = document.createElement('div');
@@ -347,7 +378,7 @@ alignPop.innerHTML = `
   </div>`;
 document.body.appendChild(alignPop);
 makeDraggable(alignPop);
-const alignBtn = arrowButtons.querySelector<HTMLButtonElement>('[data-align-menu]')!;
+const alignBtn = actionButtons.querySelector<HTMLButtonElement>('[data-align-menu]')!;
 alignBtn.addEventListener('click', (e) => {
   e.stopPropagation();
   if (!alignPop.hidden) return void (alignPop.hidden = true);
@@ -876,7 +907,10 @@ $<HTMLSelectElement>('#tpl-molecule').addEventListener('change', async (e) => {
 $('#smiles-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   const input = $<HTMLInputElement>('#smiles-input');
-  if (input.value.trim() && (await insertSmiles(input.value, false))) input.value = '';
+  if (input.value.trim() && (await insertSmiles(input.value, false))) {
+    input.value = '';
+    $<HTMLDetailsElement>('#file-menu').open = false;
+  }
 });
 
 // ---------------------------------------------------------------- CAS lookup (online, on click only)
@@ -933,6 +967,7 @@ async function insertHit(hit: SearchHit, note?: string): Promise<void> {
     if (await insertSmiles(h.smiles!, false)) {
       clearHits();
       $<HTMLInputElement>('#cas-input').value = '';
+      $<HTMLDetailsElement>('#file-menu').open = false;
       statusEl.textContent = `${hitLabel(h)} from ${h.source}${note ? ` · ${note}` : ''}`;
     }
   } catch (err) {
@@ -1212,11 +1247,12 @@ window.addEventListener('keydown', (e) => {
   }
 });
 
-// ---------------------------------------------------------------- tabs (Structure / Hotkeys)
+// ---------------------------------------------------------------- side bar tabs (How to draw / Hotkeys)
 
 $('#hotkeys-pane').innerHTML = hotkeysHtml();
 
 function showTab(name: string): void {
+  if (name === 'hotkeys') setSidePanelHidden(false);
   document.querySelectorAll<HTMLButtonElement>('[data-tab]').forEach((b) => {
     const on = b.dataset.tab === name;
     b.classList.toggle('active', on);
@@ -1236,7 +1272,7 @@ window.addEventListener('keydown', (e) => {
   if (e.key !== '?' || (e.target as HTMLElement).closest('input, select, textarea')) return;
   e.preventDefault();
   const open = !$('#hotkeys-pane').hidden;
-  showTab(open ? 'structure' : 'hotkeys');
+  showTab(open ? 'help' : 'hotkeys');
 });
 
 // Start with a small demo so the canvas is not empty.

@@ -108,7 +108,8 @@ main {
   border-right: 1px solid var(--border);
 }
 
-.toolbar.hidden {
+.toolbar.hidden,
+.panel.hidden {
   display: none;
 }
 
@@ -813,7 +814,8 @@ section.collapsed > :not(h3) {
 
   body.show-tools .toolbar,
   body.show-tools .toolbar.hidden,
-  body.show-panel .panel {
+  body.show-panel .panel,
+  body.show-panel .panel.hidden {
     display: block;
   }
 
@@ -1605,7 +1607,8 @@ details.menu .settings-pop {
   gap: 4px 10px;
   align-items: center;
 }
-.settings-pop .set-label:has(+ .set-checks) {
+.settings-pop .set-label:has(+ .set-checks),
+.settings-pop .set-label:has(+ .set-token) {
   align-self: start;
   padding-top: 3px;
 }
@@ -1617,8 +1620,8 @@ details.menu .settings-pop {
   margin-top: -4px;
 }
 
-/* Handle on the edge of the toolbar: hides and shows it. */
-.toolbar-handle {
+/* Handles on the inner edge of the toolbar and the side bar: hide and show them. */
+.side-handle {
   flex: none;
   width: 12px;
   padding: 0;
@@ -1634,7 +1637,11 @@ details.menu .settings-pop {
   font-size: 14px;
   line-height: 1;
 }
-.toolbar-handle span {
+.panel-handle {
+  border-right: none;
+  border-left: 1px solid var(--border);
+}
+.side-handle span {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1643,26 +1650,26 @@ details.menu .settings-pop {
   border-radius: 6px;
   background: #eef0f3;
 }
-.toolbar-handle:hover {
+.side-handle:hover {
   color: var(--accent);
   background: var(--accent-soft);
 }
-.toolbar-handle:hover span {
+.side-handle:hover span {
   background: transparent;
 }
 @media (pointer: coarse) {
-  .toolbar-handle,
-  .toolbar-handle span {
+  .side-handle,
+  .side-handle span {
     width: 22px;
   }
-  .toolbar-handle span {
+  .side-handle span {
     height: 64px;
   }
 }
 
-/* Phones: the toolbar is a drawer (Tools button), no handle. */
+/* Phones: the toolbar and side bar are drawers (Tools, Help buttons), no handles. */
 @media (max-width: 760px) {
-  .toolbar-handle {
+  .side-handle {
     display: none;
   }
 }
@@ -1688,4 +1695,87 @@ details.menu .settings-pop button:hover {
 details.menu .settings-pop .scheme-actions button {
   padding: 1px 6px;
   font-size: 0.85em;
+}
+
+/* Forms inside the File menu (SMILES input, online search). */
+details.menu .menu-form {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 4px 8px 6px;
+  width: 300px;
+  max-width: calc(100vw - 24px);
+}
+.menu-form-title {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+.menu-form form,
+.set-token form {
+  display: flex;
+  gap: 4px;
+}
+.menu-form input,
+.set-token input {
+  flex: 1;
+  min-width: 0;
+}
+.menu-form .note,
+.set-token .note {
+  margin: 2px 0 0;
+  font-size: 11px;
+  color: var(--muted);
+}
+.set-token {
+  flex-direction: column;
+  align-items: stretch !important;
+  max-width: 330px;
+}
+details.menu .menu-form button {
+  display: inline-block;
+  border: 1px solid var(--border);
+  background: #fff;
+  padding: 3px 9px;
+  border-radius: 6px;
+}
+details.menu .menu-form button:hover {
+  border-color: var(--accent);
+  background: #fff;
+}
+details.menu .menu-form .search-hits button {
+  display: block;
+  width: 100%;
+  text-align: left;
+}
+
+/* Structure properties window: floats over the top left of the canvas, movable. */
+.props-panel {
+  left: 10px;
+  right: auto;
+  width: min(340px, calc(100% - 20px));
+}
+.props-panel .props {
+  margin: 0;
+}
+.props-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+/* One-off actions in the toolbar look different from tools (which stay on): flat grey, no
+   active state. */
+.toolbar section.actions .grid button {
+  background: #f1f3f6;
+  border-color: transparent;
+}
+.toolbar section.actions .grid button:hover {
+  border-color: var(--accent);
+  background: #fff;
+}
+#props-toggle.active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
 }

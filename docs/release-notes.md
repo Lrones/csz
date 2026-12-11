@@ -12,6 +12,8 @@ New in the next beta (milestone M3, formats and export):
 - Freehand: a chain drawn over an existing atom is bonded to it and goes on from there
 - Tidier top bar: File menu (New, Open, Save, Export, Email) and Settings pop-up (style, colours, bonds, lone pairs, η rings, R/S and E/Z); the toolbar hides and shows with the handle on its edge
 - Select and Lasso share one button, brackets [ ] ( ) { } are picked from a pop-up, like the arrows
+- Properties (formula, masses, SMILES, InChI) in a movable window from the top bar, with the formula label and the mass spectrum; SMILES input and online search in the File menu, CAS token in Settings
+- Side bar with How to draw and Hotkeys tabs, hidden and shown with its handle; one-off Actions (Label, Clean, Arrange, Align, 1, 2) set apart from the tools
 
 New in beta 4:
 - Wilkinson's catalyst from the library drawn symmetrically (PPh3 above, left and right, phenyl rings fanned out without overlap)

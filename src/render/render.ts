@@ -1538,7 +1538,18 @@ function drawBond(ctx: Ctx, bond: Bond): void {
   }
 
   // Double bond.
-  const side = doubleBondSide(ctx, bond);
+  let side = doubleBondSide(ctx, bond);
+  // The inner line is shortened at unlabelled ends so that it stays inside the ring/angle and
+  // keeps a small gap to the neighbouring bonds on its side (acute angles, e.g. cyclopropene).
+  let trimA = 0;
+  let trimB = 0;
+  if (side !== 0) {
+    const nIn = { x: nx * side, y: ny * side };
+    trimA = ba ? 0 : innerTrim(ctx, bond, a, { x: ux, y: uy }, nIn, d);
+    trimB = bb ? 0 : innerTrim(ctx, bond, b, { x: -ux, y: -uy }, nIn, d);
+    // Too little left of the inner line: a centred double bond reads better.
+    if (len - trimA - trimB < len * 0.3) side = 0;
+  }
   if (side === 0) {
     for (const sign of [0.5, -0.5]) {
       const off = { x: nx * d * sign, y: ny * d * sign };
@@ -1550,13 +1561,44 @@ function drawBond(ctx: Ctx, bond: Bond): void {
   }
   line(ctx, pa, pb, ca, cb);
   const off = { x: nx * d * side, y: ny * d * side };
-  // The inner line is shortened at unlabelled ends so that it stays inside the ring/angle.
-  const trim = d * 0.9;
   let p = { x: pa0.x + off.x, y: pa0.y + off.y };
   let q = { x: pb0.x + off.x, y: pb0.y + off.y };
-  p = ba ? clipAt(p, q, ba, pa0) : { x: p.x + ux * trim, y: p.y + uy * trim };
-  q = bb ? clipAt(q, p, bb, pb0) : { x: q.x - ux * trim, y: q.y - uy * trim };
+  p = ba ? clipAt(p, q, ba, pa0) : { x: p.x + ux * trimA, y: p.y + uy * trimA };
+  q = bb ? clipAt(q, p, bb, pb0) : { x: q.x - ux * trimB, y: q.y - uy * trimB };
   line(ctx, p, q, ca, cb);
+}
+
+/** Smallest gap between the inner line of a double bond and a neighbouring bond (pt, edge to edge). */
+export function innerLineGap(s: DrawingStyle): number {
+  return Math.max(s.lineWidth * 0.6, s.bondLength * 0.03);
+}
+
+/**
+ * How far (pt) the inner line of a double bond is shortened at atom `at`: at least 0.9 × the
+ * line spacing, and enough that its end keeps innerLineGap to every other bond at that atom on
+ * the inner side. `u`: unit vector along the bond away from `at`; `nIn`: unit normal towards the
+ * inner line; `d`: the line spacing.
+ */
+function innerTrim(ctx: Ctx, bond: Bond, at: Atom, u: Point, nIn: Point, d: number): number {
+  const s = ctx.o.style;
+  const p0 = ctx.pos(at);
+  let t = d * 0.9;
+  for (const nb of ctx.mol.bondsOf(at.id)) {
+    if (nb.id === bond.id) continue;
+    const q = ctx.pos(ctx.mol.atom(nb.a === at.id ? nb.b : nb.a));
+    const l = Math.hypot(q.x - p0.x, q.y - p0.y);
+    if (l < 1e-6) continue;
+    const v = { x: (q.x - p0.x) / l, y: (q.y - p0.y) / l };
+    const sin = v.x * nIn.x + v.y * nIn.y;
+    if (sin < 0.05) continue;
+    const cos = v.x * u.x + v.y * u.y;
+    // Half widths of both lines plus the gap; wide stereo bonds take more room.
+    const wide = nb.stereo === 'bold' || nb.stereo === 'wedge' ? Math.max(s.boldWidth, s.lineWidth) / 2 : s.lineWidth / 2;
+    const g = s.lineWidth / 2 + wide + innerLineGap(s);
+    // Distance of the end point (t along u, d along nIn) from the neighbour's line: t·sin − d·cos.
+    t = Math.max(t, (g + d * cos) / sin);
+  }
+  return t;
 }
 
 function drawHaptic(ctx: Ctx, h: { metal: number; atoms: number[] }): void {

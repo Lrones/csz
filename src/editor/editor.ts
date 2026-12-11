@@ -9,7 +9,8 @@ import { bondsIn as chargeFormBondsIn, drawnForm, groupBonds, modelForm, setForm
 import { ABBREVIATIONS, abbreviation, attachmentElement, findAbbreviation } from '../model/abbreviations';
 import { defaultHighlight, elementColor, genericFromTyped, isElementSymbol, isMetal, setCustomElementColors, shownSymbol } from '../model/elements';
 import type { ColorScheme } from '../io/color-schemes';
-import { Molecule, copyArrow, moveArrow, ringFillHandle, ringFillScaleAt, isPair, partsOf, bracketDistance, dist, sameRing, distToSegment, type Arrow, type ArrowKind, type CurveEnd, type CurvedArrow, type Shape, type ShapeKind, type Atom, type Bond, type BondColoring, type BondOrder, type Bracket, type BracketKind, type Point, type TextBox } from '../model/molecule';
+import { applyStereo, dragRotation, placeAtoms, rotateAbout, startDepths, stereoStart, type Point3 } from './rotate3d';
+import { Molecule, copyArrow, moveArrow, ringFillHandle, ringFillScaleAt, isPair, partsOf, bracketDistance, dist, sameRing, distToSegment, type Arrow, type ArrowKind, type CurveEnd, type CurvedArrow, type Shape, type ShapeKind, type Atom, type Bond, type BondColoring, type BondOrder, type BondStereo, type Bracket, type BracketKind, type Point, type TextBox } from '../model/molecule';
 
 /** Escapes text for an HTML attribute or element. */
 function esc(s: string): string {
@@ -127,7 +128,26 @@ type Gesture =
   | { mode: 'part'; id: number; part: LabelPart; moved: boolean }
   | { mode: 'pan'; last: { x: number; y: number } }
   | { mode: 'select'; points: Point[]; add: boolean }
-  | { mode: 'rotate'; pivot: Point; orig: Map<number, Point>; angle: number; fine: number }
+  | {
+      mode: 'rotate';
+      pivot: Point;
+      /** Positions (with depth) when the gesture started, to cancel it. */
+      start: Map<number, Point3>;
+      /** Positions the current phase turns from (2D and 3D phases alternate with Shift). */
+      orig: Map<number, Point3>;
+      angle: number;
+      fine: number;
+      /** 2D phase: pointer angle (°) when the phase began, so switching phases does not jump. */
+      base: number | null;
+      /** 3D phase (Shift held): pointer (screen px) when it began, axis and angle of the turn. */
+      d3: { from: Point; axis: Point; angle: number } | null;
+      /** Plane normal's depth after the earlier phases and now; stereo bonds before the gesture. */
+      normalZ: number;
+      normal: Point3;
+      stereo: Map<number, BondStereo>;
+      /** A 3D phase has happened: a following 2D phase starts from the pointer's angle. */
+      phased: boolean;
+    }
   | { mode: 'pinch'; anchor: Point; dist0: number; s0: number };
 
 export interface ViewSettings {
@@ -226,7 +246,7 @@ export class Editor {
     bondColoring: 'half',
     bondGradient: true,
     dativeArrows: true,
-    showCip: true,
+    showCip: false,
     // Leon 2026-12-07: organic rings in Kekulé form by default, η-bound rings (Cp) with a circle.
     aromaticCircles: false,
     hapticStyle: 'circle',
@@ -637,6 +657,19 @@ export class Editor {
     }
     const s = Math.min(this.pxPerBond() * 1.4, (w - 80) / (maxX - minX + 1.5), (h - 80) / (maxY - minY + 1.5));
     this.view = { s, ox: (minX + maxX) / 2 - w / 2 / s, oy: (minY + maxY) / 2 - h / 2 / s };
+    this.render();
+  }
+
+  /**
+   * Runs a layout change (a side bar shown or hidden) so that the drawing stays where it is on
+   * the screen: the view follows the drawing area's moved edge.
+   */
+  keepInPlace(change: () => void): void {
+    const r0 = this.svg.getBoundingClientRect();
+    change();
+    const r1 = this.svg.getBoundingClientRect();
+    this.view.ox += (r1.left - r0.left) / this.view.s;
+    this.view.oy += (r1.top - r0.top) / this.view.s;
     this.render();
   }
 
@@ -1120,7 +1153,7 @@ export class Editor {
     this.cb.onStatus?.(`${n} objects spaced evenly · Ctrl+Z undoes it`);
   }
 
-  /** Mirrors the selection (whole structures) or the whole drawing: a true mirror image. */
+  /** Mirrors the selection (only the selected atoms of a structure) or the whole drawing: a true mirror image. */
   mirror(axis: 'x' | 'y'): void {
     const any = this.anySelected();
     const stereo = [...this.mol.bonds.values()].some((b) => b.stereo === 'wedge' || b.stereo === 'hash');
@@ -1794,7 +1827,7 @@ export class Editor {
       g.moved = true;
       this.render();
     } else if (g.mode === 'rotate') {
-      this.updateRotate(p);
+      this.updateRotate(p, e.shiftKey, { x: e.clientX, y: e.clientY });
     } else if (g.mode === 'drag') {
       if (this.rotateHold) return; // still deciding between drag and rotate
       if (g.atoms.length === 1 && !g.texts?.length && !g.brackets?.length && !g.arrows?.length && !g.shapes?.length) {
@@ -1921,7 +1954,11 @@ export class Editor {
     if (!g) return;
     const p = this.toModel(e);
     if (g.mode === 'rotate') {
-      if (g.angle + g.fine !== 0) this.commit();
+      const moved = [...g.start].some(([id, q]) => {
+        const a = this.mol.atoms.get(id);
+        return !!a && (Math.abs(a.x - q.x) > 1e-9 || Math.abs(a.y - q.y) > 1e-9 || Math.abs((a.z ?? 0) - q.z) > 1e-9);
+      });
+      if (moved) this.commit();
       this.cb.onStatus?.('');
       return;
     }
@@ -2723,10 +2760,8 @@ export class Editor {
         }
       }
     } else if (g?.mode === 'rotate') {
-      for (const [id, o] of g.orig) {
-        const a = this.mol.atoms.get(id);
-        if (a) [a.x, a.y] = [o.x, o.y];
-      }
+      placeAtoms(this.mol, g.start);
+      applyStereo(this.mol, g.stereo, 1);
       this.cb.onStatus?.('');
     } else if (g?.mode === 'erase' && g.changed) this.commit();
     this.preview = null;
@@ -2764,9 +2799,22 @@ export class Editor {
     if (g?.mode !== 'drag' || g.moved) return;
     window.clearTimeout(this.longPress?.timer);
     this.longPress = null;
-    const orig = new Map<number, Point>();
-    for (const id of g.atoms) if (this.mol.atoms.has(id)) orig.set(id, { x: this.mol.atom(id).x, y: this.mol.atom(id).y });
-    this.gesture = { mode: 'rotate', pivot, orig, angle: 0, fine: 0 };
+    const ids = g.atoms.filter((id) => this.mol.atoms.has(id));
+    const start = startDepths(this.mol, ids);
+    this.gesture = {
+      mode: 'rotate',
+      pivot,
+      start: new Map([...start].map(([id, q]) => [id, { ...q }])),
+      orig: start,
+      angle: 0,
+      fine: 0,
+      base: null,
+      d3: null,
+      normalZ: 1,
+      normal: { x: 0, y: 0, z: 1 },
+      stereo: stereoStart(this.mol, new Set(ids)),
+      phased: false,
+    };
     const r = this.svg.getBoundingClientRect();
     const wrap = this.svg.parentElement!.getBoundingClientRect();
     this.wheelEl.style.left = `${r.left - wrap.left + (pivot.x - this.view.ox) * this.view.s}px`;
@@ -2776,15 +2824,72 @@ export class Editor {
     navigator.vibrate?.(10);
   }
 
-  /** Angle from the pointer: clockwise from 12 o'clock; inside the inner ring it snaps to 15°. */
-  private updateRotate(p: Point): void {
+  /** Current positions of a rotate gesture's atoms (with the depth of the current phase). */
+  private rotatedPositions(): Map<number, Point3> {
+    const g = this.gesture;
+    const out = new Map<number, Point3>();
+    if (g?.mode !== 'rotate') return out;
+    if (g.d3) {
+      const t = g.d3.angle + (g.fine * Math.PI) / 180;
+      for (const [id, o] of g.orig) out.set(id, rotateAbout(o, g.pivot, g.d3.axis, t));
+      return out;
+    }
+    const t = ((g.angle + g.fine) * Math.PI) / 180;
+    const [c, s] = [Math.cos(t), Math.sin(t)];
+    for (const [id, o] of g.orig) {
+      const x = o.x - g.pivot.x;
+      const y = o.y - g.pivot.y;
+      out.set(id, { x: g.pivot.x + x * c - y * s, y: g.pivot.y + x * s + y * c, z: o.z });
+    }
+    return out;
+  }
+
+  /** Ends the current phase: the turned positions become the start of the next one. */
+  private bakeRotate(): void {
     const g = this.gesture;
     if (g?.mode !== 'rotate') return;
+    g.orig = this.rotatedPositions();
+    if (g.d3) {
+      g.phased = true;
+      g.normal = rotateAbout(g.normal, { x: 0, y: 0 }, g.d3.axis, g.d3.angle + (g.fine * Math.PI) / 180);
+      g.normalZ = g.normal.z;
+    }
+    g.angle = 0;
+    g.fine = 0;
+    g.base = null;
+    g.d3 = null;
+  }
+
+  /**
+   * Angle from the pointer: clockwise from 12 o'clock; inside the inner ring it snaps to 15°.
+   * With Shift held: pseudo-3D rotation about an axis in the plane, across the pointer's drag.
+   */
+  private updateRotate(p: Point, shift = false, screen?: Point): void {
+    const g = this.gesture;
+    if (g?.mode !== 'rotate') return;
+    if (shift && screen) {
+      if (!g.d3) {
+        this.bakeRotate();
+        g.d3 = { from: screen, axis: { x: 0, y: 1 }, angle: 0 };
+      }
+      const r = dragRotation(screen.x - g.d3.from.x, screen.y - g.d3.from.y);
+      // Steps of 15° unless the pointer is far out (like the outer ring of the 2D wheel).
+      const deg = (r.angle * 180) / Math.PI;
+      const snapped = deg < 180 ? Math.round(deg / ROTATE_STEP) * ROTATE_STEP : deg;
+      g.d3.axis = r.axis;
+      g.d3.angle = (snapped * Math.PI) / 180;
+      this.applyRotate();
+      return;
+    }
+    if (g.d3) this.bakeRotate();
     const dx = p.x - g.pivot.x;
     const dy = p.y - g.pivot.y;
     const px = Math.hypot(dx, dy) * this.view.s;
     if (px < ROTATE_DEAD_PX) return;
     let a = (Math.atan2(dx, -dy) * 180) / Math.PI;
+    // After a 3D phase the turn starts from where the pointer is now.
+    if (g.base === null) g.base = g.phased ? a : 0;
+    a -= g.base;
     if (px < ROTATE_SNAP_PX) a = Math.round(a / ROTATE_STEP) * ROTATE_STEP;
     g.angle = a;
     if (px < ROTATE_SNAP_PX) g.fine = 0;
@@ -2794,21 +2899,22 @@ export class Editor {
   private applyRotate(): void {
     const g = this.gesture;
     if (g?.mode !== 'rotate') return;
-    const t = ((g.angle + g.fine) * Math.PI) / 180;
-    const [c, s] = [Math.cos(t), Math.sin(t)];
-    for (const [id, o] of g.orig) {
-      const a = this.mol.atoms.get(id);
-      if (!a) continue;
-      const x = o.x - g.pivot.x;
-      const y = o.y - g.pivot.y;
-      a.x = g.pivot.x + x * c - y * s;
-      a.y = g.pivot.y + x * s + y * c;
-    }
+    const pos = this.rotatedPositions();
+    placeAtoms(this.mol, pos);
+    const normal = g.d3 ? rotateAbout(g.normal, { x: 0, y: 0 }, g.d3.axis, g.d3.angle + (g.fine * Math.PI) / 180) : g.normal;
+    applyStereo(this.mol, g.stereo, normal.z);
     this.drawWheel();
     this.render();
+    if (g.d3) {
+      let deg = Math.round(((g.d3.angle * 180) / Math.PI + g.fine) * 10) / 10;
+      deg = Math.round((((deg % 360) + 540) % 360 - 180) * 10) / 10;
+      const ax = Math.abs(g.d3.axis.x) < 1e-6 ? 'vertical axis' : Math.abs(g.d3.axis.y) < 1e-6 ? 'horizontal axis' : 'tilted axis';
+      this.cb.onStatus?.(`3D rotate ${deg > 0 ? '+' : ''}${deg}° about the ${ax} · 15° steps, mouse wheel ±1° · release Shift to turn in the plane`);
+      return;
+    }
     let deg = Math.round((g.angle + g.fine) * 10) / 10;
     deg = Math.round((((deg % 360) + 540) % 360 - 180) * 10) / 10;
-    this.cb.onStatus?.(`Rotate ${deg > 0 ? '+' : ''}${deg}° · inner ring snaps to ${ROTATE_STEP}°, outside free, mouse wheel ±1°`);
+    this.cb.onStatus?.(`Rotate ${deg > 0 ? '+' : ''}${deg}° · inner ring snaps to ${ROTATE_STEP}°, outside free, mouse wheel ±1° · hold Shift: 3D rotation`);
   }
 
   /** The pop-up wheel: inner snapping ring with 15° ticks, outer free ring, current angle. */
@@ -2825,13 +2931,15 @@ export class Editor {
       ticks.push(`<line x1="${(Math.sin(t) * r0).toFixed(1)}" y1="${(-Math.cos(t) * r0).toFixed(1)}" x2="${(Math.sin(t) * R).toFixed(1)}" y2="${(-Math.cos(t) * R).toFixed(1)}" class="${major ? 'major' : ''}"/>`);
     }
     const t = (angle * Math.PI) / 180;
-    let deg = Math.round(angle * 10) / 10;
+    // In a 3D phase the wheel shows the turn about the in-plane axis.
+    const d3 = g?.mode === 'rotate' && g.d3 ? (g.d3.angle * 180) / Math.PI + g.fine : null;
+    let deg = Math.round((d3 ?? angle) * 10) / 10;
     deg = Math.round((((deg % 360) + 540) % 360 - 180) * 10) / 10;
     this.wheelEl.innerHTML = `<svg viewBox="${-O} ${-O} ${2 * O} ${2 * O}" width="${2 * O}" height="${2 * O}" aria-hidden="true">
       <circle r="${O}" class="outer"/><circle r="${R}" class="inner"/>${ticks.join('')}
       <line x1="0" y1="0" x2="${(Math.sin(t) * O).toFixed(1)}" y2="${(-Math.cos(t) * O).toFixed(1)}" class="hand"/>
       <circle r="4" class="pivot"/>
-      <text x="0" y="${-O + 16}" text-anchor="middle">${deg > 0 ? '+' : ''}${deg}°</text></svg>`;
+      <text x="0" y="${-O + 16}" text-anchor="middle">${d3 !== null ? '3D ' : ''}${deg > 0 ? '+' : ''}${deg}°</text></svg>`;
   }
 
   /** Selects the atoms inside the rectangle (select tool) or the lasso path. */

@@ -153,7 +153,8 @@ const flipAngle = (deg: number | undefined, axis: 'x' | 'y'): number | undefined
   deg === undefined ? undefined : axis === 'x' ? ((((180 - deg + 180) % 360) + 360) % 360) - 180 : -deg;
 
 /**
- * Mirrors the selection (or everything) about the middle of its box: 'x' = horizontal flip
+ * Mirrors the selection (or everything) about the middle of its box (a selected part of a
+ * structure joined to the rest at one atom: about that atom): 'x' = horizontal flip
  * (left ↔ right), 'y' = vertical flip. The result is the true mirror image: wedges stay wedges,
  * so every stereocentre (R/S) and the front/back sense of complexes is inverted. Texts and
  * labels are not mirrored, only moved; directions (H, charges, label sides, double-bond sides,
@@ -161,14 +162,27 @@ const flipAngle = (deg: number | undefined, axis: 'x' | 'y'): number | undefined
  */
 export function mirrorObjects(mol: Molecule, style: DrawingStyle, sel: ObjectSelection | null, axis: 'x' | 'y'): boolean {
   const all = sel === null;
-  const atoms = all ? [...mol.atoms.keys()] : [...structuresOf(mol, sel.atoms)].flat();
+  // Only the selected atoms move: a selected part of a structure is mirrored on its own.
+  const atoms = all ? [...mol.atoms.keys()] : [...sel.atoms].filter((id) => mol.atoms.has(id));
   const arrows = all ? [...mol.arrows.keys()] : [...sel.arrows];
   const texts = all ? [...mol.texts.keys()].filter((id) => mol.texts.get(id)!.kind !== 'number') : [...sel.texts];
   const shapes = all ? [...mol.shapes.keys()] : [...sel.shapes];
   const objs = objects(mol, style, { atoms, arrows, texts, shapes });
   if (!objs.length) return false;
-  const c =
-    axis === 'x'
+  const atomSet = new Set(atoms);
+  // A part joined to the rest of its structure at one atom turns about that atom, so its
+  // bond to the rest keeps its length; otherwise the mirror line runs through the middle.
+  const joints = new Set<number>();
+  for (const b of mol.bonds.values()) {
+    if (atomSet.has(b.a) !== atomSet.has(b.b)) joints.add(atomSet.has(b.a) ? b.a : b.b);
+  }
+  const onlyAtoms = !arrows.length && !texts.length && !shapes.length;
+  const pivot = onlyAtoms && joints.size === 1 ? mol.atom([...joints][0]) : null;
+  const c = pivot
+    ? axis === 'x'
+      ? pivot.x
+      : pivot.y
+    : axis === 'x'
       ? (Math.min(...objs.map((o) => o.x1)) + Math.max(...objs.map((o) => o.x2))) / 2
       : (Math.min(...objs.map((o) => o.y1)) + Math.max(...objs.map((o) => o.y2))) / 2;
   const f = (v: number) => 2 * c - v;
@@ -176,9 +190,9 @@ export function mirrorObjects(mol: Molecule, style: DrawingStyle, sel: ObjectSel
     if (axis === 'x') p.x = f(p.x);
     else p.y = f(p.y);
   };
-  const atomSet = new Set(atoms);
-  // Compound numbers stay under their structure (x is the number's middle).
+  // Compound numbers stay under their structure (x is the number's middle) when it is mirrored whole.
   for (const comp of structuresOf(mol, atoms)) {
+    if (!comp.every((id) => atomSet.has(id))) continue;
     const n = numberOf(mol, comp);
     if (!n) continue;
     if (axis === 'x') n.x = f(n.x);

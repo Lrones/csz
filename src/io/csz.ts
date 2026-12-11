@@ -51,6 +51,7 @@ function validCollapsed(c: unknown): c is NonNullable<Atom['collapsed']> {
 /** Canonical key order so that saved files diff cleanly. Optional fields are omitted when unset. */
 function atomOut(a: Atom): Atom {
   const out: Atom = { id: a.id, el: a.el, x: round(a.x), y: round(a.y), charge: a.charge ?? 0 };
+  if (typeof a.z === 'number' && Number.isFinite(a.z) && Math.abs(a.z) > 1e-4) out.z = round(a.z);
   if (a.abbr !== undefined) out.abbr = a.abbr;
   if (a.isotope !== undefined) out.isotope = a.isotope;
   if (a.chargeKind === 'formal' || a.chargeKind === 'ionic') out.chargeKind = a.chargeKind;

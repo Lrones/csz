@@ -306,9 +306,11 @@ function sideHandle(handleSel: string, barSel: string, key: string, name: string
     }
     editor.render();
   };
-  handle.addEventListener('click', () => set(!bar.classList.contains('hidden')));
+  // The drawing stays where it is on the screen when a bar opens or closes.
+  const toggle = (hidden: boolean, remember = true) => editor.keepInPlace(() => set(hidden, remember));
+  handle.addEventListener('click', () => toggle(!bar.classList.contains('hidden')));
   set(storage?.getItem(key) === '1', false);
-  return set;
+  return toggle;
 }
 sideHandle('#toolbar-handle', '#toolbar', 'csz.toolbarHidden.v1', 'toolbar', 'left');
 const setSidePanelHidden = sideHandle('#panel-handle', '#side-panel', 'csz.sidePanelHidden.v1', 'side bar', 'right');
@@ -572,7 +574,7 @@ document.querySelectorAll<HTMLButtonElement>('[data-bond]').forEach((btn) =>
   }),
 );
 
-// Ring buttons: "x-Ring", saturated or aromatic. Hovering a button, digits set the size
+// Ring buttons: named rings (cyclohexane, benzene...), saturated or conjugated. Hovering a button, digits set the size
 // (two quick digits for 10-12) and the mouse wheel steps it.
 const RING_MIN = 3;
 const RING_MAX = 12;
@@ -583,10 +585,16 @@ function ringIcon(n: number, aromatic: boolean): string {
   }).join(' ');
   return `<svg class="ring-icon" viewBox="-10 -10 20 20" width="20" height="20" aria-hidden="true"><polygon points="${pts}"/>${aromatic ? '<circle r="4.2"/>' : ''}</svg>`;
 }
+const SATURATED_RINGS = ['Cyclopropane', 'Cyclobutane', 'Cyclopentane', 'Cyclohexane', 'Cycloheptane', 'Cyclooctane', 'Cyclononane', 'Cyclodecane', 'Cycloundecane', 'Cyclododecane'];
+const CONJUGATED_RINGS = ['Cyclopropene', 'Cyclobutadiene', 'Cyclopentadiene', 'Benzene', 'Cycloheptatriene', 'Cyclooctatetraene', 'Cyclononatetraene', '[10]Annulene', 'Cycloundecapentaene', '[12]Annulene'];
+/** Name of a ring template, so the saturated and the conjugated button read differently. */
+function ringName(n: number, aromatic: boolean): string {
+  return (aromatic ? CONJUGATED_RINGS : SATURATED_RINGS)[n - RING_MIN] ?? `${n}-ring`;
+}
 function setRingSize(btn: HTMLButtonElement, n: number): void {
   n = Math.max(RING_MIN, Math.min(RING_MAX, n));
   btn.dataset.n = String(n);
-  btn.innerHTML = `${ringIcon(n, btn.dataset.ring === 'aromatic')}<span>${n}-Ring</span>`;
+  btn.innerHTML = `${ringIcon(n, btn.dataset.ring === 'aromatic')}<span>${ringName(n, btn.dataset.ring === 'aromatic')}</span>`;
   if (btn.classList.contains('active')) editor.template = { kind: 'ring', n, aromatic: btn.dataset.ring === 'aromatic' };
 }
 const RING_HOLD_MS = 380;
@@ -597,7 +605,7 @@ ringBubble.hidden = true;
 document.body.append(ringBubble);
 function showRingBubble(btn: HTMLButtonElement): void {
   const r = btn.getBoundingClientRect();
-  ringBubble.innerHTML = `<span>▲</span>${ringIcon(Number(btn.dataset.n), btn.dataset.ring === 'aromatic')}<b>${btn.dataset.n}-Ring</b><span>▼</span>`;
+  ringBubble.innerHTML = `<span>▲</span>${ringIcon(Number(btn.dataset.n), btn.dataset.ring === 'aromatic')}<b>${ringName(Number(btn.dataset.n), btn.dataset.ring === 'aromatic')} (${btn.dataset.n})</b><span>▼</span>`;
   ringBubble.hidden = false;
   ringBubble.style.left = `${r.left + r.width / 2}px`;
   ringBubble.style.top = `${r.top - 8}px`;

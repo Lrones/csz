@@ -88,6 +88,7 @@ export const HOTKEYS: HotkeyGroup[] = [
       { keys: ['←', '↑', '→', '↓'], action: 'Move the selection a little; Shift: 10× as far' },
       { keys: ['Shift', '←', '↑', '→', '↓'], action: 'Single selected atom: swing its bond to the next angle-grid direction' },
       { keys: ['Hold', 'Drag'], action: 'Hold still on a selected atom or bond: rotate about it (inner ring snaps to 15°, outside free, wheel ±1°)' },
+      { keys: ['Hold', 'Shift', 'Drag'], action: 'While rotating, hold Shift: pseudo-3D rotation about an axis in the plane, across the drag (15° steps; wedges and hashes swap when the back turns to the front)' },
       { keys: ['Ctrl', 'A'], action: 'Select all' },
       { keys: ['Del'], action: 'Delete the selection' },
       { keys: ['Esc'], action: 'Clear the selection (Structure panel shows the whole drawing again)' },

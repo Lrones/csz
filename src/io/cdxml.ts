@@ -3,6 +3,7 @@ import { implicitHydrogens } from '../model/chemistry';
 import { element, genericFromTyped, GENERIC_GROUPS, isElementSymbol, shownSymbol } from '../model/elements';
 import { markupSegs, textSegs, type Seg } from '../model/label-parser';
 import {
+  isPair,
   Molecule,
   partsOf,
   ringFillPolygon,
@@ -17,7 +18,7 @@ import {
   type Point,
   type Shape,
 } from '../model/molecule';
-import { arrowBeziers, arrowMetrics, conditionBoxes, type Cubic } from '../render/arrows';
+import { arrowBeziers, arrowMetrics, conditionBoxes, shaftSpacing, type Cubic } from '../render/arrows';
 import { bendThrough, bezierAt, curveGeometry } from '../render/curves';
 import { cumulatedCarbon, doubleBondPlacement, groupLabel, hSide } from '../render/render';
 import type { DrawingStyle } from '../render/style';
@@ -216,7 +217,7 @@ function groupFragment(w: Writer, mol: Molecule, a: Atom, group: Molecule): XmlE
 }
 
 function headName(h: HeadStyle, flip = false): string | undefined {
-  return h === 'none' ? undefined : h === 'half' ? (flip ? 'HalfRight' : 'HalfLeft') : 'Full';
+  return h === 'none' ? undefined : h === 'half' || h === 'halfOpen' ? (flip ? 'HalfRight' : 'HalfLeft') : 'Full';
 }
 
 /** Cubic segments as ChemDraw curve points: every knot with its incoming and outgoing control point. */
@@ -259,11 +260,11 @@ function arrowElements(w: Writer, a: Arrow, z: () => number): XmlElement[] {
   const color = w.color(a.color);
   const common = {
     FillType: 'None',
-    ArrowheadType: parts.head === 'open' || parts.tail === 'open' ? (parts.lines === 2 ? 'Hollow' : 'Angle') : 'Solid',
+    ArrowheadType: parts.head === 'halfOpen' || parts.tail === 'halfOpen' ? 'Angle' : parts.head === 'open' || parts.tail === 'open' ? (parts.lines === 2 && !isPair(parts) ? 'Hollow' : 'Angle') : 'Solid',
     ...HEAD_ATTRS,
     LineType: parts.line === 'dashed' ? 'Dashed' : undefined,
     NoGo: parts.mark === 'x' ? 'Cross' : parts.mark === '//' ? 'Hash' : undefined,
-    ArrowShaftSpacing: parts.lines === 2 ? Math.round(((parts.head !== 'none' && parts.tail !== 'none' ? m.eqGap : m.retroHalf * 2) / lw) * 100) : undefined,
+    ArrowShaftSpacing: parts.lines === 2 ? Math.round((shaftSpacing(parts, w.style) / lw) * 100) : undefined,
     color,
   };
   const heads = { ArrowheadHead: headName(parts.head), ArrowheadTail: headName(parts.tail) };
@@ -763,7 +764,7 @@ function readBond(ctx: Ctx, b: XmlElement): void {
 
 function headOf(v: string | undefined, type: string | undefined): HeadStyle {
   if (!v || v === 'None') return 'none';
-  if (v.startsWith('Half')) return 'half';
+  if (v.startsWith('Half')) return type === 'Angle' ? 'halfOpen' : 'half';
   return type === 'Angle' || type === 'Hollow' ? 'open' : 'filled';
 }
 

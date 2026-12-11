@@ -1,5 +1,5 @@
 import { textSegs } from '../model/label-parser';
-import { isPair, partsOf, type Arrow, type ArrowParts, type HeadStyle, type Point } from '../model/molecule';
+import { isHalfHead, isPair, partsOf, type Arrow, type ArrowParts, type HeadStyle, type Point } from '../model/molecule';
 import { layoutSegs, segTspans } from './render';
 import type { DrawingStyle } from './style';
 
@@ -250,7 +250,13 @@ function stroke(points: Point[], color: string, style: DrawingStyle, dash = ''):
 
 /** Half the distance between the two arrows of a pair: wider when a head is full, so heads do not overlap. */
 const pairGap = (p: ArrowParts, m: ArrowMetrics, lw: number) =>
-  p.head === 'half' && p.tail === 'half' ? m.eqGap / 2 : m.width * 1.15 + lw * 0.8;
+  isHalfHead(p.head) && isHalfHead(p.tail) ? m.eqGap / 2 : m.width * 1.15 + lw * 0.8;
+
+/** Distance between the two lines of a two-line arrow (pt), as drawn. */
+export function shaftSpacing(p: ArrowParts, style: DrawingStyle): number {
+  const m = arrowMetrics(style);
+  return isPair(p) ? pairGap(p, m, style.lineWidth) * 2 : m.retroHalf * 2;
+}
 
 /** Half the distance between neighbouring arrows of a step stack (pt). */
 const stackGap = (m: ArrowMetrics, lw: number) => m.width * 2 + lw * 1.5;
@@ -328,6 +334,11 @@ export function arrowShapeSvg(a: Arrow, style: DrawingStyle, color = '#000', opt
       if (h === 'half') return fill(harpoonPath(tip, notch, { x: n.x * side, y: n.y * side }, mm, lw));
       const d = unit(tip.x - notch.x, tip.y - notch.y);
       const nn = { x: -d.y, y: d.x };
+      if (h === 'halfOpen') {
+        // One stroke on the side `side`, its tip on the shaft's line.
+        const outSide = nn.x * n.x + nn.y * n.y > 0 ? side : -side;
+        return openHead(tip, d, nn, mm.head, mm.width * 1.15, color, lw, outSide);
+      }
       return openHead(tip, d, nn, mm.head, mm.width * 1.15, color, lw);
     };
     out += end(s1, h1, 1, side1) + end(s0, h0, -1, side0);
@@ -366,7 +377,7 @@ export function arrowShapeSvg(a: Arrow, style: DrawingStyle, color = '#000', opt
       } else {
         const nu = nAt(e.s);
         const side = (n.x * nu.x + n.y * nu.y > 0 ? 1 : -1) * e.sign;
-        out += openHead(tip, d, n, arm, arm, color, lw, e.h === 'half' ? side : 0);
+        out += openHead(tip, d, n, arm, arm, color, lw, isHalfHead(e.h) ? side : 0);
       }
     }
   } else if (p.stack === 3) {
@@ -687,6 +698,8 @@ export function arrowName(a: Arrow): string {
 export const ARROW_NAMES: Record<Arrow['kind'], [string, string]> = {
   forward: ['Reaction', 'Reaction arrow →'],
   equilibrium: ['Equilibrium', 'Equilibrium ⇌ (two half-headed arrows)'],
+  equilibriumOpen: ['Equilibrium (open)', 'Equilibrium ⇌ with open half heads (single barbs)'],
+  reversible: ['Reversible reaction', 'Reversible reaction ⇄ (two opposite arrows with full heads)'],
   resonance: ['Resonance', 'Resonance ↔ between mesomeric structures (not an equilibrium)'],
   retro: ['Retrosynthesis', 'Retrosynthetic arrow ⇒ (target ⇒ precursors)'],
   failed: ['No reaction (x)', 'Crossed-out arrow (x): the reaction does not take place'],

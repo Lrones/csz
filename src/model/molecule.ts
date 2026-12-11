@@ -23,6 +23,11 @@ export interface Atom {
   el: string;
   x: number;
   y: number;
+  /**
+   * Depth (model units, towards the viewer positive) left by a pseudo-3D rotation; unset = in the
+   * drawing plane. Only used by the next 3D rotation; the drawing itself is flat.
+   */
+  z?: number;
   charge: number;
   /** Mass number for isotope labels, undefined = natural abundance. */
   isotope?: number;
@@ -197,13 +202,18 @@ export interface TextBox {
  * structures, not an equilibrium), 'retro' ⇒ (retrosynthetic step), 'failed' → crossed out
  * (reaction that does not take place), 'dashed' (assumed or planned step).
  */
-export type ArrowKind = 'forward' | 'equilibrium' | 'resonance' | 'retro' | 'failed' | 'blocked' | 'dashed' | 'steps';
+export type ArrowKind = 'forward' | 'equilibrium' | 'equilibriumOpen' | 'reversible' | 'resonance' | 'retro' | 'failed' | 'blocked' | 'dashed' | 'steps';
 /** The common arrows (presets of the parts below), in menu order. */
-export const ARROW_KINDS: readonly ArrowKind[] = ['forward', 'equilibrium', 'resonance', 'retro', 'failed', 'blocked', 'dashed', 'steps'];
+export const ARROW_KINDS: readonly ArrowKind[] = ['forward', 'equilibrium', 'equilibriumOpen', 'reversible', 'resonance', 'retro', 'failed', 'blocked', 'dashed', 'steps'];
 
-/** End of a scheme arrow: no head, filled head, open head (two strokes), half head (harpoon). */
-export type HeadStyle = 'none' | 'filled' | 'open' | 'half';
-export const HEAD_STYLES: readonly HeadStyle[] = ['none', 'filled', 'open', 'half'];
+/**
+ * End of a scheme arrow: no head, filled head, open head (two strokes), half head (filled
+ * harpoon), open half head (one stroke, the barb of an open harpoon).
+ */
+export type HeadStyle = 'none' | 'filled' | 'open' | 'half' | 'halfOpen';
+export const HEAD_STYLES: readonly HeadStyle[] = ['none', 'filled', 'open', 'half', 'halfOpen'];
+/** Half heads (one barb), filled or open. */
+export const isHalfHead = (h: HeadStyle): boolean => h === 'half' || h === 'halfOpen';
 
 /**
  * The parts every scheme arrow is built from. `lines: 2` with a head at both ends is a pair of
@@ -224,6 +234,8 @@ const P = (p: Partial<ArrowParts>): ArrowParts => ({ head: 'filled', tail: 'none
 export const KIND_PARTS: Record<ArrowKind, ArrowParts> = {
   forward: P({}),
   equilibrium: P({ head: 'half', tail: 'half', lines: 2 }),
+  equilibriumOpen: P({ head: 'halfOpen', tail: 'halfOpen', lines: 2 }),
+  reversible: P({ head: 'filled', tail: 'filled', lines: 2 }),
   resonance: P({ tail: 'filled' }),
   retro: P({ head: 'open', lines: 2 }),
   failed: P({ mark: 'x' }),

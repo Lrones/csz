@@ -10,7 +10,11 @@ import { PeriodicPicker } from './editor/periodic-picker';
 import { FIXED_ELEMENTS, RecentElements } from './editor/recent-elements';
 import { parseCsz, serializeCsz } from './io/csz';
 import { hitLabel, resolveHit, searchStructures, type SearchHit } from './io/structure-search';
-import { toMolfileV3000 } from './io/molfile';
+import { fromMolfileV3000, toMolfileV3000 } from './io/molfile';
+import { parseCdxml, toCdxml } from './io/cdxml';
+import { addPngData, readPngData } from './io/png';
+import { toEps, toPdf } from './io/vector';
+import { abbreviation } from './model/abbreviations';
 import { defaultElementColor, elementColor, shownSymbol } from './model/elements';
 import { ACTIVE_SCHEME_KEY, adoptScheme, cleanScheme, exportScheme, importScheme, loadSchemes, saveSchemes, uniqueName, type ColorScheme } from './io/color-schemes';
 import { Molecule, type BondColoring } from './model/molecule';
@@ -45,6 +49,8 @@ const editor = new Editor($('#canvas') as unknown as SVGSVGElement, $('#context-
     $('#p-mw').textContent = info.mw;
     $('#p-exact').textContent = info.exact;
     $('#p-smiles').textContent = info.smiles;
+    $('#p-inchi').textContent = info.inchi;
+    $('#p-inchikey').textContent = info.inchiKey;
     $('#p-note').textContent = info.note;
     queueMicrotask(updateUndoButtons); // also fires while the editor is being constructed
     queueMicrotask(() => msPanel.refresh());
@@ -898,8 +904,8 @@ $('#cas-form').addEventListener('submit', async (e) => {
 
 // ---------------------------------------------------------------- files (all local)
 
-function download(name: string, content: string, type: string): void {
-  const url = URL.createObjectURL(new Blob([content], { type }));
+function download(name: string, content: string | Uint8Array, type: string): void {
+  const url = URL.createObjectURL(new Blob([content as BlobPart], { type }));
   const a = document.createElement('a');
   a.href = url;
   a.download = name;
@@ -913,8 +919,23 @@ fileInput.addEventListener('change', async () => {
   fileInput.value = '';
   if (!file) return;
   try {
-    let text = await file.text();
-    if (file.name.toLowerCase().endsWith('.svg')) {
+    const lower = file.name.toLowerCase();
+    if (lower.endsWith('.cdxml')) {
+      editor.setMolecule(parseCdxml(await file.text(), editor.style));
+      statusEl.textContent = `Opened ${file.name} (ChemDraw XML).`;
+      return;
+    }
+    if (lower.endsWith('.mol') || lower.endsWith('.sdf')) {
+      editor.setMolecule(fromMolfileV3000(await file.text()));
+      return;
+    }
+    let text: string;
+    if (lower.endsWith('.png')) {
+      const embedded = readPngData(new Uint8Array(await file.arrayBuffer()));
+      if (!embedded) throw new Error('This PNG contains no CSZ data (only pictures exported from CSZ can be opened).');
+      text = embedded;
+    } else text = await file.text();
+    if (lower.endsWith('.svg')) {
       const embedded = extractCszFromSvg(text);
       if (!embedded) throw new Error('This SVG contains no CSZ data.');
       text = embedded;
@@ -1000,6 +1021,73 @@ async function emailDrawing(): Promise<void> {
   statusEl.textContent = 'structure.svg was downloaded: attach it to the email that opened in your mail program.';
 }
 
+/** Full structures of the group labels in the drawing (for formats that need the chemistry, e.g. CDXML). */
+async function groupStructures(mol: Molecule): Promise<Map<string, Molecule>> {
+  const out = new Map<string, Molecule>();
+  for (const a of mol.atoms.values()) {
+    if (!a.abbr || out.has(a.abbr)) continue;
+    const def = abbreviation(a.abbr);
+    const g = def ? await smilesToMolecule(def.smiles).catch(() => null) : null;
+    if (g) out.set(a.abbr, g);
+  }
+  return out;
+}
+
+/** The drawing as a PNG at `dpi` on white, with the drawing data and the resolution embedded. */
+async function exportPng(dpi: number): Promise<void> {
+  const svg = drawingSvg();
+  const m = /width="([\d.]+)pt" height="([\d.]+)pt"/.exec(svg);
+  if (!m) return;
+  const k = dpi / 72;
+  const [w, h] = [Math.max(1, Math.round(Number(m[1]) * k)), Math.max(1, Math.round(Number(m[2]) * k))];
+  if (w * h > 120e6) {
+    statusEl.textContent = 'The drawing is too large for a PNG at this resolution; use PDF or SVG.';
+    return;
+  }
+  const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
+  try {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const g = canvas.getContext('2d')!;
+    g.fillStyle = '#fff';
+    g.fillRect(0, 0, w, h);
+    g.drawImage(img, 0, 0, w, h);
+    const blob = await new Promise<Blob | null>((res) => canvas.toBlob(res, 'image/png'));
+    if (!blob) throw new Error('the browser could not make the picture');
+    const png = addPngData(new Uint8Array(await blob.arrayBuffer()), serializeCsz(editor.mol, { ...editor.settings }), dpi);
+    download('structure.png', png, 'image/png');
+  } catch (err) {
+    statusEl.textContent = `PNG export failed: ${(err as Error).message}`;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+async function copyInchi(): Promise<void> {
+  const inchi = $('#p-inchi').textContent ?? '';
+  const key = $('#p-inchikey').textContent ?? '';
+  if (!inchi.startsWith('InChI=')) {
+    statusEl.textContent = 'No InChI for this drawing (see the note under Properties).';
+    return;
+  }
+  try {
+    await navigator.clipboard.writeText(`${inchi}\n${key}`);
+    statusEl.textContent = 'InChI and InChIKey copied.';
+  } catch {
+    statusEl.textContent = 'Could not copy: select the InChI under Properties and copy it.';
+  }
+}
+
+async function exportCdxml(): Promise<void> {
+  const groups = await groupStructures(editor.mol);
+  const text = toCdxml(editor.mol, { style: editor.style, groups: (l) => groups.get(l) ?? null, program: `CSZ ${__APP_VERSION__}` });
+  download('structure.cdxml', text, 'chemical/x-cdxml');
+}
+
 const commands: Record<string, () => void> = {
   undo: () => editor.undo(),
   redo: () => editor.redo(),
@@ -1012,6 +1100,12 @@ const commands: Record<string, () => void> = {
   open: () => fileInput.click(),
   save: () => download('structure.csz', editor.serialize(), 'application/json'),
   'export-svg': () => download('structure.svg', drawingSvg(), 'image/svg+xml'),
+  'export-cdxml': () => void exportCdxml(),
+  'export-pdf': () => download('structure.pdf', toPdf(drawingSvg(), 'Chemical structure', `CSZ ${__APP_VERSION__}`), 'application/pdf'),
+  'export-eps': () => download('structure.eps', toEps(drawingSvg(), 'Chemical structure', `CSZ ${__APP_VERSION__}`), 'application/postscript'),
+  'export-png': () => void exportPng(300),
+  'export-png-600': () => void exportPng(600),
+  'copy-inchi': () => void copyInchi(),
   email: () => void emailDrawing(),
   formula: () => editor.insertFormula(),
   hrms: () => msPanel.toggle(),
@@ -1020,8 +1114,18 @@ const commands: Record<string, () => void> = {
     download('structure.mol', toMolfileV3000(await expandAbbreviations(editor.mol), 'CSZ export'), 'chemical/x-mdl-molfile'),
 };
 document.querySelectorAll<HTMLButtonElement>('[data-cmd]').forEach((btn) =>
-  btn.addEventListener('click', () => commands[btn.dataset.cmd!]()),
+  btn.addEventListener('click', () => {
+    // A command from a drop-down menu closes the menu.
+    btn.closest('details.menu')?.removeAttribute('open');
+    commands[btn.dataset.cmd!]();
+  }),
 );
+// Drop-down menus close on a click elsewhere.
+document.addEventListener('pointerdown', (e) => {
+  document.querySelectorAll<HTMLDetailsElement>('details.menu[open]').forEach((d) => {
+    if (!d.contains(e.target as Node)) d.open = false;
+  });
+});
 window.addEventListener('keydown', (e) => {
   if (!(e.ctrlKey || e.metaKey) || (e.target as HTMLElement).closest('input, select, textarea')) return;
   const k = e.key.toLowerCase();

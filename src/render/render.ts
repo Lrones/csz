@@ -1449,12 +1449,19 @@ function drawBond(ctx: Ctx, bond: Bond): void {
     };
     const poly = (pts: Point[], fill: string) =>
       ctx.out.push(`<path d="M${pts.map((q) => `${fmt(q.x)} ${fmt(q.y)}`).join(' L')} Z" fill="${fill}"/>`);
+    // The wide end at a bare vertex with other bonds is cut along them like a bold bond, so the
+    // wedge and the lines there form clean corners (no flat end with notches beside it).
+    let wide: Point[] = [at(1, 1), at(1, -1)];
+    if (!bb && ctx.mol.bondsOf(b.id).length > 1) {
+      const [b2, b1, bm] = boldEnd(ctx, b, a, pb, bond.id, w1);
+      wide = [b1, ...(bm ? [bm] : []), b2];
+    }
     // Two colours: a short gradient like the other bonds, or two halves.
-    if (ca === cb) poly([at(0, 1), at(1, 1), at(1, -1), at(0, -1)], ca);
-    else if (o.bondGradient) poly([at(0, 1), at(1, 1), at(1, -1), at(0, -1)], gradientPaint(ctx, pa, pb, ca, cb));
+    if (ca === cb) poly([at(0, 1), ...wide, at(0, -1)], ca);
+    else if (o.bondGradient) poly([at(0, 1), ...wide, at(0, -1)], gradientPaint(ctx, pa, pb, ca, cb));
     else {
       poly([at(0, 1), at(0.5, 1), at(0.5, -1), at(0, -1)], ca);
-      poly([at(0.5, 1), at(1, 1), at(1, -1), at(0.5, -1)], cb);
+      poly([at(0.5, 1), ...wide, at(0.5, -1)], cb);
     }
     return;
   }
@@ -1506,7 +1513,12 @@ function drawBond(ctx: Ctx, bond: Bond): void {
         const bold = ctx.mol.bondsOf(at.id).find((x) => x.id !== bond.id && x.stereo === 'bold' && x.order === 1)!;
         const other = ctx.mol.atom(bold.a === at.id ? bold.b : bold.a);
         const [c1, c2] = boldEnd(ctx, at, other, p, bold.id, w, sh);
-        return [...side, c1, c2];
+        // Only the band's corner on this line's side belongs to its outline: the corner on the
+        // far side is the band's joint with another bond, and would widen this line into a
+        // wedge towards the band.
+        const d = { x: (q.x - p.x) / l, y: (q.y - p.y) / l };
+        const mine = [c1, c2].filter((c) => (c.x - p.x) * d.x + (c.y - p.y) * d.y > -s.lineWidth / 2);
+        return [...side, ...(taper || !mine.length ? [c1, c2] : mine)];
       };
       ctx.out.push(filledOutline(convexHull([...end(pa, pb, jointA, a), ...end(pb, pa, jointB, b)]), ca, sh));
     }

@@ -51,6 +51,9 @@ export interface Analysis {
   atomCip: Map<number, string>;
   /** E/Z descriptors by CSZ bond id. */
   bondCip: Map<number, string>;
+  /** Standard InChI and InChIKey (IUPAC); empty where the structure has none (placeholders, η bonds). */
+  inchi?: string;
+  inchiKey?: string;
   warning?: string;
 }
 
@@ -140,11 +143,45 @@ export async function analyse(mol: Molecule): Promise<Analysis | null> {
     }
     // η bonds have no SMILES representation; rather show nothing than a wrong structure.
     const smiles = mol.haptics.size ? '' : rd.get_smiles();
-    const warning = mol.haptics.size ? 'No SMILES: η bonds cannot be expressed in SMILES.' : undefined;
-    return { smiles, atomCip, bondCip, warning };
+    const warning = mol.haptics.size ? 'No SMILES or InChI: η bonds cannot be expressed in them.' : undefined;
+    let inchi = '';
+    let inchiKey = '';
+    if (!mol.haptics.size) {
+      try {
+        inchi = rd.get_inchi();
+        inchiKey = inchi ? R.get_inchikey_for_inchi(inchi) : '';
+      } catch {
+        /* no InChI for this structure */
+      }
+    }
+    return { smiles, atomCip, bondCip, inchi, inchiKey, warning };
   } finally {
     rd.delete();
   }
+}
+
+/** Largest relative deviation of a bond length from the median bond length (0 = all equal). */
+function bondSpread(mol: Molecule): number {
+  // Bonds to metals are laid out longer on purpose (coordination templates) and do not count.
+  const l = [...mol.bonds.values()].filter((b) => !isMetal(mol.atom(b.a).el) && !isMetal(mol.atom(b.b).el)).map((b) => Math.hypot(mol.atom(b.a).x - mol.atom(b.b).x, mol.atom(b.a).y - mol.atom(b.b).y)).sort((x, y) => x - y);
+  if (!l.length) return 0;
+  const med = l[l.length >> 1] || 1;
+  return Math.max(...l.map((x) => Math.abs(x / med - 1)));
+}
+
+/**
+ * New 2D coordinates from RDKit. CoordGen is preferred (nicer rings and chains), but it can fail
+ * on large fused macrocycles and leave bonds several times too long (Leon 2026-12-10); then
+ * RDKit's own depictor is used when it does better.
+ */
+function freshLayout(rd: { set_new_coords(useCoordGen?: boolean): boolean; get_v3Kmolblock(): string }): Molecule {
+  rd.set_new_coords(true);
+  const coordgen = fromMolfileV3000(rd.get_v3Kmolblock());
+  const bad = bondSpread(coordgen);
+  if (bad < 0.8) return coordgen; // small distortions (crowded complexes) are fixed later
+  rd.set_new_coords(false);
+  const plain = fromMolfileV3000(rd.get_v3Kmolblock());
+  return bondSpread(plain) < bad - 0.3 ? plain : coordgen;
 }
 
 /** Parses SMILES and lays it out with RDKit's CoordGen. Returns null on a parse error. */
@@ -153,8 +190,7 @@ export async function smilesToMolecule(smiles: string): Promise<Molecule | null>
   const rd = R.get_mol(smiles.trim());
   if (!rd) return null;
   try {
-    rd.set_new_coords(true);
-    const mol = fromMolfileV3000(rd.get_v3Kmolblock());
+    const mol = freshLayout(rd);
     layoutCages(mol);
     metallacyclopropanesToEta2(mol);
     straightenCumulated(mol);
@@ -256,8 +292,7 @@ export async function cleanStructure(mol: Molecule, ids?: Iterable<number>): Pro
     }
     let fresh: Molecule;
     try {
-      rd.set_new_coords(true);
-      fresh = fromMolfileV3000(rd.get_v3Kmolblock());
+      fresh = freshLayout(rd);
     } finally {
       rd.delete();
     }
@@ -321,7 +356,10 @@ export async function cleanStructure(mol: Molecule, ids?: Iterable<number>): Pro
       }
     }
     // Wedges: RDKit chooses them for the new layout (only where wedges or hashes were drawn,
-    // and only at movable stereocentres); a mirrored group swaps wedge and hash.
+    // and only at movable stereocentres); a mirrored group swaps wedge and hash. Wedges and
+    // hashes at atoms that are no stereocentre (RDKit wedges nothing there) show perspective,
+    // e.g. methyl groups on an arene in front of a metal: they stay as drawn (Leon 2026-12-10).
+    const stereoCentres = new Set([...fresh.bonds.values()].filter((fb) => fb.stereo === 'wedge' || fb.stereo === 'hash').map((fb) => idOf.get(fb.a)!));
     for (const fb of fresh.bonds.values()) {
       const a = idOf.get(fb.a)!;
       const b = idOf.get(fb.b)!;
@@ -329,6 +367,7 @@ export async function cleanStructure(mol: Molecule, ids?: Iterable<number>): Pro
       const bond = mol.bondBetween(a, b);
       if (!bond || (bond.stereo !== 'wedge' && bond.stereo !== 'hash' && fb.stereo === 'none')) continue;
       if (bond.stereo !== 'wedge' && bond.stereo !== 'hash' && bond.stereo !== 'none') continue;
+      if ((bond.stereo === 'wedge' || bond.stereo === 'hash') && fb.stereo === 'none' && !stereoCentres.has(bond.a)) continue;
       let st: 'wedge' | 'hash' | 'none' = fb.stereo === 'wedge' || fb.stereo === 'hash' ? fb.stereo : 'none';
       if (mirrored.has(a) && st !== 'none') st = st === 'wedge' ? 'hash' : 'wedge';
       bond.stereo = st;

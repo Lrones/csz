@@ -24,12 +24,25 @@
       </div>
       <div class="group">
         <button data-cmd="new" title="New drawing">New</button>
-        <button data-cmd="open" title="Open .csz or CSZ-SVG">Open…</button>
+        <button data-cmd="open" title="Open .csz, CSZ-SVG, CSZ-PNG, ChemDraw CDXML or Molfile">Open…</button>
         <button data-cmd="save" title="Save as .csz">Save .csz</button>
-        <button data-cmd="export-svg" title="Export SVG (with embedded CSZ data)">Export SVG</button>
-        <button data-cmd="export-mol" title="Export Molfile V3000">Export MOL</button>
+        <details class="menu" id="export-menu">
+          <summary title="Export the drawing in another format (all made in this browser)">Export ▾</summary>
+          <div class="menu-items" role="menu">
+            <button data-cmd="export-svg" role="menuitem" title="Vector image; opens again in CSZ (the drawing data is embedded)">SVG <span class="menu-note">vector, editable in CSZ</span></button>
+            <button data-cmd="export-cdxml" role="menuitem" title="ChemDraw XML: structures, arrows, curved arrows, text, shapes and colours">CDXML <span class="menu-note">ChemDraw</span></button>
+            <button data-cmd="export-mol" role="menuitem" title="MDL Molfile V3000 (structures only)">MOL <span class="menu-note">Molfile V3000</span></button>
+            <hr />
+            <button data-cmd="export-pdf" role="menuitem" title="Vector PDF, one page the size of the drawing (text as outlines in the built-in fonts)">PDF <span class="menu-note">vector</span></button>
+            <button data-cmd="export-eps" role="menuitem" title="Encapsulated PostScript for journals and older programs (vector, text as outlines)">EPS <span class="menu-note">vector</span></button>
+            <button data-cmd="export-png" role="menuitem" title="Picture at 300 dpi on white; opens again in CSZ (the drawing data is embedded)">PNG <span class="menu-note">300 dpi</span></button>
+            <button data-cmd="export-png-600" role="menuitem" title="Picture at 600 dpi on white (print quality); opens again in CSZ">PNG <span class="menu-note">600 dpi</span></button>
+            <hr />
+            <button data-cmd="copy-inchi" role="menuitem" title="Copy the standard InChI and InChIKey of the drawing (or the selection) to the clipboard">InChI <span class="menu-note">copy</span></button>
+          </div>
+        </details>
         <button data-cmd="email" title="Send the drawing by email from your own mail app: as SVG with embedded CSZ data (opens again in CSZ). Nothing is sent until you send the email yourself.">✉ Email…</button>
-        <input type="file" id="file-input" accept=".csz,.json,.svg" hidden />
+        <input type="file" id="file-input" accept=".csz,.json,.svg,.cdxml,.mol,.sdf,.png" hidden />
       </div>
       <div class="group" id="settings-group">
         <label>Style <select id="style-select"></select></label>
@@ -179,6 +192,8 @@
             <dt>Mol. weight</dt><dd id="p-mw">–</dd>
             <dt>Exact mass</dt><dd id="p-exact">–</dd>
             <dt>SMILES</dt><dd id="p-smiles" class="mono">–</dd>
+            <dt title="IUPAC International Chemical Identifier (standard InChI), computed locally">InChI</dt><dd id="p-inchi" class="mono">–</dd>
+            <dt title="Hashed InChI for searching databases and the web">InChIKey</dt><dd id="p-inchikey" class="mono">–</dd>
           </dl>
           <p id="p-note" class="note"></p>
         </section>

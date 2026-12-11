@@ -304,8 +304,7 @@ export function resolveOverlaps(mol: Molecule, ids: Iterable<number>, pinned: Re
     }
     return c;
   };
-  const ringBonds = new Set<string>();
-  for (const r of mol.rings()) for (let i = 0; i < r.length; i++) ringBonds.add(key(r[i], r[(i + 1) % r.length]));
+  const ringBonds = mol.cycleBondKeys();
   const side = (from: number, block: number) => {
     const seen = new Set([from]);
     const stack = [from];
@@ -431,8 +430,7 @@ export function relieveCrowding(mol: Molecule, ids: Iterable<number>, pinned: Re
     return Math.hypot(a.x - b.x, a.y - b.y) < CROWD_TRIGGER;
   });
   if (!tight) return false;
-  const ringBonds = new Set<string>();
-  for (const r of mol.rings()) for (let i = 0; i < r.length; i++) ringBonds.add(key(r[i], r[(i + 1) % r.length]));
+  const ringBonds = mol.cycleBondKeys();
   const side = (from: number, block: number) => {
     const seen = new Set([from]);
     const stack = [from];

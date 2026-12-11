@@ -1495,3 +1495,65 @@ section.collapsed > :not(h3) {
 .kind-grid button {
   padding: 3px 4px;
 }
+
+/* Drop-down menu in the top bar (Export). */
+details.menu {
+  position: relative;
+  display: inline-block;
+}
+details.menu > summary {
+  list-style: none;
+  cursor: pointer;
+  padding: 4px 9px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: #fff;
+  font: inherit;
+  user-select: none;
+}
+details.menu > summary::-webkit-details-marker {
+  display: none;
+}
+details.menu > summary:hover {
+  border-color: var(--accent);
+}
+details.menu[open] > summary {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+details.menu .menu-items {
+  position: absolute;
+  z-index: 50;
+  top: calc(100% + 4px);
+  left: 0;
+  min-width: 210px;
+  display: flex;
+  flex-direction: column;
+  padding: 4px;
+  background: #fff;
+  border: 1px solid #c8ccd2;
+  border-radius: 8px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.12);
+}
+details.menu .menu-items button {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  text-align: left;
+  border: none;
+  background: none;
+  padding: 6px 8px;
+  border-radius: 5px;
+}
+details.menu .menu-items button:hover {
+  background: #eef2f7;
+}
+details.menu .menu-note {
+  color: #6b7280;
+  font-size: 0.85em;
+}
+details.menu .menu-items hr {
+  border: none;
+  border-top: 1px solid #e5e7eb;
+  margin: 4px 0;
+}

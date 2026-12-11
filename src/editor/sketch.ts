@@ -384,6 +384,9 @@ export function applyStroke(mol: Molecule, raw: Point[], tool: BondTool = 'singl
     }
   }
 
+  // A stroke that passes over atoms of the drawing (not only at its ends) is bonded to them.
+  if (!endAtom && strokeHit(mol, raw, new Set(startAtom ? [startAtom.id] : []))) return trackStroke(mol, raw, startAtom);
+
   // Straight stroke not ending on an atom: its length decides what it becomes.
   if (c.length === 2 && !endAtom) {
     const length = dist(start, end);
@@ -494,7 +497,9 @@ function continueFrozen(mol: Molecule, raw: Point[], frozen: FrozenChain, close?
   const k = atoms.length;
   const prevDir = dir(atoms[k - 2], last);
   const lastTurn = k >= 3 ? Math.sign(norm(prevDir - dir(atoms[k - 3], atoms[k - 2]))) : 0;
-  const res = trackStroke(mol, rest, last, { prevDir, lastTurn });
+  // Atoms laid down by this stroke are not snapped onto (coming back to them closes a ring).
+  const own = new Set(ids.filter((_, i) => !(frozen.refs[i] && 'atom' in frozen.refs[i]!)));
+  const res = trackStroke(mol, rest, last, { prevDir, lastTurn }, own);
   const chain = res.atoms[0] === last.id ? [...ids, ...res.atoms.slice(1)] : ids;
   if (close) closeOnChain(mol, chain, close.end, close.existing, true);
   else closeOnChain(mol, chain, raw[raw.length - 1]);
@@ -628,7 +633,71 @@ function pointAt(points: Point[], s: number): Point {
  * 120° to the previous one, each step choosing the ±60° turn whose new atom stays closest to
  * the corresponding point on the stroke. Straight parts become regular zigzags, bends follow.
  */
-export function trackStroke(mol: Molecule, stroke: Point[], startAtom?: Atom, cont?: { prevDir: number; lastTurn: number }): StrokeResult {
+export function trackStroke(mol: Molecule, stroke: Point[], startAtom?: Atom, cont?: { prevDir: number; lastTurn: number }, skip?: Set<number>): StrokeResult {
+  const hit = strokeHit(mol, stroke, new Set([...(skip ?? []), ...(startAtom ? [startAtom.id] : [])]));
+  if (!hit) return trackPlain(mol, stroke, startAtom, cont);
+  // The stroke runs over an atom of the drawing: the chain is bonded to it there, and the rest
+  // of the stroke goes on from that atom.
+  const target = hit.atom;
+  const part = [...stroke.slice(0, hit.index + 1), { x: target.x, y: target.y }];
+  const before = new Set(mol.atoms.keys());
+  let chain: number[];
+  if (pathLength(simplify(part, 0.08)) < 1.4) {
+    const first = startAtom ?? mol.addAtom('C', stroke[0].x, stroke[0].y);
+    if (!mol.bondBetween(first.id, target.id)) mol.addBond(first.id, target.id);
+    chain = [first.id, target.id];
+  } else {
+    chain = trackPlain(mol, part, startAtom, cont).atoms;
+    const lastId = chain[chain.length - 1];
+    if (lastId !== target.id) {
+      const last = mol.atom(lastId);
+      const prev = chain[chain.length - 2];
+      if (!before.has(lastId) && prev !== undefined && dist(last, target) < 0.75) {
+        // The chain's last atom lies on the atom: the chain ends in that atom instead.
+        mol.removeAtom(lastId);
+        if (prev !== target.id && !mol.bondBetween(prev, target.id)) mol.addBond(prev, target.id);
+        chain[chain.length - 1] = target.id;
+      } else {
+        if (!mol.bondBetween(lastId, target.id)) mol.addBond(lastId, target.id);
+        chain.push(target.id);
+      }
+    }
+  }
+  const rest = stroke.slice(hit.index + 1);
+  if (pathLength(rest) < 0.6) return { kind: 'chain', atoms: chain };
+  const more = trackStroke(mol, [{ x: target.x, y: target.y }, ...rest], target, undefined, new Set([...(skip ?? []), ...chain]));
+  return { kind: 'chain', atoms: [...chain, ...more.atoms.slice(1)] };
+}
+
+/** Distance the pen must cover before an atom it passes over counts (it starts on or beside its own atom). */
+const HIT_START = 0.6;
+/** How close the stroke must pass an atom to snap onto it. */
+const HIT_RADIUS = 0.28;
+
+/** The first atom of the drawing the stroke passes over (after leaving its start), with the stroke index there. */
+export function strokeHit(mol: Molecule, stroke: Point[], exclude: Set<number>): { atom: Atom; index: number } | null {
+  const atoms = [...mol.atoms.values()].filter((a) => !exclude.has(a.id));
+  if (!atoms.length) return null;
+  let arc = 0;
+  for (let i = 1; i < stroke.length; i++) {
+    arc += dist(stroke[i - 1], stroke[i]);
+    if (arc < HIT_START) continue;
+    let best: Atom | null = null;
+    let bd = HIT_RADIUS;
+    for (const a of atoms) {
+      const d = dist(a, stroke[i]);
+      if (d < bd) [bd, best] = [d, a];
+    }
+    if (!best) continue;
+    // The closest point of this pass, not the first one inside the radius.
+    let j = i;
+    while (j + 1 < stroke.length && dist(best, stroke[j + 1]) <= dist(best, stroke[j])) j++;
+    return { atom: best, index: j };
+  }
+  return null;
+}
+
+function trackPlain(mol: Molecule, stroke: Point[], startAtom?: Atom, cont?: { prevDir: number; lastTurn: number }): StrokeResult {
   // Light simplification removes hand jitter, which would otherwise inflate the path length.
   const raw = simplify(stroke, 0.08);
   const total = pathLength(raw);

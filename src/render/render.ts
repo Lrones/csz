@@ -2126,6 +2126,11 @@ function boldEnd(ctx: Ctx, at: Atom, to: Atom, p: Point, bondId: number | null, 
       if (Math.abs(cross(u, d)) > 0.05) dirs.push({ ...d, half, wide, far: perspectiveSide(ctx, nb) ? o : null });
     }
   }
+  // Another bold band at this atom: the two bands form the corner between themselves (one inner,
+  // one outer corner), and the plain lines there only abut, they do not shape the band's end
+  // (Leon 2026-12-11: two bold bonds of a three-membered ring at a branched atom).
+  const bands = dirs.filter((d) => d.wide && !d.far);
+  if (bands.length && bands.length < dirs.length) dirs.splice(0, dirs.length, ...bands);
   // Most acute neighbour on a side (largest u·d).
   type Dir = Point & { half: number; wide: boolean; far: Point | null };
   const closest = (list: Dir[]) => list.reduce<Dir | null>((best, d) => (!best || d.x * u.x + d.y * u.y > best.x * u.x + best.y * u.y ? d : best), null);
@@ -2164,7 +2169,15 @@ function boldEnd(ctx: Ctx, at: Atom, to: Atom, p: Point, bondId: number | null, 
         t = Math.abs(den) < 1e-9 ? 0 : cross({ x: e0.x - b0.x, y: e0.y - b0.y }, E) / den;
         t = Math.max(-lim, Math.min(lim, t));
       } else t = Math.max(-lim, Math.min(lim, (-tau * h - side * w * cross(n, d)) / cross(u, d)));
-      if (!own && !wideNb && d.x * u.x + d.y * u.y > 0.1) {
+      if (!own && wideNb && !d.far && d.x * u.x + d.y * u.y > 0.2) {
+        // Outer corner between two bands at an acute angle (a three-membered ring): a full
+        // mitre would stick out as a spike, so both bands end in one common bevel from this
+        // band's outer edge to the other band's outer edge at the atom.
+        t = 0;
+        const mo = { x: -d.y, y: d.x };
+        const sg = mo.x * u.x + mo.y * u.y > 0 ? -1 : 1;
+        extraPoint = { x: p.x + sg * mo.x * h, y: p.y + sg * mo.y * h };
+      } else if (!own && !wideNb && d.x * u.x + d.y * u.y > 0.1) {
         const sg = Math.sign((m.x * n.x + m.y * n.y) * side) || 1;
         extraPoint = { x: p.x + sg * m.x * h, y: p.y + sg * m.y * h };
         t = 0;

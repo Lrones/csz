@@ -150,3 +150,21 @@ describe('bold bond at a branched atom', () => {
     expect(svg.match(/<line /g)?.length).toBe(8);
   });
 });
+
+describe('two bold bonds at a branched atom', () => {
+  it('meet in a bevel, without a spike beyond the atom', () => {
+    const m = new Molecule();
+    const s = m.addAtom('C', 0, 0);
+    const l = m.addAtom('C', -0.5, 0.866);
+    const r = m.addAtom('C', 0.5, 0.866);
+    m.addBond(s.id, l.id, 1);
+    m.addBond(s.id, r.id, 1, { stereo: 'bold' });
+    m.addBond(l.id, r.id, 1, { stereo: 'bold' });
+    const q = m.addAtom('C', 0.81, 1.82);
+    m.addBond(r.id, q.id, 1);
+    const svg = renderBody(m, { style, colors: 'mono', dativeArrows: true });
+    const k = style.bondLength;
+    const xs = [...svg.matchAll(/<path d="([^"]+)"/g)].flatMap((x) => [...x[1].matchAll(/([-\d.]+)[ ,]([-\d.]+)/g)].map((p) => Number(p[1])));
+    expect(Math.max(...xs)).toBeLessThan(0.5 * k + style.boldWidth / 2);
+  });
+});

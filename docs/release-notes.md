@@ -4,7 +4,7 @@ Firefox, Safari; PC or tablet). It is one self-contained file, works offline and
 Please read the [notes for testers](https://github.com/Lrones/csz/blob/main/docs/beta-testing.md) for a quick
 tour, known limitations and how to give feedback.
 
-New in the next beta (milestone M3, formats and export):
+New in beta 5 (milestone M3, formats and export, and many drawing fixes):
 - Export menu: ChemDraw CDXML, PDF and EPS (vector, text as outlines), PNG at 300 or 600 dpi, SVG and MOL; InChI copy
 - CDXML import and export: structures with group labels, η bonds, colours, double bond positions; scheme arrows (straight, arcs, free Bézier curves) with conditions; curved electron arrows; text, compound numbers, brackets, frames, ovals, lines and ring fills
 - PNG pictures carry the drawing and open again in CSZ; Open also reads CDXML and Molfiles
@@ -13,7 +13,14 @@ New in the next beta (milestone M3, formats and export):
 - Tidier top bar: File menu (New, Open, Save, Export, Email) and Settings pop-up (style, colours, bonds, lone pairs, η rings, R/S and E/Z); the toolbar hides and shows with the handle on its edge
 - Select and Lasso share one button, brackets [ ] ( ) { } are picked from a pop-up, like the arrows
 - Properties (formula, masses, SMILES, InChI) in a movable window from the top bar: click a value to copy it, tick what the Label button writes, mass spectrum from there too; SMILES input and online search in the File menu, CAS token in Settings
-- Side bar with How to draw and Hotkeys tabs, hidden and shown with its handle; one-off Actions (Label, Clean, Arrange, Align, 1, 2) set apart from the tools
+- Side bar with How to draw and Hotkeys tabs, hidden and shown with its handle; one-off Actions (Label, Clean, 1, 2) set apart from the tools; showing or hiding the tool bar keeps the drawing in place
+- New arrows: reversible reaction (two opposite full arrows) and equilibrium with open half heads; all two-line arrows use the retrosynthetic arrow's spacing
+- Pseudo-3D rotation: while rotating the selection, hold Shift and drag to turn it about an axis in the plane (wedges and hashes swap when its back turns to the front, R/S stay)
+- Ring tool next to Draw: pop-up for cyclohexane-type or benzene-type rings, Shift+click places the other one
+- Arrange window in the top bar: line up a scheme, align, space evenly and mirror (only the selected part of a structure); tool windows open beside each other and the one in use lies on top
+- Label button updates the label of the same selection instead of adding another; a partial selection is described on its own
+- Double bonds keep a small gap to neighbouring bonds (cyclopropene); bold bonds no longer turn neighbouring lines into wedges and meet each other in a clean corner; the normal bond tool turns a bold bond back into a normal one
+- R/S and E/Z labels off at start; metal templates shown as icons
 
 New in beta 4:
 - Wilkinson's catalyst from the library drawn symmetrically (PPh3 above, left and right, phenyl rings fanned out without overlap)

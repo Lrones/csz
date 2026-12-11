@@ -21,3 +21,15 @@ describe('clampShift (movable panels stay inside the window)', () => {
     expect(clampShift({ left: 10, top: -500, width: 200, height: 1000 }, 800, 600).dy).toBe(96);
   });
 });
+
+import { freePlace } from '../src/editor/draggable';
+describe('freePlace', () => {
+  it('moves an opening window off an open one, to the nearest free place', () => {
+    const open = { left: 10, top: 10, right: 310, bottom: 210 };
+    const r = { left: 20, top: 20, right: 220, bottom: 120 };
+    const { dx, dy } = freePlace(r, [open], 1200, 800);
+    const moved = { left: r.left + dx, top: r.top + dy, right: r.right + dx, bottom: r.bottom + dy };
+    expect(moved.left >= open.right || moved.top >= open.bottom).toBe(true);
+    expect(freePlace({ left: 400, top: 20, right: 500, bottom: 80 }, [open], 1200, 800)).toEqual({ dx: 0, dy: 0 });
+  });
+});

@@ -73,7 +73,7 @@ const msPanel = initMassSpectrumPanel(editor, $('.canvas-wrap'));
 const PROPS_OPEN_KEY = 'csz.propsOpen.v1';
 const propsPanel = $('#props-panel');
 const propsToggle = $<HTMLButtonElement>('#props-toggle');
-makeDraggable(propsPanel);
+makeDraggable(propsPanel, { window: true });
 function showProps(show: boolean): void {
   propsPanel.hidden = !show;
   propsToggle.classList.toggle('active', show);
@@ -448,7 +448,7 @@ alignPop.innerHTML = `
     <button data-mirror="y" title="Mirror top ↔ bottom (selection or everything). True mirror image: stereocentres (R/S) and front/back of complexes are inverted.">${ALIGN_ICON('<path d="M1 7H15" stroke-dasharray="1.5 1.2"/><path d="M4 5.5L8 1L12 5.5Z"/><path d="M4 8.5L8 13L12 8.5Z" fill="none"/>')}</button>
   </div>`;
 $('.canvas-wrap').appendChild(alignPop);
-makeDraggable(alignPop);
+makeDraggable(alignPop, { window: true });
 const ARRANGE_OPEN_KEY = 'csz.arrangeOpen.v1';
 const arrangeToggle = $<HTMLButtonElement>('#arrange-toggle');
 function showArrange(show: boolean): void {

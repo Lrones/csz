@@ -477,6 +477,19 @@ function fillKindPop(): void {
         kindPop.hidden = true;
       }),
     );
+  } else if (kindPopFor?.dataset.ring !== undefined) {
+    const rb = kindPopFor;
+    const n = Number(rb.dataset.n);
+    kindPop.innerHTML = `<div class="kind-grid two">${(['saturated', 'aromatic'] as const)
+      .map((k) => `<button data-rk="${k}" class="ring-kind ${rb.dataset.ring === k ? 'active' : ''}" title="${k === 'saturated' ? 'Saturated ring (single bonds)' : 'Unsaturated ring (alternating double bonds)'}">${ringIcon(n, k === 'aromatic')} ${ringName(n, k === 'aromatic')}</button>`)
+      .join('')}</div>`;
+    kindPop.querySelectorAll<HTMLButtonElement>('[data-rk]').forEach((b) =>
+      b.addEventListener('click', () => {
+        rb.dataset.ring = b.dataset.rk;
+        setRingSize(rb, n);
+        kindPop.hidden = true;
+      }),
+    );
   } else if (kindPopFor === bracketBtn) {
     kindPop.innerHTML = `<div class="kind-grid three">${BRACKET_KINDS.map((k) => `<button data-bk="${k}" class="bracket-kind ${editor.bracketKind === k ? 'active' : ''}" title="${BRACKET_TITLES[k]}">${BRACKET_GLYPHS[k]}</button>`).join('')}</div>`;
     kindPop.querySelectorAll<HTMLButtonElement>('[data-bk]').forEach((b) =>
@@ -553,6 +566,11 @@ arrowButtons.querySelectorAll<HTMLButtonElement>('[data-arrow], [data-curve], [d
 
 document.querySelectorAll<HTMLButtonElement>('[data-tool]').forEach((btn) =>
   btn.addEventListener('click', () => {
+    // Another tool (Draw too) ends the ring tool: Draw then draws bonds again.
+    if (editor.template.kind === 'ring') {
+      clearTemplates();
+      editor.template = { kind: 'bond' };
+    }
     editor.tool = btn.dataset.tool as Tool;
     activate('[data-tool]', btn);
     markArrowKind();
@@ -594,7 +612,9 @@ function ringName(n: number, aromatic: boolean): string {
 function setRingSize(btn: HTMLButtonElement, n: number): void {
   n = Math.max(RING_MIN, Math.min(RING_MAX, n));
   btn.dataset.n = String(n);
-  btn.innerHTML = `${ringIcon(n, btn.dataset.ring === 'aromatic')}<span>${ringName(n, btn.dataset.ring === 'aromatic')}</span>`;
+  const aro = btn.dataset.ring === 'aromatic';
+  btn.innerHTML = `${ringIcon(n, aro)}<span>Ring</span>`;
+  btn.title = `Ring: ${ringName(n, aro)} (${n}). Click places it on an atom, a bond or free space; Shift+click places the ${aro ? 'saturated' : 'unsaturated'} ring instead. The pop-up switches saturated / unsaturated. Hover and type a number or turn the mouse wheel to change the size.`;
   if (btn.classList.contains('active')) editor.template = { kind: 'ring', n, aromatic: btn.dataset.ring === 'aromatic' };
 }
 const RING_HOLD_MS = 380;
@@ -617,10 +637,18 @@ document.querySelectorAll<HTMLButtonElement>('[data-ring]').forEach((btn) => {
   let suppressUntil = 0;
   btn.addEventListener('click', () => {
     if (performance.now() < suppressUntil) return;
+    // A click picks the ring tool and opens the choice saturated / unsaturated; a second click closes it.
+    if (!kindPop.hidden && kindPopFor === btn) {
+      kindPop.hidden = true;
+      return;
+    }
     clearTemplates();
-    btn.classList.add('active');
     editor.template = { kind: 'ring', n: Number(btn.dataset.n), aromatic: btn.dataset.ring === 'aromatic' };
     selectDraw();
+    // The ring is a tool of its own: Draw is not highlighted with it.
+    document.querySelector('[data-tool=draw]')!.classList.remove('active');
+    btn.classList.add('active');
+    openKindPop(btn);
   });
   btn.addEventListener('mouseenter', () => {
     hoveredRing = btn;

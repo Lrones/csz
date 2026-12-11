@@ -116,6 +116,7 @@
           <h3>Tool</h3>
           <div class="grid">
             <button data-tool="draw" class="active" title="Draw: click, drag or sketch freehand">✎ Draw</button>
+            <button data-ring="saturated" data-n="6" id="ring-tool" aria-haspopup="true">Ring</button>
             <button data-tool="select" id="select-tool" aria-haspopup="true" title="Select with a rectangle or a freehand lasso (the pop-up switches); drag the selection to move it, Del deletes it"></button>
             <button data-tool="bracket" id="bracket-tool" aria-haspopup="true" title="Brackets: drag a rectangle, or tap a structure to enclose it. The pop-up picks square [ ], round ( ) or curly { }; right-click a bracket for its kind, charge or n."></button>
             <button data-tool="text" title="Text box: click where the text should start and type; click a text box to edit it, drag to move it. Markup: _2 subscript, ^+ superscript, _{12} ^{2+}"><span class="text-tool-icon">T</span> Text</button>
@@ -146,13 +147,6 @@
             <button data-bond="dative" title="Dative (donor → acceptor)"><svg class="bond-icon" viewBox="0 0 24 12" width="24" height="12" aria-hidden="true"><line x1="3" y1="6" x2="17" y2="6"/><polygon points="21,6 15.5,3.8 15.5,8.2" fill="currentColor" stroke="none"/></svg></button>
             <button data-bond="dashed" title="Dashed (hydrogen bond, partial bond)"><svg class="bond-icon" viewBox="0 0 24 12" width="24" height="12" aria-hidden="true"><line x1="3" y1="6" x2="21" y2="6" stroke-linecap="butt" stroke-dasharray="3.6 3.6"/></svg></button>
             <button data-bond="dotted" title="Dotted"><svg class="bond-icon" viewBox="0 0 24 12" width="24" height="12" aria-hidden="true"><line x1="3" y1="6" x2="21" y2="6" stroke-width="2" stroke-dasharray="0 3"/></svg></button>
-          </div>
-        </section>
-        <section>
-          <h3>Ring</h3>
-          <div class="grid ring-grid">
-            <button data-ring="saturated" data-n="6" title="Saturated ring (single bonds). Hover and type a number or turn the mouse wheel to change the size.">Ring</button>
-            <button data-ring="aromatic" data-n="6" title="Aromatic ring (alternating double bonds). Hover and type a number or turn the mouse wheel to change the size.">Ring</button>
           </div>
         </section>
         <section>
@@ -258,7 +252,7 @@
             <li><b>Schemes</b>: pick an arrow under Scheme and drag (or click) to draw it. Double-click an arrow to choose its kind and write the conditions above and below; drag its ends to change it.</li>
             <li><b>Figures</b>: <b>1, 2</b> numbers the structures in bold (consecutively, renumbered on their own), <b>+</b> places plus signs, <b>Arrange</b> lines up a row of structures, arrows and + signs (select a few atoms per structure to put those on the line). <b>Align…</b> aligns, spaces or mirrors the selected objects (both under Actions). With the arrow tool, drag an arrow's body to bend it. Frames, ellipses and lines are under Scheme too.</li>
             <li><b>Mechanisms</b>: with a curved arrow (Scheme), drag from the electrons (an atom with its lone pair, or a bond) to where they go. It stays attached; drag it to bend it.</li>
-            <li><b>Tools and actions</b>: buttons under Tool, Scheme, Bond, Ring and Element stay on until you pick another; Actions run once on the selection (or everything).</li>
+            <li><b>Tools and actions</b>: buttons under Tool (including Ring), Scheme, Bond and Element stay on until you pick another; Actions run once on the selection (or everything).</li>
             <li><b>Properties</b> (top bar): formula, masses, SMILES and InChI of the selection or drawing, click a value to copy it; Label writes the ticked properties under the structure; MS opens the mass spectrum.</li>
             <li><kbd>Del</kbd> deletes, right-click for more, <kbd>Ctrl</kbd>+<kbd>Z</kbd>/<kbd>Y</kbd> undo/redo, wheel zooms.</li>
           </ul>

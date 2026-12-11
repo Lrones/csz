@@ -2051,7 +2051,7 @@ export class Editor {
     }
     const pts = g.points;
     const length = pts.reduce((s, q, i) => (i ? s + dist(pts[i - 1], q) : 0), 0);
-    if (length < 0.3) this.click(pts[0]);
+    if (length < 0.3) this.click(pts[0], e.shiftKey);
     else if (this.tool === 'draw') {
       applyStroke(this.mol, pts, this.bondTool, g.frozen);
       this.commit();
@@ -3070,7 +3070,8 @@ export class Editor {
 
   // ---------------------------------------------------------------- clicks
 
-  private click(p: Point): void {
+  /** A click with the current tool; `shift`: with a ring template, the other ring type. */
+  private click(p: Point, shift = false): void {
     const h = this.hitTest(p);
     if (this.tool === 'erase') {
       if (h) this.deleteItem(h);
@@ -3102,7 +3103,8 @@ export class Editor {
         const dir = side > 0 ? -1 : 1;
         atoms = addRing(this.mol, t.n, { edge: [pa, pb], towards: { x: m.x + nx * dir, y: m.y + ny * dir } });
       } else atoms = addRing(this.mol, t.n, { center: p });
-      if (t.aromatic) {
+      // Shift + click places the type that is not chosen (saturated ↔ unsaturated).
+      if (t.aromatic !== shift) {
         for (let i = 0; i < atoms.length; i += 2) {
           const b = this.mol.bondBetween(atoms[i].id, atoms[(i + 1) % atoms.length].id)!;
           const busy = (id: number) => this.mol.bondsOf(id).some((x) => x !== b && x.order > 1);

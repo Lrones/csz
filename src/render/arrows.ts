@@ -335,9 +335,11 @@ export function arrowShapeSvg(a: Arrow, style: DrawingStyle, color = '#000', opt
       const d = unit(tip.x - notch.x, tip.y - notch.y);
       const nn = { x: -d.y, y: d.x };
       if (h === 'halfOpen') {
-        // One stroke on the side `side`, its tip on the shaft's line.
+        // One stroke on the side `side`, its tip on the shaft's line: the same stroke (45°, same
+        // length) as one half of the retrosynthetic arrow's open head.
         const outSide = nn.x * n.x + nn.y * n.y > 0 ? side : -side;
-        return openHead(tip, d, nn, mm.head, mm.width * 1.15, color, lw, outSide);
+        const arm = m.retroHalf * 2.2 * shrink;
+        return openHead(tip, d, nn, arm, arm, color, lw, outSide);
       }
       return openHead(tip, d, nn, mm.head, mm.width * 1.15, color, lw);
     };

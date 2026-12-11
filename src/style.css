@@ -1871,3 +1871,20 @@ details.menu .menu-form .search-hits button {
   min-height: 36px;
   justify-content: center;
 }
+/* Arrange window: movable like Properties, starts at the left of the drawing area. */
+.align-pop.arrange-panel {
+  position: absolute;
+  z-index: 12;
+  top: 10px;
+  left: 10px;
+  right: auto;
+  width: auto;
+  padding: 8px 10px;
+}
+.arrange-panel .ms-head {
+  margin-bottom: 2px;
+}
+.arrange-panel .row {
+  display: flex;
+  align-items: center;
+}

@@ -378,8 +378,6 @@ arrowButtons.innerHTML =
 const actionButtons = $('#action-buttons');
 actionButtons.insertAdjacentHTML(
   'beforeend',
-  `<button data-arrange title="Arrange scheme: line up the structures, arrows and + signs of each row on one centre line, with even gaps (the selection, or everything). Selected atoms that are only part of a structure set its height: they go on the centre line.">⇹ Arrange</button>` +
-  `<button data-align-menu title="Align, distribute or mirror the selected objects" aria-haspopup="true">⊟ Align…</button>` +
   `<button data-numbers title="Compound numbers: a bold number under each selected structure (or every structure), consecutive in reading order; right-click a number to type your own (3a)"><b>1</b>, <b>2</b></button>`,
 );
 function markArrowKind(): void {
@@ -417,13 +415,20 @@ function markToolKinds(): void {
 }
 markArrowKind();
 actionButtons.querySelector('[data-numbers]')!.addEventListener('click', () => editor.addCompoundNumbers());
-actionButtons.querySelector('[data-arrange]')!.addEventListener('click', () => editor.arrange());
-// Align / distribute / mirror: a small pop-up under its button.
+// Arrange window (top bar): align, space, mirror and line up a scheme; movable, stays open
+// until closed (open or closed is remembered), like Properties.
 const ALIGN_ICON = (d: string) => `<svg class="tool-icon" viewBox="0 0 16 14" width="16" height="14" aria-hidden="true">${d}</svg>`;
 const alignPop = document.createElement('div');
-alignPop.className = 'align-pop';
+alignPop.className = 'align-pop ms-panel arrange-panel';
+alignPop.id = 'arrange-panel';
+alignPop.setAttribute('role', 'dialog');
+alignPop.setAttribute('aria-label', 'Arrange');
 alignPop.hidden = true;
 alignPop.innerHTML = `
+  <div class="ms-head"><b>Arrange</b><span class="ms-scope">selection, or everything</span><button type="button" class="ms-close" title="Close" aria-label="Close">×</button></div>
+  <div class="row"><span>Scheme</span>
+    <button data-arrange title="Line up the structures, arrows and + signs of each row on one centre line, with even gaps (the selection, or everything). Selected atoms that are only part of a structure set its height: they go on the centre line.">⇹ Line up</button>
+  </div>
   <div class="row"><span>Align</span>
     <button data-align="left" title="Align left edges">${ALIGN_ICON('<path d="M1.5 1V13"/><rect x="3" y="3" width="10" height="3"/><rect x="3" y="8" width="6" height="3"/>')}</button>
     <button data-align="centerX" title="Centre horizontally (one vertical axis)">${ALIGN_ICON('<path d="M8 1V13" stroke-dasharray="1.5 1.2"/><rect x="2" y="3" width="12" height="3"/><rect x="4.5" y="8" width="7" height="3"/>')}</button>
@@ -442,23 +447,24 @@ alignPop.innerHTML = `
     <button data-mirror="x" title="Mirror left ↔ right (selection or everything). True mirror image: stereocentres (R/S) and front/back of complexes are inverted.">${ALIGN_ICON('<path d="M8 0.5V13.5" stroke-dasharray="1.5 1.2"/><path d="M6 3L1.5 7L6 11Z"/><path d="M10 3L14.5 7L10 11Z" fill="none"/>')}</button>
     <button data-mirror="y" title="Mirror top ↔ bottom (selection or everything). True mirror image: stereocentres (R/S) and front/back of complexes are inverted.">${ALIGN_ICON('<path d="M1 7H15" stroke-dasharray="1.5 1.2"/><path d="M4 5.5L8 1L12 5.5Z"/><path d="M4 8.5L8 13L12 8.5Z" fill="none"/>')}</button>
   </div>`;
-document.body.appendChild(alignPop);
+$('.canvas-wrap').appendChild(alignPop);
 makeDraggable(alignPop);
-const alignBtn = actionButtons.querySelector<HTMLButtonElement>('[data-align-menu]')!;
-alignBtn.addEventListener('click', (e) => {
-  e.stopPropagation();
-  if (!alignPop.hidden) return void (alignPop.hidden = true);
-  const r = alignBtn.getBoundingClientRect();
-  alignPop.style.left = `${Math.max(4, Math.min(r.left, window.innerWidth - 260))}px`;
-  alignPop.style.top = `${r.bottom + 4}px`;
-  alignPop.hidden = false;
-});
-document.addEventListener('pointerdown', (e) => {
-  if (!alignPop.hidden && !alignPop.contains(e.target as Node) && !alignBtn.contains(e.target as Node)) alignPop.hidden = true;
-});
-document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') alignPop.hidden = true;
-});
+const ARRANGE_OPEN_KEY = 'csz.arrangeOpen.v1';
+const arrangeToggle = $<HTMLButtonElement>('#arrange-toggle');
+function showArrange(show: boolean): void {
+  alignPop.hidden = !show;
+  arrangeToggle.classList.toggle('active', show);
+  arrangeToggle.setAttribute('aria-pressed', String(show));
+  try {
+    storage?.setItem(ARRANGE_OPEN_KEY, show ? '1' : '0');
+  } catch {
+    /* not remembered */
+  }
+}
+arrangeToggle.addEventListener('click', () => showArrange(alignPop.hidden === true));
+alignPop.querySelector('.ms-close')!.addEventListener('click', () => showArrange(false));
+alignPop.querySelector('[data-arrange]')!.addEventListener('click', () => editor.arrange());
+showArrange(storage?.getItem(ARRANGE_OPEN_KEY) === '1');
 // Choice of arrow kinds under the two arrow buttons (same look as the Align pop-up).
 const kindPop = document.createElement('div');
 kindPop.className = 'align-pop kind-pop';

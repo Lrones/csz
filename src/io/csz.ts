@@ -112,6 +112,10 @@ function textOut(t: TextBox): TextBox {
     if (t.auto === true) out.auto = true;
     if (typeof t.anchor === 'number') out.anchor = t.anchor;
   }
+  if (Array.isArray(t.describes)) {
+    const ids = t.describes.filter((v) => typeof v === 'number' && Number.isInteger(v));
+    if (ids.length) out.describes = ids;
+  }
   return out;
 }
 

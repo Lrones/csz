@@ -212,7 +212,6 @@
             <button type="button" class="ms-close" id="props-close" title="Close" aria-label="Close">×</button>
           </div>
           <dl class="props props-pick">
-            <span class="pick-head" aria-hidden="true"></span><span></span><span class="pick-head" title="Ticked properties go into the label (Label button)">Label</span>
             <dt>Formula</dt><dd id="p-formula" class="copyable" title="Click to copy" tabindex="0" role="button">–</dd><span class="pick"><input type="checkbox" data-label-field="formula" title="Show Formula in the label (Label button)" aria-label="Formula in the label" /></span>
             <dt>Mol. weight</dt><dd id="p-mw" class="copyable" title="Click to copy" tabindex="0" role="button">–</dd><span class="pick"><input type="checkbox" data-label-field="mw" title="Show Mol. weight in the label (Label button)" aria-label="Mol. weight in the label" /></span>
             <dt>Exact mass</dt><dd id="p-exact" class="copyable" title="Click to copy" tabindex="0" role="button">–</dd><span class="pick"><input type="checkbox" data-label-field="exact" title="Show Exact mass in the label (Label button)" aria-label="Exact mass in the label" /></span>
@@ -222,8 +221,8 @@
           </dl>
           <p id="p-note" class="note"></p>
           <div class="props-actions">
-            <button type="button" data-cmd="formula" title="Insert a text label with the ticked properties below the selected structure (or below the whole drawing when nothing is selected)">Label</button>
             <button type="button" data-cmd="hrms" title="Simulate the high-resolution mass spectrum of the selected atoms (a fragment keeps its hydrogens as drawn) or the whole drawing: isotope pattern, fine structure, adducts, resolving power. Computed locally."><svg class="tool-icon" viewBox="0 0 16 14" width="15" height="13" aria-hidden="true"><path d="M1 13H15M3.5 13V4M6 13V9.5M8.5 13V1.5M11 13V8M13.5 13V11.5"/></svg> MS spectrum</button>
+            <button type="button" data-cmd="formula" class="props-label" title="Insert a text label with the ticked properties below the selected structure (or below the whole drawing when nothing is selected); pressed again, it updates that label">Label</button>
           </div>
         </div>
         <div id="context-menu" class="context-menu" hidden></div>

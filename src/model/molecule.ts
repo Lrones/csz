@@ -194,6 +194,11 @@ export interface TextBox {
   auto?: boolean;
   /** An atom of the structure the number belongs to: the number moves with it. */
   anchor?: number;
+  /**
+   * Property label (Label button): the atoms of the structure it describes. Pressing Label again
+   * for that structure updates this text instead of adding another.
+   */
+  describes?: number[];
 }
 
 /**
@@ -533,6 +538,12 @@ export class Molecule {
       if (t.anchor !== undefined) {
         if (map.has(t.anchor)) box.anchor = map.get(t.anchor);
         else delete box.anchor;
+      }
+      if (t.describes) {
+        // A pasted label describes the pasted structure (or nothing, when that was not copied).
+        const ids = t.describes.filter((x) => map.has(x)).map((x) => map.get(x)!);
+        if (ids.length) box.describes = ids;
+        else delete box.describes;
       }
       this.texts.set(id, box);
     }

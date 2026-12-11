@@ -114,3 +114,20 @@ describe('pseudo-3D rotation', () => {
     expect(parseCsz(serializeCsz(m)).molecule.atom(a.id).z).toBe(0.5);
   });
 });
+
+describe('property label', () => {
+  it('keeps the structure it describes through .csz and a paste', () => {
+    const m = new Molecule();
+    const a = m.addAtom('C', 0, 0);
+    const t = m.addText(0, 1, 'C');
+    t.describes = [a.id];
+    const back = parseCsz(serializeCsz(m)).molecule;
+    expect(back.texts.get(t.id)!.describes).toEqual([a.id]);
+    const n = new Molecule();
+    n.addAtom('O', 5, 5);
+    n.merge(back, 1, 0);
+    const pasted = [...n.texts.values()][0];
+    const c = [...n.atoms.values()].find((x) => x.el === 'C')!;
+    expect(pasted.describes).toEqual([c.id]);
+  });
+});

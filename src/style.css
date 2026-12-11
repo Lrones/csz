@@ -1780,6 +1780,10 @@ details.menu .menu-form .search-hits button {
   gap: 6px;
   flex-wrap: wrap;
 }
+/* The Label button sits at the right, under the label ticks. */
+.props-actions .props-label {
+  margin-left: auto;
+}
 
 /* One-off actions in the toolbar look different from tools (which stay on): flat grey, no
    active state. */

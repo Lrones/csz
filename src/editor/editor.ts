@@ -2320,15 +2320,6 @@ export class Editor {
     window.setTimeout(focus, 0); // the press on the canvas may still move the focus
   }
 
-  /** Atoms of the whole structures touched by the selection, or all atoms when nothing is selected. */
-  private describedAtoms(): number[] {
-    const sel = [...this.selection].filter((id) => this.mol.atoms.has(id));
-    if (!sel.length) return [...this.mol.atoms.keys()];
-    const set = new Set<number>();
-    for (const id of sel) if (!set.has(id)) for (const x of this.connected(id)) set.add(x);
-    return [...set];
-  }
-
   /**
    * The species a mass spectrum is simulated for: the selected atoms only (a fragment keeps the
    * hydrogens its atoms have in the whole drawing), or the whole drawing when nothing or
@@ -2369,17 +2360,18 @@ export class Editor {
   }
 
   /**
-   * Inserts the molecular formula and the molar mass as a text box centred below the selected
-   * structure (the whole connected parts of the selection), or below the whole drawing.
+   * Inserts a text label with the chosen properties (default formula and molar mass) centred below
+   * the selected atoms (only those, like the Properties window) or the whole drawing.
    */
-  /** Inserts a text label with the chosen properties (default formula and molar mass) below the described structure. */
   insertFormula(fields: readonly LabelField[] = ['formula', 'mw']): void {
-    const ids = this.describedAtoms();
-    if (!ids.length) {
+    if (!this.mol.atoms.size) {
       this.cb.onStatus?.('Nothing to describe · draw or select a structure first');
       return;
     }
-    const part = this.mol.subset(ids);
+    // Like the Properties window: the selected atoms only (a fragment keeps the hydrogens its
+    // atoms have in the drawing), or the whole drawing.
+    const sel = this.selectedPart();
+    const part = sel?.fragment ?? this.mol.subset([...this.mol.atoms.keys()]);
     part.brackets.clear();
     const f = formula(part);
     const lines: string[] = [];
@@ -2414,7 +2406,7 @@ export class Editor {
       this.cb.onStatus?.('Label updated · drag to move, right-click to edit');
       return;
     }
-    const b = bounds(part, this.style);
+    const b = bounds(sel?.forSmiles ?? part, this.style);
     const t = this.mol.addText(0, (b.y + b.h) / k + 0.25, text);
     t.describes = [...key];
     const e = this.textExtent(t);

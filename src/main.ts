@@ -73,7 +73,7 @@ const msPanel = initMassSpectrumPanel(editor, $('.canvas-wrap'));
 const PROPS_OPEN_KEY = 'csz.propsOpen.v1';
 const propsPanel = $('#props-panel');
 const propsToggle = $<HTMLButtonElement>('#props-toggle');
-makeDraggable(propsPanel);
+makeDraggable(propsPanel, { window: true });
 function showProps(show: boolean): void {
   propsPanel.hidden = !show;
   propsToggle.classList.toggle('active', show);
@@ -306,9 +306,11 @@ function sideHandle(handleSel: string, barSel: string, key: string, name: string
     }
     editor.render();
   };
-  handle.addEventListener('click', () => set(!bar.classList.contains('hidden')));
+  // The drawing stays where it is on the screen when a bar opens or closes.
+  const toggle = (hidden: boolean, remember = true) => editor.keepInPlace(() => set(hidden, remember));
+  handle.addEventListener('click', () => toggle(!bar.classList.contains('hidden')));
   set(storage?.getItem(key) === '1', false);
-  return set;
+  return toggle;
 }
 sideHandle('#toolbar-handle', '#toolbar', 'csz.toolbarHidden.v1', 'toolbar', 'left');
 const setSidePanelHidden = sideHandle('#panel-handle', '#side-panel', 'csz.sidePanelHidden.v1', 'side bar', 'right');
@@ -376,8 +378,6 @@ arrowButtons.innerHTML =
 const actionButtons = $('#action-buttons');
 actionButtons.insertAdjacentHTML(
   'beforeend',
-  `<button data-arrange title="Arrange scheme: line up the structures, arrows and + signs of each row on one centre line, with even gaps (the selection, or everything). Selected atoms that are only part of a structure set its height: they go on the centre line.">⇹ Arrange</button>` +
-  `<button data-align-menu title="Align, distribute or mirror the selected objects" aria-haspopup="true">⊟ Align…</button>` +
   `<button data-numbers title="Compound numbers: a bold number under each selected structure (or every structure), consecutive in reading order; right-click a number to type your own (3a)"><b>1</b>, <b>2</b></button>`,
 );
 function markArrowKind(): void {
@@ -415,13 +415,20 @@ function markToolKinds(): void {
 }
 markArrowKind();
 actionButtons.querySelector('[data-numbers]')!.addEventListener('click', () => editor.addCompoundNumbers());
-actionButtons.querySelector('[data-arrange]')!.addEventListener('click', () => editor.arrange());
-// Align / distribute / mirror: a small pop-up under its button.
+// Arrange window (top bar): align, space, mirror and line up a scheme; movable, stays open
+// until closed (open or closed is remembered), like Properties.
 const ALIGN_ICON = (d: string) => `<svg class="tool-icon" viewBox="0 0 16 14" width="16" height="14" aria-hidden="true">${d}</svg>`;
 const alignPop = document.createElement('div');
-alignPop.className = 'align-pop';
+alignPop.className = 'align-pop ms-panel arrange-panel';
+alignPop.id = 'arrange-panel';
+alignPop.setAttribute('role', 'dialog');
+alignPop.setAttribute('aria-label', 'Arrange');
 alignPop.hidden = true;
 alignPop.innerHTML = `
+  <div class="ms-head"><b>Arrange</b><span class="ms-scope">selection, or everything</span><button type="button" class="ms-close" title="Close" aria-label="Close">×</button></div>
+  <div class="row"><span>Scheme</span>
+    <button data-arrange title="Line up the structures, arrows and + signs of each row on one centre line, with even gaps (the selection, or everything). Selected atoms that are only part of a structure set its height: they go on the centre line.">⇹ Line up</button>
+  </div>
   <div class="row"><span>Align</span>
     <button data-align="left" title="Align left edges">${ALIGN_ICON('<path d="M1.5 1V13"/><rect x="3" y="3" width="10" height="3"/><rect x="3" y="8" width="6" height="3"/>')}</button>
     <button data-align="centerX" title="Centre horizontally (one vertical axis)">${ALIGN_ICON('<path d="M8 1V13" stroke-dasharray="1.5 1.2"/><rect x="2" y="3" width="12" height="3"/><rect x="4.5" y="8" width="7" height="3"/>')}</button>
@@ -440,23 +447,24 @@ alignPop.innerHTML = `
     <button data-mirror="x" title="Mirror left ↔ right (selection or everything). True mirror image: stereocentres (R/S) and front/back of complexes are inverted.">${ALIGN_ICON('<path d="M8 0.5V13.5" stroke-dasharray="1.5 1.2"/><path d="M6 3L1.5 7L6 11Z"/><path d="M10 3L14.5 7L10 11Z" fill="none"/>')}</button>
     <button data-mirror="y" title="Mirror top ↔ bottom (selection or everything). True mirror image: stereocentres (R/S) and front/back of complexes are inverted.">${ALIGN_ICON('<path d="M1 7H15" stroke-dasharray="1.5 1.2"/><path d="M4 5.5L8 1L12 5.5Z"/><path d="M4 8.5L8 13L12 8.5Z" fill="none"/>')}</button>
   </div>`;
-document.body.appendChild(alignPop);
-makeDraggable(alignPop);
-const alignBtn = actionButtons.querySelector<HTMLButtonElement>('[data-align-menu]')!;
-alignBtn.addEventListener('click', (e) => {
-  e.stopPropagation();
-  if (!alignPop.hidden) return void (alignPop.hidden = true);
-  const r = alignBtn.getBoundingClientRect();
-  alignPop.style.left = `${Math.max(4, Math.min(r.left, window.innerWidth - 260))}px`;
-  alignPop.style.top = `${r.bottom + 4}px`;
-  alignPop.hidden = false;
-});
-document.addEventListener('pointerdown', (e) => {
-  if (!alignPop.hidden && !alignPop.contains(e.target as Node) && !alignBtn.contains(e.target as Node)) alignPop.hidden = true;
-});
-document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') alignPop.hidden = true;
-});
+$('.canvas-wrap').appendChild(alignPop);
+makeDraggable(alignPop, { window: true });
+const ARRANGE_OPEN_KEY = 'csz.arrangeOpen.v1';
+const arrangeToggle = $<HTMLButtonElement>('#arrange-toggle');
+function showArrange(show: boolean): void {
+  alignPop.hidden = !show;
+  arrangeToggle.classList.toggle('active', show);
+  arrangeToggle.setAttribute('aria-pressed', String(show));
+  try {
+    storage?.setItem(ARRANGE_OPEN_KEY, show ? '1' : '0');
+  } catch {
+    /* not remembered */
+  }
+}
+arrangeToggle.addEventListener('click', () => showArrange(alignPop.hidden === true));
+alignPop.querySelector('.ms-close')!.addEventListener('click', () => showArrange(false));
+alignPop.querySelector('[data-arrange]')!.addEventListener('click', () => editor.arrange());
+showArrange(storage?.getItem(ARRANGE_OPEN_KEY) === '1');
 // Choice of arrow kinds under the two arrow buttons (same look as the Align pop-up).
 const kindPop = document.createElement('div');
 kindPop.className = 'align-pop kind-pop';
@@ -472,6 +480,19 @@ function fillKindPop(): void {
         editor.tool = selectKind;
         activate('[data-tool]', selectBtn);
         markArrowKind();
+        kindPop.hidden = true;
+      }),
+    );
+  } else if (kindPopFor?.dataset.ring !== undefined) {
+    const rb = kindPopFor;
+    const n = Number(rb.dataset.n);
+    kindPop.innerHTML = `<div class="kind-grid two">${(['saturated', 'aromatic'] as const)
+      .map((k) => `<button data-rk="${k}" class="ring-kind ${rb.dataset.ring === k ? 'active' : ''}" title="${k === 'saturated' ? 'Saturated ring (single bonds)' : 'Unsaturated ring (alternating double bonds)'}">${ringIcon(n, k === 'aromatic')} ${ringName(n, k === 'aromatic')}</button>`)
+      .join('')}</div>`;
+    kindPop.querySelectorAll<HTMLButtonElement>('[data-rk]').forEach((b) =>
+      b.addEventListener('click', () => {
+        rb.dataset.ring = b.dataset.rk;
+        setRingSize(rb, n);
         kindPop.hidden = true;
       }),
     );
@@ -551,6 +572,11 @@ arrowButtons.querySelectorAll<HTMLButtonElement>('[data-arrow], [data-curve], [d
 
 document.querySelectorAll<HTMLButtonElement>('[data-tool]').forEach((btn) =>
   btn.addEventListener('click', () => {
+    // Another tool (Draw too) ends the ring tool: Draw then draws bonds again.
+    if (editor.template.kind === 'ring') {
+      clearTemplates();
+      editor.template = { kind: 'bond' };
+    }
     editor.tool = btn.dataset.tool as Tool;
     activate('[data-tool]', btn);
     markArrowKind();
@@ -572,7 +598,7 @@ document.querySelectorAll<HTMLButtonElement>('[data-bond]').forEach((btn) =>
   }),
 );
 
-// Ring buttons: "x-Ring", saturated or aromatic. Hovering a button, digits set the size
+// Ring buttons: named rings (cyclohexane, benzene...), saturated or conjugated. Hovering a button, digits set the size
 // (two quick digits for 10-12) and the mouse wheel steps it.
 const RING_MIN = 3;
 const RING_MAX = 12;
@@ -583,10 +609,18 @@ function ringIcon(n: number, aromatic: boolean): string {
   }).join(' ');
   return `<svg class="ring-icon" viewBox="-10 -10 20 20" width="20" height="20" aria-hidden="true"><polygon points="${pts}"/>${aromatic ? '<circle r="4.2"/>' : ''}</svg>`;
 }
+const SATURATED_RINGS = ['Cyclopropane', 'Cyclobutane', 'Cyclopentane', 'Cyclohexane', 'Cycloheptane', 'Cyclooctane', 'Cyclononane', 'Cyclodecane', 'Cycloundecane', 'Cyclododecane'];
+const CONJUGATED_RINGS = ['Cyclopropene', 'Cyclobutadiene', 'Cyclopentadiene', 'Benzene', 'Cycloheptatriene', 'Cyclooctatetraene', 'Cyclononatetraene', '[10]Annulene', 'Cycloundecapentaene', '[12]Annulene'];
+/** Name of a ring template, so the saturated and the conjugated button read differently. */
+function ringName(n: number, aromatic: boolean): string {
+  return (aromatic ? CONJUGATED_RINGS : SATURATED_RINGS)[n - RING_MIN] ?? `${n}-ring`;
+}
 function setRingSize(btn: HTMLButtonElement, n: number): void {
   n = Math.max(RING_MIN, Math.min(RING_MAX, n));
   btn.dataset.n = String(n);
-  btn.innerHTML = `${ringIcon(n, btn.dataset.ring === 'aromatic')}<span>${n}-Ring</span>`;
+  const aro = btn.dataset.ring === 'aromatic';
+  btn.innerHTML = `${ringIcon(n, aro)}<span>Ring</span>`;
+  btn.title = `Ring: ${ringName(n, aro)} (${n}). Click places it on an atom, a bond or free space; Shift+click places the ${aro ? 'saturated' : 'unsaturated'} ring instead. The pop-up switches saturated / unsaturated. Hover and type a number or turn the mouse wheel to change the size.`;
   if (btn.classList.contains('active')) editor.template = { kind: 'ring', n, aromatic: btn.dataset.ring === 'aromatic' };
 }
 const RING_HOLD_MS = 380;
@@ -597,7 +631,7 @@ ringBubble.hidden = true;
 document.body.append(ringBubble);
 function showRingBubble(btn: HTMLButtonElement): void {
   const r = btn.getBoundingClientRect();
-  ringBubble.innerHTML = `<span>▲</span>${ringIcon(Number(btn.dataset.n), btn.dataset.ring === 'aromatic')}<b>${btn.dataset.n}-Ring</b><span>▼</span>`;
+  ringBubble.innerHTML = `<span>▲</span>${ringIcon(Number(btn.dataset.n), btn.dataset.ring === 'aromatic')}<b>${ringName(Number(btn.dataset.n), btn.dataset.ring === 'aromatic')} (${btn.dataset.n})</b><span>▼</span>`;
   ringBubble.hidden = false;
   ringBubble.style.left = `${r.left + r.width / 2}px`;
   ringBubble.style.top = `${r.top - 8}px`;
@@ -609,10 +643,18 @@ document.querySelectorAll<HTMLButtonElement>('[data-ring]').forEach((btn) => {
   let suppressUntil = 0;
   btn.addEventListener('click', () => {
     if (performance.now() < suppressUntil) return;
+    // A click picks the ring tool and opens the choice saturated / unsaturated; a second click closes it.
+    if (!kindPop.hidden && kindPopFor === btn) {
+      kindPop.hidden = true;
+      return;
+    }
     clearTemplates();
-    btn.classList.add('active');
     editor.template = { kind: 'ring', n: Number(btn.dataset.n), aromatic: btn.dataset.ring === 'aromatic' };
     selectDraw();
+    // The ring is a tool of its own: Draw is not highlighted with it.
+    document.querySelector('[data-tool=draw]')!.classList.remove('active');
+    btn.classList.add('active');
+    openKindPop(btn);
   });
   btn.addEventListener('mouseenter', () => {
     hoveredRing = btn;
@@ -824,7 +866,9 @@ async function insertSmiles(smiles: string, replace: boolean): Promise<boolean> 
 for (const g of GEOMETRIES) {
   const btn = document.createElement('button');
   btn.title = `${g.name} (CN ${g.cn})`;
-  btn.innerHTML = `${geometryIcon(g)}<span>${g.name}</span>`;
+  // Icon only: the name is in the tooltip (and aria-label).
+  btn.innerHTML = geometryIcon(g);
+  btn.setAttribute('aria-label', g.name);
   btn.addEventListener('click', () => editor.insertTemplate(buildGeometry(g.id)));
   $('#geo-buttons').appendChild(btn);
 }

@@ -1488,8 +1488,12 @@ function drawBond(ctx: Ctx, bond: Bond): void {
     // Where the line meets a bold bond at a bare vertex, it ends flat at the atom, so that the
     // bold band's mitred end forms the corner (one inner and one outer corner, no round cap
     // beside the band).
-    const jointA = !ba && meetsBold(ctx, a.id, bond.id);
-    const jointB = !bb && meetsBold(ctx, b.id, bond.id);
+    // Only a true corner (the atom has just this line and the band) or a side edge of a ring
+    // in perspective joins the band; at a branched atom the other lines stay plain lines, they
+    // must never widen into pseudo-wedges (Leon 2026-12-11, spiro atom).
+    const joins = (at: Atom) => meetsBold(ctx, at.id, bond.id) && (ctx.mol.bondsOf(at.id).length === 2 || !!perspectiveSide(ctx, bond));
+    const jointA = !ba && joins(a);
+    const jointB = !bb && joins(b);
     if (!jointA && !jointB) return line(ctx, pa, pb, ca, cb);
     const sh = (s.lineCap ?? 'round') === 'round' ? s.lineWidth / 2 : 0;
     if (ca !== cb) {
@@ -1538,7 +1542,18 @@ function drawBond(ctx: Ctx, bond: Bond): void {
   }
 
   // Double bond.
-  const side = doubleBondSide(ctx, bond);
+  let side = doubleBondSide(ctx, bond);
+  // The inner line is shortened at unlabelled ends so that it stays inside the ring/angle and
+  // keeps a small gap to the neighbouring bonds on its side (acute angles, e.g. cyclopropene).
+  let trimA = 0;
+  let trimB = 0;
+  if (side !== 0) {
+    const nIn = { x: nx * side, y: ny * side };
+    trimA = ba ? 0 : innerTrim(ctx, bond, a, { x: ux, y: uy }, nIn, d);
+    trimB = bb ? 0 : innerTrim(ctx, bond, b, { x: -ux, y: -uy }, nIn, d);
+    // Too little left of the inner line: a centred double bond reads better.
+    if (len - trimA - trimB < len * 0.3) side = 0;
+  }
   if (side === 0) {
     for (const sign of [0.5, -0.5]) {
       const off = { x: nx * d * sign, y: ny * d * sign };
@@ -1550,13 +1565,44 @@ function drawBond(ctx: Ctx, bond: Bond): void {
   }
   line(ctx, pa, pb, ca, cb);
   const off = { x: nx * d * side, y: ny * d * side };
-  // The inner line is shortened at unlabelled ends so that it stays inside the ring/angle.
-  const trim = d * 0.9;
   let p = { x: pa0.x + off.x, y: pa0.y + off.y };
   let q = { x: pb0.x + off.x, y: pb0.y + off.y };
-  p = ba ? clipAt(p, q, ba, pa0) : { x: p.x + ux * trim, y: p.y + uy * trim };
-  q = bb ? clipAt(q, p, bb, pb0) : { x: q.x - ux * trim, y: q.y - uy * trim };
+  p = ba ? clipAt(p, q, ba, pa0) : { x: p.x + ux * trimA, y: p.y + uy * trimA };
+  q = bb ? clipAt(q, p, bb, pb0) : { x: q.x - ux * trimB, y: q.y - uy * trimB };
   line(ctx, p, q, ca, cb);
+}
+
+/** Smallest gap between the inner line of a double bond and a neighbouring bond (pt, edge to edge). */
+export function innerLineGap(s: DrawingStyle): number {
+  return Math.max(s.lineWidth * 0.6, s.bondLength * 0.03);
+}
+
+/**
+ * How far (pt) the inner line of a double bond is shortened at atom `at`: at least 0.9 × the
+ * line spacing, and enough that its end keeps innerLineGap to every other bond at that atom on
+ * the inner side. `u`: unit vector along the bond away from `at`; `nIn`: unit normal towards the
+ * inner line; `d`: the line spacing.
+ */
+function innerTrim(ctx: Ctx, bond: Bond, at: Atom, u: Point, nIn: Point, d: number): number {
+  const s = ctx.o.style;
+  const p0 = ctx.pos(at);
+  let t = d * 0.9;
+  for (const nb of ctx.mol.bondsOf(at.id)) {
+    if (nb.id === bond.id) continue;
+    const q = ctx.pos(ctx.mol.atom(nb.a === at.id ? nb.b : nb.a));
+    const l = Math.hypot(q.x - p0.x, q.y - p0.y);
+    if (l < 1e-6) continue;
+    const v = { x: (q.x - p0.x) / l, y: (q.y - p0.y) / l };
+    const sin = v.x * nIn.x + v.y * nIn.y;
+    if (sin < 0.05) continue;
+    const cos = v.x * u.x + v.y * u.y;
+    // Half widths of both lines plus the gap; wide stereo bonds take more room.
+    const wide = nb.stereo === 'bold' || nb.stereo === 'wedge' ? Math.max(s.boldWidth, s.lineWidth) / 2 : s.lineWidth / 2;
+    const g = s.lineWidth / 2 + wide + innerLineGap(s);
+    // Distance of the end point (t along u, d along nIn) from the neighbour's line: t·sin − d·cos.
+    t = Math.max(t, (g + d * cos) / sin);
+  }
+  return t;
 }
 
 function drawHaptic(ctx: Ctx, h: { metal: number; atoms: number[] }): void {
@@ -2080,6 +2126,11 @@ function boldEnd(ctx: Ctx, at: Atom, to: Atom, p: Point, bondId: number | null, 
       if (Math.abs(cross(u, d)) > 0.05) dirs.push({ ...d, half, wide, far: perspectiveSide(ctx, nb) ? o : null });
     }
   }
+  // Another bold band at this atom: the two bands form the corner between themselves (one inner,
+  // one outer corner), and the plain lines there only abut, they do not shape the band's end
+  // (Leon 2026-12-11: two bold bonds of a three-membered ring at a branched atom).
+  const bands = dirs.filter((d) => d.wide && !d.far);
+  if (bands.length && bands.length < dirs.length) dirs.splice(0, dirs.length, ...bands);
   // Most acute neighbour on a side (largest u·d).
   type Dir = Point & { half: number; wide: boolean; far: Point | null };
   const closest = (list: Dir[]) => list.reduce<Dir | null>((best, d) => (!best || d.x * u.x + d.y * u.y > best.x * u.x + best.y * u.y ? d : best), null);
@@ -2118,7 +2169,15 @@ function boldEnd(ctx: Ctx, at: Atom, to: Atom, p: Point, bondId: number | null, 
         t = Math.abs(den) < 1e-9 ? 0 : cross({ x: e0.x - b0.x, y: e0.y - b0.y }, E) / den;
         t = Math.max(-lim, Math.min(lim, t));
       } else t = Math.max(-lim, Math.min(lim, (-tau * h - side * w * cross(n, d)) / cross(u, d)));
-      if (!own && !wideNb && d.x * u.x + d.y * u.y > 0.1) {
+      if (!own && wideNb && !d.far && d.x * u.x + d.y * u.y > 0.2) {
+        // Outer corner between two bands at an acute angle (a three-membered ring): a full
+        // mitre would stick out as a spike, so both bands end in one common bevel from this
+        // band's outer edge to the other band's outer edge at the atom.
+        t = 0;
+        const mo = { x: -d.y, y: d.x };
+        const sg = mo.x * u.x + mo.y * u.y > 0 ? -1 : 1;
+        extraPoint = { x: p.x + sg * mo.x * h, y: p.y + sg * mo.y * h };
+      } else if (!own && !wideNb && d.x * u.x + d.y * u.y > 0.1) {
         const sg = Math.sign((m.x * n.x + m.y * n.y) * side) || 1;
         extraPoint = { x: p.x + sg * m.x * h, y: p.y + sg * m.y * h };
         t = 0;

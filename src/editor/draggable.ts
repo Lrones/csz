@@ -14,6 +14,58 @@ export interface DraggableOptions {
   gripOnly?: boolean;
   /** Forget the moved position each time the panel is shown (default false). */
   resetOnShow?: boolean;
+  /**
+   * A tool window (Properties, Arrange, MS, Style): the window used last lies on top, and a
+   * window that opens is placed where it does not cover another open window.
+   */
+  window?: boolean;
+}
+
+/** Lowest z-index of the tool windows (below pop-up menus and the periodic table). */
+const WINDOW_Z = 12;
+/** Open tool windows, bottom to top. */
+const stack: HTMLElement[] = [];
+const windows = new Set<HTMLElement>();
+
+/** Puts a tool window on top of the others. */
+export function bringToFront(panel: HTMLElement): void {
+  const i = stack.indexOf(panel);
+  if (i >= 0) stack.splice(i, 1);
+  stack.push(panel);
+  stack.forEach((p, k) => (p.style.zIndex = String(WINDOW_Z + k)));
+}
+
+/** Shown: not hidden, and a <dialog> open. */
+const shown = (p: HTMLElement) => !p.hidden && (!(p instanceof HTMLDialogElement) || p.open) && p.isConnected;
+
+type Box = { left: number; top: number; right: number; bottom: number };
+const overlaps = (a: Box, b: Box, gap = 0) => a.left < b.right + gap && b.left < a.right + gap && a.top < b.bottom + gap && b.top < a.bottom + gap;
+
+/**
+ * Where a window with box r should move (dx, dy) so that it covers none of `others`, staying
+ * inside the room (vw × vh): the nearest free place beside, below or above another window;
+ * no move when it is free already or no place is free.
+ */
+export function freePlace(r: Box, others: Box[], vw: number, vh: number, gap = 8, margin = MARGIN): { dx: number; dy: number } {
+  if (!others.some((o) => overlaps(r, o))) return { dx: 0, dy: 0 };
+  const w = r.right - r.left;
+  const h = r.bottom - r.top;
+  const cands: { x: number; y: number }[] = [];
+  for (const o of others) {
+    cands.push({ x: o.right + gap, y: r.top }, { x: o.left - gap - w, y: r.top }, { x: r.left, y: o.bottom + gap }, { x: r.left, y: o.top - gap - h });
+    cands.push({ x: o.right + gap, y: o.top }, { x: o.left - gap - w, y: o.top }, { x: o.left, y: o.bottom + gap });
+  }
+  let best: { dx: number; dy: number; d: number } | null = null;
+  for (const c of cands) {
+    const box = { left: c.x, top: c.y, right: c.x + w, bottom: c.y + h };
+    if (box.left < margin || box.top < margin || box.right > vw - margin || box.bottom > vh - margin) continue;
+    if (others.some((o) => overlaps(box, o))) continue;
+    const dx = c.x - r.left;
+    const dy = c.y - r.top;
+    const d = Math.hypot(dx, dy);
+    if (!best || d < best.d) best = { dx, dy, d };
+  }
+  return best ? { dx: best.dx, dy: best.dy } : { dx: 0, dy: 0 };
 }
 
 export interface Draggable {
@@ -83,16 +135,39 @@ export function makeDraggable(panel: HTMLElement, options: DraggableOptions = {}
   };
   ensureGrip();
 
+  /** A tool window that opens: on top, and moved off the other open windows. */
+  const opened = () => {
+    bringToFront(panel);
+    requestAnimationFrame(() => {
+      if (!shown(panel)) return;
+      const r = panel.getBoundingClientRect();
+      const others = [...windows].filter((p) => p !== panel && shown(p)).map((p) => p.getBoundingClientRect()).filter((o) => o.width && o.height);
+      const root = document.documentElement;
+      const { dx, dy } = freePlace(r, others, root.clientWidth, root.clientHeight);
+      if (!dx && !dy) return;
+      offset = { x: offset.x + dx, y: offset.y + dy };
+      apply();
+    });
+  };
+  if (options.window) {
+    windows.add(panel);
+    if (shown(panel)) bringToFront(panel);
+    // The window used last lies on top (also a click into it, not only a drag).
+    panel.addEventListener('pointerdown', () => bringToFront(panel), true);
+  }
+
   // Keep the grip in front when the content is replaced; react to the panel being shown.
-  let wasHidden = panel.hidden;
+  let wasHidden = !shown(panel);
   new MutationObserver(() => {
     ensureGrip();
-    if (panel.hidden !== wasHidden) {
-      wasHidden = panel.hidden;
-      if (!panel.hidden && options.resetOnShow) reset();
+    const hidden = !shown(panel);
+    if (hidden !== wasHidden) {
+      wasHidden = hidden;
+      if (!hidden && options.resetOnShow) reset();
+      if (!hidden && options.window) opened();
     }
     clamp();
-  }).observe(panel, { childList: true, attributes: true, attributeFilter: ['hidden', 'style'] });
+  }).observe(panel, { childList: true, attributes: true, attributeFilter: ['hidden', 'style', 'open'] });
   new ResizeObserver(() => clamp()).observe(panel);
   window.addEventListener('resize', clamp);
 

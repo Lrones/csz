@@ -90,7 +90,7 @@ export function initMassSpectrumPanel(editor: Editor, host: HTMLElement): { togg
   el.setAttribute('role', 'dialog');
   el.setAttribute('aria-label', 'Mass spectrum simulation');
   // Movable by its grip (the plot itself reacts to the pointer).
-  makeDraggable(el, { gripOnly: true });
+  makeDraggable(el, { gripOnly: true, window: true });
   el.innerHTML = `
     <div class="ms-head">
       <b>HRMS simulation</b>

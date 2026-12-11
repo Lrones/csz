@@ -83,7 +83,7 @@
           <span class="set-ctl set-checks">
             <label><input type="checkbox" id="dative-arrows" checked /> Dative arrows</label>
             <label title="Aromatic rings (benzene, pyridine...) with a circle instead of alternating double bonds"><input type="checkbox" id="aromatic-circles" /> Aromatic circles</label>
-            <label title="CIP descriptors at stereocentres and stereogenic double bonds"><input type="checkbox" id="show-cip" checked /> R/S, E/Z</label>
+            <label title="CIP descriptors at stereocentres and stereogenic double bonds"><input type="checkbox" id="show-cip" /> R/S, E/Z</label>
           </span>
           <span class="set-label" title="CAS Common Chemistry API token for the online structure search (File menu)">CAS token</span>
           <span class="set-ctl set-token">
@@ -96,6 +96,7 @@
           </span>
         </div>
       </details>
+<button type="button" id="arrange-toggle" title="Arrange: align, space evenly, mirror and line up the selected objects (or everything) in a movable window">Arrange</button>
       <button type="button" id="props-toggle" title="Structure properties: formula, masses, SMILES, InChI (click to copy); label with the ticked properties and mass spectrum">Properties</button>
       <div class="group">
         <button data-cmd="undo" class="icon-btn" title="Undo (Ctrl+Z)" aria-label="Undo" disabled><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg></button>
@@ -116,6 +117,7 @@
           <h3>Tool</h3>
           <div class="grid">
             <button data-tool="draw" class="active" title="Draw: click, drag or sketch freehand">✎ Draw</button>
+            <button data-ring="saturated" data-n="6" id="ring-tool" aria-haspopup="true">Ring</button>
             <button data-tool="select" id="select-tool" aria-haspopup="true" title="Select with a rectangle or a freehand lasso (the pop-up switches); drag the selection to move it, Del deletes it"></button>
             <button data-tool="bracket" id="bracket-tool" aria-haspopup="true" title="Brackets: drag a rectangle, or tap a structure to enclose it. The pop-up picks square [ ], round ( ) or curly { }; right-click a bracket for its kind, charge or n."></button>
             <button data-tool="text" title="Text box: click where the text should start and type; click a text box to edit it, drag to move it. Markup: _2 subscript, ^+ superscript, _{12} ^{2+}"><span class="text-tool-icon">T</span> Text</button>
@@ -146,13 +148,6 @@
             <button data-bond="dative" title="Dative (donor → acceptor)"><svg class="bond-icon" viewBox="0 0 24 12" width="24" height="12" aria-hidden="true"><line x1="3" y1="6" x2="17" y2="6"/><polygon points="21,6 15.5,3.8 15.5,8.2" fill="currentColor" stroke="none"/></svg></button>
             <button data-bond="dashed" title="Dashed (hydrogen bond, partial bond)"><svg class="bond-icon" viewBox="0 0 24 12" width="24" height="12" aria-hidden="true"><line x1="3" y1="6" x2="21" y2="6" stroke-linecap="butt" stroke-dasharray="3.6 3.6"/></svg></button>
             <button data-bond="dotted" title="Dotted"><svg class="bond-icon" viewBox="0 0 24 12" width="24" height="12" aria-hidden="true"><line x1="3" y1="6" x2="21" y2="6" stroke-width="2" stroke-dasharray="0 3"/></svg></button>
-          </div>
-        </section>
-        <section>
-          <h3>Ring</h3>
-          <div class="grid ring-grid">
-            <button data-ring="saturated" data-n="6" title="Saturated ring (single bonds). Hover and type a number or turn the mouse wheel to change the size.">6-Ring</button>
-            <button data-ring="aromatic" data-n="6" title="Aromatic ring (alternating double bonds). Hover and type a number or turn the mouse wheel to change the size.">6-Ring</button>
           </div>
         </section>
         <section>
@@ -212,7 +207,6 @@
             <button type="button" class="ms-close" id="props-close" title="Close" aria-label="Close">×</button>
           </div>
           <dl class="props props-pick">
-            <span class="pick-head" aria-hidden="true"></span><span></span><span class="pick-head" title="Ticked properties go into the label (Label button)">Label</span>
             <dt>Formula</dt><dd id="p-formula" class="copyable" title="Click to copy" tabindex="0" role="button">–</dd><span class="pick"><input type="checkbox" data-label-field="formula" title="Show Formula in the label (Label button)" aria-label="Formula in the label" /></span>
             <dt>Mol. weight</dt><dd id="p-mw" class="copyable" title="Click to copy" tabindex="0" role="button">–</dd><span class="pick"><input type="checkbox" data-label-field="mw" title="Show Mol. weight in the label (Label button)" aria-label="Mol. weight in the label" /></span>
             <dt>Exact mass</dt><dd id="p-exact" class="copyable" title="Click to copy" tabindex="0" role="button">–</dd><span class="pick"><input type="checkbox" data-label-field="exact" title="Show Exact mass in the label (Label button)" aria-label="Exact mass in the label" /></span>
@@ -222,8 +216,8 @@
           </dl>
           <p id="p-note" class="note"></p>
           <div class="props-actions">
-            <button type="button" data-cmd="formula" title="Insert a text label with the ticked properties below the selected structure (or below the whole drawing when nothing is selected)">Label</button>
             <button type="button" data-cmd="hrms" title="Simulate the high-resolution mass spectrum of the selected atoms (a fragment keeps its hydrogens as drawn) or the whole drawing: isotope pattern, fine structure, adducts, resolving power. Computed locally."><svg class="tool-icon" viewBox="0 0 16 14" width="15" height="13" aria-hidden="true"><path d="M1 13H15M3.5 13V4M6 13V9.5M8.5 13V1.5M11 13V8M13.5 13V11.5"/></svg> MS spectrum</button>
+            <button type="button" data-cmd="formula" class="props-label" title="Insert a text label with the ticked properties below the selected structure (or below the whole drawing when nothing is selected); pressed again, it updates that label">Label</button>
           </div>
         </div>
         <div id="context-menu" class="context-menu" hidden></div>
@@ -257,9 +251,9 @@
             <li><b>Hover + key</b> sets the element: N, O, S… Two quick keys for two letters: C l = Cl, B r = Br, F e = Fe, P t = Pt.</li>
             <li>Hover atom: <kbd>+</kbd>/<kbd>-</kbd> charge. Hover bond: <kbd>1</kbd>–<kbd>3</kbd> order, <kbd>W</kbd> wedge, <kbd>H</kbd> hash, <kbd>Y</kbd> wavy, <kbd>B</kbd> bold, <kbd>D</kbd> dative (again = flip), <kbd>-</kbd> dashed, <kbd>.</kbd> dotted.</li>
             <li><b>Schemes</b>: pick an arrow under Scheme and drag (or click) to draw it. Double-click an arrow to choose its kind and write the conditions above and below; drag its ends to change it.</li>
-            <li><b>Figures</b>: <b>1, 2</b> numbers the structures in bold (consecutively, renumbered on their own), <b>+</b> places plus signs, <b>Arrange</b> lines up a row of structures, arrows and + signs (select a few atoms per structure to put those on the line). <b>Align…</b> aligns, spaces or mirrors the selected objects (both under Actions). With the arrow tool, drag an arrow's body to bend it. Frames, ellipses and lines are under Scheme too.</li>
+            <li><b>Figures</b>: <b>1, 2</b> numbers the structures in bold (consecutively, renumbered on their own), <b>+</b> places plus signs, <b>Arrange</b> (top bar) opens a window that lines up a row of structures, arrows and + signs (select a few atoms per structure to put those on the line) and aligns, spaces or mirrors the selected objects. With the arrow tool, drag an arrow's body to bend it. Frames, ellipses and lines are under Scheme too.</li>
             <li><b>Mechanisms</b>: with a curved arrow (Scheme), drag from the electrons (an atom with its lone pair, or a bond) to where they go. It stays attached; drag it to bend it.</li>
-            <li><b>Tools and actions</b>: buttons under Tool, Scheme, Bond, Ring and Element stay on until you pick another; Actions run once on the selection (or everything).</li>
+            <li><b>Tools and actions</b>: buttons under Tool (including Ring), Scheme, Bond and Element stay on until you pick another; Actions run once on the selection (or everything).</li>
             <li><b>Properties</b> (top bar): formula, masses, SMILES and InChI of the selection or drawing, click a value to copy it; Label writes the ticked properties under the structure; MS opens the mass spectrum.</li>
             <li><kbd>Del</kbd> deletes, right-click for more, <kbd>Ctrl</kbd>+<kbd>Z</kbd>/<kbd>Y</kbd> undo/redo, wheel zooms.</li>
           </ul>

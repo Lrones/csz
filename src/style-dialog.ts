@@ -50,7 +50,7 @@ export function initStyleDialog(editor: Editor, styleSelect: HTMLSelectElement, 
   loadUserStyles();
   const dlg = document.getElementById('style-dialog') as HTMLDialogElement;
   // Movable like every other floating window, so it can be put beside the part being styled.
-  makeDraggable(dlg);
+  makeDraggable(dlg, { window: true });
   let unit = readUnit();
 
   /** The style list: journal presets, the user's styles, and the drawing's own style. */

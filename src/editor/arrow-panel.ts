@@ -7,7 +7,7 @@ import { ARROW_NAMES, arrowIconSvg } from '../render/arrows';
  * line, one or two lines, a mark, three steps).
  */
 
-const HEAD_NAMES: Record<HeadStyle, string> = { none: 'No head', filled: 'Filled head', open: 'Open head', half: 'Half head (harpoon)' };
+const HEAD_NAMES: Record<HeadStyle, string> = { none: 'No head', filled: 'Filled head', open: 'Open head', half: 'Half head (harpoon)', halfOpen: 'Open half head (single barb)' };
 
 /** A style that new arrows (or one arrow) get: its kind and its own parts. */
 export type ArrowStyle = Pick<Arrow, 'kind'> & Partial<ArrowParts>;
@@ -24,10 +24,10 @@ function icon(parts: Partial<ArrowParts>): string {
 const btn = (attr: string, active: boolean, title: string, body: string) => `<button ${attr} class="${active ? 'active' : ''}" title="${title}">${body}</button>`;
 const hasOwn = (style: ArrowStyle) => (['head', 'tail', 'line', 'lines', 'mark', 'stack'] as const).some((k) => style[k] !== undefined);
 
-/** The common arrows as a grid of pictograms, four per row (tool bar pop-up). */
+/** The common arrows as a grid of pictograms, five per row (tool bar pop-up). */
 export function arrowKindsHtml(style: ArrowStyle): string {
   const own = hasOwn(style);
-  return `<div class="kind-grid">${ARROW_KINDS.map((k) => btn(`data-kind="${k}"`, !own && style.kind === k, ARROW_NAMES[k][1], arrowIconSvg(k))).join('')}</div>`;
+  return `<div class="kind-grid five">${ARROW_KINDS.map((k) => btn(`data-kind="${k}"`, !own && style.kind === k, ARROW_NAMES[k][1], arrowIconSvg(k))).join('')}</div>`;
 }
 
 /**

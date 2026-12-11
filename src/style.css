@@ -576,14 +576,20 @@ section.collapsed > :not(h3) {
 }
 
 .ring-grid {
-  grid-template-columns: repeat(2, 1fr);
+  /* One per row: the named rings (Cyclohexane, Benzene...) need the whole width. */
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .ring-grid button {
   display: flex;
   align-items: center;
-  justify-content: center;
-  gap: 4px;
+  justify-content: flex-start;
+  gap: 6px;
+  padding: 3px 8px;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .ring-icon {
@@ -732,7 +738,8 @@ section.collapsed > :not(h3) {
 }
 
 .geo-grid {
-  grid-template-columns: repeat(3, 1fr);
+  /* Columns never grow past the tool bar: long names wrap (hyphenated) instead. */
+  grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
 .geo-grid button {
@@ -740,10 +747,13 @@ section.collapsed > :not(h3) {
   flex-direction: column;
   align-items: center;
   gap: 2px;
-  padding: 4px 2px;
+  padding: 4px 1px;
   font-size: 10px;
   line-height: 1.15;
   min-height: 52px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  hyphens: auto;
 }
 
 .geo-icon {
@@ -1008,11 +1018,14 @@ section.collapsed > :not(h3) {
   inset: 56px 16px auto auto;
   margin: 0;
   z-index: 50;
-  overflow: auto;
+  /* Wide enough for both columns, also with a vertical scroll bar: never a horizontal one. */
+  overflow: hidden auto;
+  scrollbar-gutter: stable;
   border: 1px solid var(--border);
   border-radius: 10px;
   padding: 0;
-  max-width: min(560px, calc(100vw - 32px));
+  width: max-content;
+  max-width: min(640px, calc(100vw - 32px));
   max-height: calc(100vh - 48px);
   background: var(--panel);
   color: var(--text);
@@ -1254,7 +1267,11 @@ section.collapsed > :not(h3) {
   background: none;
   font-size: 18px;
   line-height: 1;
-  padding: 2px 6px;
+  /* Flush with the right edge of the content below (the glyph's own side bearing taken off),
+     at the top of the window. */
+  padding: 0 0 2px 6px;
+  margin: -2px -2px 0 auto;
+  align-self: flex-start;
   cursor: pointer;
 }
 .ms-controls {
@@ -1485,6 +1502,9 @@ section.collapsed > :not(h3) {
 }
 .kind-grid.two {
   grid-template-columns: repeat(2, auto);
+}
+.kind-grid.five {
+  grid-template-columns: repeat(5, auto);
 }
 .kind-grid button {
   padding: 3px 4px;
@@ -1764,6 +1784,10 @@ details.menu .menu-form .search-hits button {
   gap: 6px;
   flex-wrap: wrap;
 }
+/* The Label button sits at the right, under the label ticks. */
+.props-actions .props-label {
+  margin-left: auto;
+}
 
 /* One-off actions in the toolbar look different from tools (which stay on): flat grey, no
    active state. */
@@ -1833,4 +1857,34 @@ details.menu .menu-form .search-hits button {
   fill: none;
   stroke: currentColor;
   stroke-width: 2;
+}
+.ring-grid button span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* The style dialog has no padding of its own: its grip must not reach past the edges (that made a horizontal scroll bar). */
+.style-dialog > .drag-grip {
+  margin: 0 0 -6px;
+}
+/* Metal complex templates: icons only (names in the tooltips). */
+#geo-buttons button {
+  min-height: 36px;
+  justify-content: center;
+}
+/* Arrange window: movable like Properties, starts at the left of the drawing area. */
+.align-pop.arrange-panel {
+  position: absolute;
+  z-index: 12;
+  top: 10px;
+  left: 10px;
+  right: auto;
+  width: auto;
+  padding: 8px 10px;
+}
+.arrange-panel .ms-head {
+  margin-bottom: 2px;
+}
+.arrange-panel .row {
+  display: flex;
+  align-items: center;
 }

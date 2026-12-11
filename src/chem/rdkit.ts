@@ -352,6 +352,8 @@ export async function cleanStructure(mol: Molecule, ids?: Iterable<number>): Pro
         const a = mol.atom(id);
         a.x = q.x;
         a.y = q.y;
+        // A fresh flat layout: depth left by a 3D rotation no longer applies.
+        delete a.z;
         if (best!.mirror) mirrored.add(id);
       }
     }

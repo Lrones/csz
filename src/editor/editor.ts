@@ -2397,14 +2397,17 @@ export class Editor {
     }
     const text = lines.join('\n');
     const k = this.style.bondLength;
-    const idSet = new Set(ids);
-    // The structure already has a label from this button: update it where it is (centre kept).
-    const old = [...this.mol.texts.values()].find((t) => t.describes?.some((id) => idSet.has(id)));
+    // The label belongs to the selection as made (nothing selected: the whole drawing).
+    const selIds = [...this.selection].filter((id) => this.mol.atoms.has(id));
+    const key = selIds.length ? selIds : [...this.mol.atoms.keys()];
+    const idSet = new Set(key);
+    // Exactly this selection already has a label from this button: update it where it is
+    // (centre kept). Another or a partial selection gets a new label.
+    const old = [...this.mol.texts.values()].find((t) => t.describes?.length === idSet.size && t.describes.every((id) => idSet.has(id)));
     if (old) {
       const e0 = this.textExtent(old);
       const cx = (e0.x1 + e0.x2) / 2;
       old.text = text;
-      old.describes = [...ids];
       const e1 = this.textExtent(old);
       old.x += cx - (e1.x1 + e1.x2) / 2;
       this.commit();
@@ -2413,7 +2416,7 @@ export class Editor {
     }
     const b = bounds(part, this.style);
     const t = this.mol.addText(0, (b.y + b.h) / k + 0.25, text);
-    t.describes = [...ids];
+    t.describes = [...key];
     const e = this.textExtent(t);
     t.x = (b.x + b.w / 2) / k - (e.x2 - e.x1) / 2;
     this.commit();

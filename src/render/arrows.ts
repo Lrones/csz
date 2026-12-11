@@ -248,9 +248,8 @@ function stroke(points: Point[], color: string, style: DrawingStyle, dash = ''):
   return `<path d="${d}" fill="none" stroke="${color}" stroke-width="${fmt(style.lineWidth)}" stroke-linecap="${style.lineCap ?? 'butt'}" stroke-linejoin="round"${dash ? ` stroke-dasharray="${dash}"` : ''}/>`;
 }
 
-/** Half the distance between the two arrows of a pair: wider when a head is full, so heads do not overlap. */
-const pairGap = (p: ArrowParts, m: ArrowMetrics, lw: number) =>
-  isHalfHead(p.head) && isHalfHead(p.tail) ? m.eqGap / 2 : m.width * 1.15 + lw * 0.8;
+/** Half the distance between the two arrows of a pair: the same as the retrosynthetic arrow's lines (Leon 2026-12-11). */
+const pairGap = (_p: ArrowParts, m: ArrowMetrics, _lw: number) => m.retroHalf;
 
 /** Distance between the two lines of a two-line arrow (pt), as drawn. */
 export function shaftSpacing(p: ArrowParts, style: DrawingStyle): number {

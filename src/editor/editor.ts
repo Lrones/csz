@@ -80,6 +80,10 @@ import {
   type BondTool,
 } from './sketch';
 
+/** Properties that the Label command (Properties window) can write under a structure. */
+export type LabelField = 'formula' | 'mw' | 'exact' | 'smiles' | 'inchi' | 'inchiKey';
+export const LABEL_FIELDS: readonly LabelField[] = ['formula', 'mw', 'exact', 'smiles', 'inchi', 'inchiKey'];
+
 export type Tool = 'draw' | 'erase' | 'select' | 'lasso' | 'bracket' | 'text' | 'align' | 'arrow' | 'curve' | 'plus' | 'shape';
 export type Template = { kind: 'bond' } | { kind: 'ring'; n: number; aromatic: boolean } | { kind: 'element'; el: string };
 type Hover =
@@ -2331,7 +2335,8 @@ export class Editor {
    * Inserts the molecular formula and the molar mass as a text box centred below the selected
    * structure (the whole connected parts of the selection), or below the whole drawing.
    */
-  insertFormula(): void {
+  /** Inserts a text label with the chosen properties (default formula and molar mass) below the described structure. */
+  insertFormula(fields: readonly LabelField[] = ['formula', 'mw']): void {
     const ids = this.describedAtoms();
     if (!ids.length) {
       this.cb.onStatus?.('Nothing to describe · draw or select a structure first');
@@ -2340,14 +2345,27 @@ export class Editor {
     const part = this.mol.subset(ids);
     part.brackets.clear();
     const f = formula(part);
-    const text = `${formulaMarkup(f.parts, f.charge)}\nM = ${f.mw.toFixed(2)} g/mol`;
+    const lines: string[] = [];
+    for (const k of fields) {
+      if (k === 'formula') lines.push(formulaMarkup(f.parts, f.charge));
+      else if (k === 'mw') lines.push(`M = ${f.mw.toFixed(2)} g/mol`);
+      else if (k === 'exact') lines.push(`Exact mass: ${f.exactMass.toFixed(4)}`);
+      else if (k === 'smiles' && this.smiles) lines.push(this.smiles);
+      else if (k === 'inchi' && this.inchi) lines.push(this.inchi);
+      else if (k === 'inchiKey' && this.inchiKey) lines.push(this.inchiKey);
+    }
+    if (!lines.length) {
+      this.cb.onStatus?.('Nothing ticked for the label · tick properties in the Properties window');
+      return;
+    }
+    const text = lines.join('\n');
     const k = this.style.bondLength;
     const b = bounds(part, this.style);
     const t = this.mol.addText(0, (b.y + b.h) / k + 0.25, text);
     const e = this.textExtent(t);
     t.x = (b.x + b.w / 2) / k - (e.x2 - e.x1) / 2;
     this.commit();
-    this.cb.onStatus?.('Formula and molar mass added · drag to move, right-click to edit');
+    this.cb.onStatus?.('Label added · drag to move, right-click to edit');
   }
 
   /** Menu of a bracket pair: kind, superscript (charge) and subscript (n), delete. */

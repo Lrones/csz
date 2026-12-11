@@ -10,11 +10,93 @@
   <body>
     <header class="topbar">
       <div class="brand">CSZ <span class="tag" id="app-version" title="Please mention this version in feedback">beta</span></div>
-      <div class="group narrow-only" id="narrow-toggles">
-        <button data-drawer="tools" title="Show or hide the tools">Tools</button>
-        <button data-drawer="panel" title="Show or hide properties, SMILES and search">Info</button>
-        <button data-drawer="settings" title="Show or hide the display settings">Settings</button>
-      </div>
+      <details class="menu" id="file-menu">
+        <summary title="New, open, save, export and email">File ▾</summary>
+        <div class="menu-items" role="menu">
+          <button data-cmd="new" role="menuitem" title="New drawing">New</button>
+          <button data-cmd="open" role="menuitem" title="Open .csz, CSZ-SVG, CSZ-PNG, ChemDraw CDXML or Molfile">Open… <span class="menu-note">Ctrl+O</span></button>
+          <button data-cmd="save" role="menuitem" title="Save as .csz">Save .csz <span class="menu-note">Ctrl+S</span></button>
+          <hr />
+          <details class="submenu" id="export-menu">
+            <summary role="menuitem" title="Export the drawing in another format (all made in this browser)">Export <span class="menu-note">▸</span></summary>
+            <div class="menu-items" role="menu">
+              <button data-cmd="export-svg" role="menuitem" title="Vector image; opens again in CSZ (the drawing data is embedded)">SVG <span class="menu-note">vector, editable in CSZ</span></button>
+              <button data-cmd="export-cdxml" role="menuitem" title="ChemDraw XML: structures, arrows, curved arrows, text, shapes and colours">CDXML <span class="menu-note">ChemDraw</span></button>
+              <button data-cmd="export-mol" role="menuitem" title="MDL Molfile V3000 (structures only)">MOL <span class="menu-note">Molfile V3000</span></button>
+              <hr />
+              <button data-cmd="export-pdf" role="menuitem" title="Vector PDF, one page the size of the drawing (text as outlines in the built-in fonts)">PDF <span class="menu-note">vector</span></button>
+              <button data-cmd="export-eps" role="menuitem" title="Encapsulated PostScript for journals and older programs (vector, text as outlines)">EPS <span class="menu-note">vector</span></button>
+              <button data-cmd="export-png" role="menuitem" title="Picture at 300 dpi on white; opens again in CSZ (the drawing data is embedded)">PNG <span class="menu-note">300 dpi</span></button>
+              <button data-cmd="export-png-600" role="menuitem" title="Picture at 600 dpi on white (print quality); opens again in CSZ">PNG <span class="menu-note">600 dpi</span></button>
+              <hr />
+              <button data-cmd="copy-inchi" role="menuitem" title="Copy the standard InChI and InChIKey of the drawing (or the selection) to the clipboard">InChI <span class="menu-note">copy</span></button>
+            </div>
+          </details>
+          <button data-cmd="email" role="menuitem" title="Send the drawing by email from your own mail app: as SVG with embedded CSZ data (opens again in CSZ). Nothing is sent until you send the email yourself.">Email… <span class="menu-note">✉</span></button>
+          <hr />
+          <div class="menu-form">
+            <span class="menu-form-title">Insert SMILES</span>
+            <form id="smiles-form">
+              <input id="smiles-input" type="text" placeholder="e.g. N->[Pt](Cl)(Cl)<-N" spellcheck="false" autocomplete="off" aria-label="SMILES" />
+              <button type="submit">Insert</button>
+            </form>
+          </div>
+          <div class="menu-form">
+            <span class="menu-form-title">Online structure search</span>
+            <form id="cas-form">
+              <input id="cas-input" type="text" placeholder="Name, CAS no., SMILES, InChI, InChIKey" spellcheck="false" autocomplete="off" aria-label="Search term" />
+              <button type="submit">Search</button>
+            </form>
+            <div id="search-hits" class="search-hits" hidden></div>
+            <p class="note" id="cas-source">On click, only the text typed here is sent to <span id="cas-primary">PubChem</span>. Your drawing never leaves this device.</p>
+          </div>
+        </div>
+      </details>
+      <input type="file" id="file-input" accept=".csz,.json,.svg,.cdxml,.mol,.sdf,.png" hidden />
+      <details class="menu" id="settings-menu">
+        <summary title="Display settings: style, colours, bonds, lone pairs…">Settings ▾</summary>
+        <div class="menu-items settings-pop" id="settings-group">
+          <span class="set-label">Style</span>
+          <span class="set-ctl"><select id="style-select" aria-label="Style"></select><button id="style-edit" type="button" title="Style settings: bond length, line width, font, angles, export size… Save your own styles.">Edit…</button></span>
+          <span class="set-label">Colours</span>
+          <span class="set-ctl"><select id="color-select" aria-label="Colours">
+            <option value="mono">Monochrome</option>
+            <option value="jmol">Element colours</option>
+          </select></span>
+          <span></span>
+          <span class="set-ctl scheme-actions" title="Your own colour schemes: change a colour in the periodic table (…), then save, share or import schemes">
+            <button type="button" id="scheme-new" title="New colour scheme from the element colours (change colours in the periodic table)">New</button>
+            <button type="button" id="scheme-rename" title="Rename this colour scheme">Rename</button>
+            <button type="button" id="scheme-export" title="Download this colour scheme to share it">Export</button>
+            <button type="button" id="scheme-import" title="Add a colour scheme from a file">Import</button>
+            <button type="button" id="scheme-delete" title="Delete this colour scheme from this browser">Delete</button>
+            <input type="file" id="scheme-file" accept=".json,application/json" hidden />
+          </span>
+          <span class="set-label" title="With element colours: how bonds take the colour of their atoms (an atom's menu can override it)">Bonds</span>
+          <span class="set-ctl"><select id="bond-coloring" aria-label="Bond colours" title="With element colours: how bonds take the colour of their atoms (an atom's menu can override it)"><option value="no">black</option><option value="half">half coloured</option><option value="full">fully coloured</option></select>
+            <label title="Half-coloured bonds blend with a short gradient instead of a hard cut"><input type="checkbox" id="bond-gradient" /> Gradient</label></span>
+          <span class="set-label" title="Lone pairs on N, O, halogens... (atoms can override in their menu)">Lone pairs</span>
+          <span class="set-ctl"><select id="lone-pairs" aria-label="Lone pairs" title="Lone pairs on N, O, halogens... (atoms can override in their menu)"><option value="off">off</option><option value="dots">dots ( : )</option><option value="bar">bar ( | )</option></select></span>
+          <span class="set-label" title="η-bound rings (e.g. ferrocene)">η rings</span>
+          <span class="set-ctl"><select id="haptic-style" aria-label="η rings" title="η-bound rings (e.g. ferrocene)"><option value="circle">circle</option><option value="ionic">charge-separated</option><option value="dashed">dashed to atoms</option></select></span>
+          <span class="set-label">Show</span>
+          <span class="set-ctl set-checks">
+            <label><input type="checkbox" id="dative-arrows" checked /> Dative arrows</label>
+            <label title="Aromatic rings (benzene, pyridine...) with a circle instead of alternating double bonds"><input type="checkbox" id="aromatic-circles" /> Aromatic circles</label>
+            <label title="CIP descriptors at stereocentres and stereogenic double bonds"><input type="checkbox" id="show-cip" checked /> R/S, E/Z</label>
+          </span>
+          <span class="set-label" title="CAS Common Chemistry API token for the online structure search (File menu)">CAS token</span>
+          <span class="set-ctl set-token">
+            <form id="cas-token-form">
+              <input id="cas-token" type="password" placeholder="CAS Common Chemistry API token" spellcheck="false" autocomplete="off" aria-label="CAS API token" />
+              <button type="submit">Save</button>
+              <button type="button" id="cas-token-clear">Clear</button>
+            </form>
+            <span class="note">With a token, the online search asks CAS Common Chemistry first and PubChem as fallback. Stored only in this browser, sent only to CAS.</span>
+          </span>
+        </div>
+      </details>
+      <button type="button" id="props-toggle" title="Structure properties: formula, masses, SMILES, InChI (click to copy); label with the ticked properties and mass spectrum">Properties</button>
       <div class="group">
         <button data-cmd="undo" class="icon-btn" title="Undo (Ctrl+Z)" aria-label="Undo" disabled><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg></button>
         <button data-cmd="redo" class="icon-btn" title="Redo (Ctrl+Y / Ctrl+Shift+Z)" aria-label="Redo" disabled><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="m15 14 5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/></svg></button>
@@ -22,53 +104,9 @@
         <button data-cmd="copy" class="icon-btn" title="Copy selection, or everything (Ctrl+C)" aria-label="Copy"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/></svg></button>
         <button data-cmd="paste" class="icon-btn" title="Paste (Ctrl+V; at the mouse pointer)" aria-label="Paste" disabled><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V3h6v1M9 10h6M9 14h6"/></svg></button>
       </div>
-      <div class="group">
-        <button data-cmd="new" title="New drawing">New</button>
-        <button data-cmd="open" title="Open .csz, CSZ-SVG, CSZ-PNG, ChemDraw CDXML or Molfile">Open…</button>
-        <button data-cmd="save" title="Save as .csz">Save .csz</button>
-        <details class="menu" id="export-menu">
-          <summary title="Export the drawing in another format (all made in this browser)">Export ▾</summary>
-          <div class="menu-items" role="menu">
-            <button data-cmd="export-svg" role="menuitem" title="Vector image; opens again in CSZ (the drawing data is embedded)">SVG <span class="menu-note">vector, editable in CSZ</span></button>
-            <button data-cmd="export-cdxml" role="menuitem" title="ChemDraw XML: structures, arrows, curved arrows, text, shapes and colours">CDXML <span class="menu-note">ChemDraw</span></button>
-            <button data-cmd="export-mol" role="menuitem" title="MDL Molfile V3000 (structures only)">MOL <span class="menu-note">Molfile V3000</span></button>
-            <hr />
-            <button data-cmd="export-pdf" role="menuitem" title="Vector PDF, one page the size of the drawing (text as outlines in the built-in fonts)">PDF <span class="menu-note">vector</span></button>
-            <button data-cmd="export-eps" role="menuitem" title="Encapsulated PostScript for journals and older programs (vector, text as outlines)">EPS <span class="menu-note">vector</span></button>
-            <button data-cmd="export-png" role="menuitem" title="Picture at 300 dpi on white; opens again in CSZ (the drawing data is embedded)">PNG <span class="menu-note">300 dpi</span></button>
-            <button data-cmd="export-png-600" role="menuitem" title="Picture at 600 dpi on white (print quality); opens again in CSZ">PNG <span class="menu-note">600 dpi</span></button>
-            <hr />
-            <button data-cmd="copy-inchi" role="menuitem" title="Copy the standard InChI and InChIKey of the drawing (or the selection) to the clipboard">InChI <span class="menu-note">copy</span></button>
-          </div>
-        </details>
-        <button data-cmd="email" title="Send the drawing by email from your own mail app: as SVG with embedded CSZ data (opens again in CSZ). Nothing is sent until you send the email yourself.">✉ Email…</button>
-        <input type="file" id="file-input" accept=".csz,.json,.svg,.cdxml,.mol,.sdf,.png" hidden />
-      </div>
-      <div class="group" id="settings-group">
-        <label>Style <select id="style-select"></select></label>
-        <button id="style-edit" type="button" title="Style settings: bond length, line width, font, angles, export size… Save your own styles.">Style…</button>
-        <label>Colours
-          <select id="color-select">
-            <option value="mono">Monochrome</option>
-            <option value="jmol">Element colours</option>
-          </select>
-        </label>
-        <span class="scheme-actions" title="Your own colour schemes: change a colour in the periodic table (…), then save, share or import schemes">
-          <button type="button" id="scheme-new" title="New colour scheme from the element colours (change colours in the periodic table)">New</button>
-          <button type="button" id="scheme-rename" title="Rename this colour scheme">Rename</button>
-          <button type="button" id="scheme-export" title="Download this colour scheme to share it">Export</button>
-          <button type="button" id="scheme-import" title="Add a colour scheme from a file">Import</button>
-          <button type="button" id="scheme-delete" title="Delete this colour scheme from this browser">Delete</button>
-          <input type="file" id="scheme-file" accept=".json,application/json" hidden />
-        </span>
-        <label title="With element colours: how bonds take the colour of their atoms (an atom's menu can override it)">Bonds <select id="bond-coloring"><option value="no">black</option><option value="half">half coloured</option><option value="full">fully coloured</option></select></label>
-        <label title="Half-coloured bonds blend with a short gradient instead of a hard cut"><input type="checkbox" id="bond-gradient" /> Gradient</label>
-        <label><input type="checkbox" id="dative-arrows" checked /> Dative arrows</label>
-        <label title="Lone pairs on N, O, halogens... (atoms can override in their menu)">Lone pairs <select id="lone-pairs"><option value="off">off</option><option value="dots">dots ( : )</option><option value="bar">bar ( | )</option></select></label>
-        <label title="Aromatic rings (benzene, pyridine...) with a circle instead of alternating double bonds"><input type="checkbox" id="aromatic-circles" /> Aromatic circles</label>
-        <label title="η-bound rings (e.g. ferrocene)">η rings <select id="haptic-style"><option value="circle">circle</option><option value="ionic">charge-separated</option><option value="dashed">dashed to atoms</option></select></label>
-        <label><input type="checkbox" id="show-cip" checked /> R/S, E/Z</label>
-        <label><input type="checkbox" id="show-toolbar" checked /> Toolbar</label>
+      <div class="group narrow-only" id="narrow-toggles">
+        <button data-drawer="tools" title="Show or hide the tools">Tools</button>
+        <button data-drawer="panel" title="Show or hide how to draw and the hotkeys">Help</button>
       </div>
     </header>
 
@@ -78,20 +116,22 @@
           <h3>Tool</h3>
           <div class="grid">
             <button data-tool="draw" class="active" title="Draw: click, drag or sketch freehand">✎ Draw</button>
-            <button data-tool="select" title="Select with a rectangle; drag the selection to move it, Del deletes it">⬚ Select</button>
-            <button data-tool="lasso" title="Select with a freehand lasso; drag the selection to move it, Del deletes it"><svg class="tool-icon" viewBox="0 0 16 14" width="15" height="13" aria-hidden="true"><ellipse cx="8" cy="5.5" rx="6.6" ry="4.2" stroke-dasharray="2.4 1.7"/><path d="M4.6 9.2 Q3.4 11.6 6.2 13"/></svg> Lasso</button>
-            <button data-tool="bracket" title="Brackets: drag a rectangle, or tap a structure to enclose it. Right-click a bracket for square [ ], round ( ) or curly { }, charge or n. New brackets use the last kind picked.">{([])}<span class="subsup"><sup>+</sup><sub>n</sub></span></button>
+            <button data-tool="select" id="select-tool" aria-haspopup="true" title="Select with a rectangle or a freehand lasso (the pop-up switches); drag the selection to move it, Del deletes it"></button>
+            <button data-tool="bracket" id="bracket-tool" aria-haspopup="true" title="Brackets: drag a rectangle, or tap a structure to enclose it. The pop-up picks square [ ], round ( ) or curly { }; right-click a bracket for its kind, charge or n."></button>
             <button data-tool="text" title="Text box: click where the text should start and type; click a text box to edit it, drag to move it. Markup: _2 subscript, ^+ superscript, _{12} ^{2+}"><span class="text-tool-icon">T</span> Text</button>
-            <button data-cmd="formula" title="Insert the molecular formula and molar mass below the selected structure (or below the whole drawing when nothing is selected)">C<sub>x</sub>H<sub>y</sub></button>
-            <button data-cmd="hrms" title="Simulate the high-resolution mass spectrum of the selected atoms (a fragment keeps its hydrogens as drawn) or the whole drawing: isotope pattern, fine structure, adducts, resolving power. Computed locally."><svg class="tool-icon" viewBox="0 0 16 14" width="15" height="13" aria-hidden="true"><path d="M1 13H15M3.5 13V4M6 13V9.5M8.5 13V1.5M11 13V8M13.5 13V11.5"/></svg> MS</button>
-            <button data-cmd="collapse" title="Label: turn the selected substituent into a text label at its attachment point (CO2Et, NO2, CH2CH2OH...), or expand the selected label (or the one under the pointer) back into skeletal formula">⇄ Label</button>
-            <button data-cmd="clean" title="Clean structure: standard bond lengths and angles for the selection, or everything when nothing is selected (Shift+C)">✧ Clean</button>
             <button data-tool="align" title="Align bonds with the angle grid: click a bond to turn it to the nearest grid angle, Shift+click turns the whole structure with it (only the selected part when the bond is selected). Mouse wheel over a bond: next grid angle (Shift: whole structure or selected part)"><svg class="tool-icon" viewBox="0 0 16 14" width="15" height="13" aria-hidden="true"><path d="M2 12 L14 2" /><path d="M2 12 H14 M2 12 V1" stroke-dasharray="1.6 1.6" /></svg> Align</button>
           </div>
         </section>
         <section>
           <h3>Scheme</h3>
           <div class="grid" id="arrow-buttons" title="Scheme arrows: drag to draw (snaps to the angle grid, Shift: free), click for a standard arrow. Click an arrow to write conditions above and below; drag its ends to change it."></div>
+        </section>
+        <section class="actions">
+          <h3>Actions</h3>
+          <div class="grid" id="action-buttons" title="One-off commands: they act once on the selection (or everything) and leave the current tool as it is">
+            <button data-cmd="collapse" title="Label: turn the selected substituent into a text label at its attachment point (CO2Et, NO2, CH2CH2OH...), or expand the selected label (or the one under the pointer) back into skeletal formula">⇄ Label</button>
+            <button data-cmd="clean" title="Clean structure: standard bond lengths and angles for the selection, or everything when nothing is selected (Shift+C)">✧ Clean</button>
+          </div>
         </section>
         <section>
           <h3>Bond</h3>
@@ -160,10 +200,32 @@
           </label>
         </section>
       </aside>
+      <button type="button" class="toolbar-handle side-handle" id="toolbar-handle" aria-controls="toolbar" aria-expanded="true" title="Hide the toolbar (click the handle again to show it)"><span aria-hidden="true">‹</span></button>
 
       <div class="canvas-wrap">
         <svg id="canvas" xmlns="http://www.w3.org/2000/svg"></svg>
         <div id="status" class="status"></div>
+        <div id="props-panel" class="ms-panel props-panel" role="dialog" aria-label="Structure properties" hidden>
+          <div class="ms-head props-head">
+            <b>Properties</b>
+            <span class="ms-scope">selection, or the whole drawing</span>
+            <button type="button" class="ms-close" id="props-close" title="Close" aria-label="Close">×</button>
+          </div>
+          <dl class="props props-pick">
+            <span class="pick-head" aria-hidden="true"></span><span></span><span class="pick-head" title="Ticked properties go into the label (Label button)">Label</span>
+            <dt>Formula</dt><dd id="p-formula" class="copyable" title="Click to copy" tabindex="0" role="button">–</dd><span class="pick"><input type="checkbox" data-label-field="formula" title="Show Formula in the label (Label button)" aria-label="Formula in the label" /></span>
+            <dt>Mol. weight</dt><dd id="p-mw" class="copyable" title="Click to copy" tabindex="0" role="button">–</dd><span class="pick"><input type="checkbox" data-label-field="mw" title="Show Mol. weight in the label (Label button)" aria-label="Mol. weight in the label" /></span>
+            <dt>Exact mass</dt><dd id="p-exact" class="copyable" title="Click to copy" tabindex="0" role="button">–</dd><span class="pick"><input type="checkbox" data-label-field="exact" title="Show Exact mass in the label (Label button)" aria-label="Exact mass in the label" /></span>
+            <dt>SMILES</dt><dd id="p-smiles" class="copyable mono" title="Click to copy" tabindex="0" role="button">–</dd><span class="pick"><input type="checkbox" data-label-field="smiles" title="Show SMILES in the label (Label button)" aria-label="SMILES in the label" /></span>
+            <dt>InChI</dt><dd id="p-inchi" class="copyable mono" title="Click to copy" tabindex="0" role="button">–</dd><span class="pick"><input type="checkbox" data-label-field="inchi" title="Show InChI in the label (Label button)" aria-label="InChI in the label" /></span>
+            <dt>InChIKey</dt><dd id="p-inchikey" class="copyable mono" title="Click to copy" tabindex="0" role="button">–</dd><span class="pick"><input type="checkbox" data-label-field="inchiKey" title="Show InChIKey in the label (Label button)" aria-label="InChIKey in the label" /></span>
+          </dl>
+          <p id="p-note" class="note"></p>
+          <div class="props-actions">
+            <button type="button" data-cmd="formula" title="Insert a text label with the ticked properties below the selected structure (or below the whole drawing when nothing is selected)">Label</button>
+            <button type="button" data-cmd="hrms" title="Simulate the high-resolution mass spectrum of the selected atoms (a fragment keeps its hydrogens as drawn) or the whole drawing: isotope pattern, fine structure, adducts, resolving power. Computed locally."><svg class="tool-icon" viewBox="0 0 16 14" width="15" height="13" aria-hidden="true"><path d="M1 13H15M3.5 13V4M6 13V9.5M8.5 13V1.5M11 13V8M13.5 13V11.5"/></svg> MS spectrum</button>
+          </div>
+        </div>
         <div id="context-menu" class="context-menu" hidden></div>
         <div id="periodic" class="periodic" hidden role="dialog" aria-label="All elements" tabindex="-1">
           <div id="periodic-grid" class="periodic-grid"><div id="periodic-info" class="periodic-info"></div></div>
@@ -179,51 +241,14 @@
         </div>
       </div>
 
-      <aside class="panel">
+      <button type="button" class="panel-handle side-handle" id="panel-handle" aria-controls="side-panel" aria-expanded="true" title="Hide the side bar (click the handle again to show it)"><span aria-hidden="true">›</span></button>
+      <aside class="panel" id="side-panel">
         <nav class="tabs" role="tablist">
-          <button role="tab" data-tab="structure" class="active" aria-selected="true">Structure</button>
+          <button role="tab" data-tab="help" class="active" aria-selected="true">How to draw</button>
           <button role="tab" data-tab="hotkeys" aria-selected="false" title="All keyboard shortcuts (?)">Hotkeys</button>
         </nav>
-        <div class="tab-pane" data-pane="structure">
-        <section>
-          <h3>Properties</h3>
-          <dl class="props">
-            <dt>Formula</dt><dd id="p-formula">–</dd>
-            <dt>Mol. weight</dt><dd id="p-mw">–</dd>
-            <dt>Exact mass</dt><dd id="p-exact">–</dd>
-            <dt>SMILES</dt><dd id="p-smiles" class="mono">–</dd>
-            <dt title="IUPAC International Chemical Identifier (standard InChI), computed locally">InChI</dt><dd id="p-inchi" class="mono">–</dd>
-            <dt title="Hashed InChI for searching databases and the web">InChIKey</dt><dd id="p-inchikey" class="mono">–</dd>
-          </dl>
-          <p id="p-note" class="note"></p>
-        </section>
-        <section>
-          <h3>SMILES input</h3>
-          <form id="smiles-form">
-            <input id="smiles-input" type="text" placeholder="e.g. N->[Pt](Cl)(Cl)<-N" spellcheck="false" autocomplete="off" />
-            <button type="submit">Insert</button>
-          </form>
-        </section>
-        <section>
-          <h3>Online structure search</h3>
-          <form id="cas-form">
-            <input id="cas-input" type="text" placeholder="Name, CAS no., SMILES, InChI, InChIKey" spellcheck="false" autocomplete="off" />
-            <button type="submit">Search</button>
-          </form>
-          <div id="search-hits" class="search-hits" hidden></div>
-          <p class="note" id="cas-source">On click, only the text typed here is sent to <span id="cas-primary">PubChem</span>. Your drawing never leaves this device.</p>
-          <details id="cas-token-box">
-            <summary>CAS API token</summary>
-            <form id="cas-token-form">
-              <input id="cas-token" type="password" placeholder="CAS Common Chemistry API token" spellcheck="false" autocomplete="off" />
-              <button type="submit">Save</button>
-              <button type="button" id="cas-token-clear">Clear</button>
-            </form>
-            <p class="note">With a token, CAS Common Chemistry is asked first and PubChem is the fallback. The token is stored only in this browser and sent only to CAS.</p>
-          </details>
-        </section>
+        <div class="tab-pane" data-pane="help">
         <section class="help">
-          <h3>How to draw</h3>
           <ul>
             <li><b>Straight drag</b>: about 1 bond long = one bond, about 2 = straight line (180°), 3 or more = zigzag chain of that length. The badge shows how many atoms you will add. <b>Sketch</b> a zigzag = chain (120°), a closed shape = ring.</li>
             <li>Sketch over a bond = higher order; a small circle inside a ring = aromatic.</li>
@@ -232,8 +257,10 @@
             <li><b>Hover + key</b> sets the element: N, O, S… Two quick keys for two letters: C l = Cl, B r = Br, F e = Fe, P t = Pt.</li>
             <li>Hover atom: <kbd>+</kbd>/<kbd>-</kbd> charge. Hover bond: <kbd>1</kbd>–<kbd>3</kbd> order, <kbd>W</kbd> wedge, <kbd>H</kbd> hash, <kbd>Y</kbd> wavy, <kbd>B</kbd> bold, <kbd>D</kbd> dative (again = flip), <kbd>-</kbd> dashed, <kbd>.</kbd> dotted.</li>
             <li><b>Schemes</b>: pick an arrow under Scheme and drag (or click) to draw it. Double-click an arrow to choose its kind and write the conditions above and below; drag its ends to change it.</li>
-            <li><b>Figures</b>: <b>1, 2</b> numbers the structures in bold (consecutively, renumbered on their own), <b>+</b> places plus signs, <b>Arrange</b> lines up a row of structures, arrows and + signs (select a few atoms per structure to put those on the line). <b>Align…</b> aligns, spaces or mirrors the selected objects. With the arrow tool, drag an arrow's body to bend it. Frames, ellipses and lines are under Scheme too.</li>
+            <li><b>Figures</b>: <b>1, 2</b> numbers the structures in bold (consecutively, renumbered on their own), <b>+</b> places plus signs, <b>Arrange</b> lines up a row of structures, arrows and + signs (select a few atoms per structure to put those on the line). <b>Align…</b> aligns, spaces or mirrors the selected objects (both under Actions). With the arrow tool, drag an arrow's body to bend it. Frames, ellipses and lines are under Scheme too.</li>
             <li><b>Mechanisms</b>: with a curved arrow (Scheme), drag from the electrons (an atom with its lone pair, or a bond) to where they go. It stays attached; drag it to bend it.</li>
+            <li><b>Tools and actions</b>: buttons under Tool, Scheme, Bond, Ring and Element stay on until you pick another; Actions run once on the selection (or everything).</li>
+            <li><b>Properties</b> (top bar): formula, masses, SMILES and InChI of the selection or drawing, click a value to copy it; Label writes the ticked properties under the structure; MS opens the mass spectrum.</li>
             <li><kbd>Del</kbd> deletes, right-click for more, <kbd>Ctrl</kbd>+<kbd>Z</kbd>/<kbd>Y</kbd> undo/redo, wheel zooms.</li>
           </ul>
           <p class="note">All shortcuts: <a href="#" data-open-tab="hotkeys">Hotkeys</a> tab or <kbd>?</kbd>.</p>

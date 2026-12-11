@@ -108,7 +108,8 @@ main {
   border-right: 1px solid var(--border);
 }
 
-.toolbar.hidden {
+.toolbar.hidden,
+.panel.hidden {
   display: none;
 }
 
@@ -787,14 +788,6 @@ section.collapsed > :not(h3) {
     padding: 3px 7px;
   }
 
-  #settings-group {
-    display: none;
-  }
-
-  body.show-settings #settings-group {
-    display: flex;
-  }
-
   main {
     position: relative;
   }
@@ -821,7 +814,8 @@ section.collapsed > :not(h3) {
 
   body.show-tools .toolbar,
   body.show-tools .toolbar.hidden,
-  body.show-panel .panel {
+  body.show-panel .panel,
+  body.show-panel .panel.hidden {
     display: block;
   }
 
@@ -1556,4 +1550,287 @@ details.menu .menu-items hr {
   border: none;
   border-top: 1px solid #e5e7eb;
   margin: 4px 0;
+}
+
+/* Sub-menu inside a top-bar menu (File > Export): opens to the right; inline on narrow screens. */
+details.submenu {
+  position: relative;
+}
+details.submenu > summary {
+  list-style: none;
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  cursor: pointer;
+  padding: 6px 8px;
+  border-radius: 5px;
+  user-select: none;
+}
+details.submenu > summary::-webkit-details-marker {
+  display: none;
+}
+details.submenu > summary:hover,
+details.submenu[open] > summary {
+  background: #eef2f7;
+}
+details.submenu > .menu-items {
+  top: -5px;
+  left: calc(100% + 4px);
+}
+@media (max-width: 760px) {
+  details.submenu > .menu-items {
+    position: static;
+    box-shadow: none;
+    border: none;
+    padding: 0 0 0 12px;
+  }
+}
+
+/* Settings pop-up of the top bar: labels on the left, controls on the right. */
+details.menu .settings-pop {
+  display: grid;
+  grid-template-columns: auto auto;
+  gap: 8px 12px;
+  align-items: center;
+  padding: 10px 12px;
+  min-width: 0;
+  width: max-content;
+  max-width: calc(100vw - 16px);
+}
+.settings-pop .set-label {
+  font-size: 12px;
+  color: var(--muted);
+}
+.settings-pop .set-ctl {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  align-items: center;
+}
+.settings-pop .set-label:has(+ .set-checks),
+.settings-pop .set-label:has(+ .set-token) {
+  align-self: start;
+  padding-top: 3px;
+}
+.settings-pop .set-checks {
+  flex-direction: column;
+  align-items: flex-start;
+}
+.settings-pop .scheme-actions {
+  margin-top: -4px;
+}
+
+/* Handles on the inner edge of the toolbar and the side bar: hide and show them. */
+.side-handle {
+  flex: none;
+  width: 12px;
+  padding: 0;
+  margin: 0;
+  border: none;
+  border-right: 1px solid var(--border);
+  border-radius: 0;
+  background: var(--panel);
+  color: var(--muted);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 14px;
+  line-height: 1;
+}
+.panel-handle {
+  border-right: none;
+  border-left: 1px solid var(--border);
+}
+.side-handle span {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 12px;
+  height: 44px;
+  border-radius: 6px;
+  background: #eef0f3;
+}
+.side-handle:hover {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+.side-handle:hover span {
+  background: transparent;
+}
+@media (pointer: coarse) {
+  .side-handle,
+  .side-handle span {
+    width: 22px;
+  }
+  .side-handle span {
+    height: 64px;
+  }
+}
+
+/* Phones: the toolbar and side bar are drawers (Tools, Help buttons), no handles. */
+@media (max-width: 760px) {
+  .side-handle {
+    display: none;
+  }
+}
+
+.kind-grid.three {
+  grid-template-columns: repeat(3, auto);
+}
+.kind-grid button.bracket-kind {
+  min-width: 40px;
+  font-weight: 600;
+}
+details.menu .settings-pop button {
+  display: inline-block;
+  border: 1px solid var(--border);
+  background: #fff;
+  padding: 3px 9px;
+  border-radius: 6px;
+}
+details.menu .settings-pop button:hover {
+  border-color: var(--accent);
+  background: #fff;
+}
+details.menu .settings-pop .scheme-actions button {
+  padding: 1px 6px;
+  font-size: 0.85em;
+}
+
+/* Forms inside the File menu (SMILES input, online search). */
+details.menu .menu-form {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 4px 8px 6px;
+  width: 300px;
+  max-width: calc(100vw - 24px);
+}
+.menu-form-title {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+.menu-form form,
+.set-token form {
+  display: flex;
+  gap: 4px;
+}
+.menu-form input,
+.set-token input {
+  flex: 1;
+  min-width: 0;
+}
+.menu-form .note,
+.set-token .note {
+  margin: 2px 0 0;
+  font-size: 11px;
+  color: var(--muted);
+}
+.set-token {
+  flex-direction: column;
+  align-items: stretch !important;
+  max-width: 330px;
+}
+details.menu .menu-form button {
+  display: inline-block;
+  border: 1px solid var(--border);
+  background: #fff;
+  padding: 3px 9px;
+  border-radius: 6px;
+}
+details.menu .menu-form button:hover {
+  border-color: var(--accent);
+  background: #fff;
+}
+details.menu .menu-form .search-hits button {
+  display: block;
+  width: 100%;
+  text-align: left;
+}
+
+/* Structure properties window: floats over the top left of the canvas, movable. */
+.props-panel {
+  left: 10px;
+  right: auto;
+  width: min(340px, calc(100% - 20px));
+}
+.props-panel .props {
+  margin: 0;
+}
+.props-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+/* One-off actions in the toolbar look different from tools (which stay on): flat grey, no
+   active state. */
+.toolbar section.actions .grid button {
+  background: #f1f3f6;
+  border-color: transparent;
+}
+.toolbar section.actions .grid button:hover {
+  border-color: var(--accent);
+  background: #fff;
+}
+#props-toggle.active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+
+/* Properties window: click a value = copy it, tick on the right = part of the label. */
+.props-pick {
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+}
+.props-pick .pick {
+  justify-self: end;
+  display: flex;
+}
+.props-pick .pick input {
+  margin: 0;
+}
+.props-pick .pick-head {
+  justify-self: end;
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+  margin-bottom: -2px;
+}
+.props dd.copyable {
+  position: relative;
+  cursor: copy;
+  border-radius: 4px;
+  padding: 0 3px;
+  margin-left: -3px;
+  transition: background-color 0.25s;
+}
+.props dd.copyable:hover {
+  background: var(--accent-soft);
+}
+.props dd.copied,
+.props dd.copied:hover {
+  background: #c9f2d2;
+}
+.copied-badge {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 3px;
+  border-radius: 4px;
+  background: #c9f2d2;
+  color: #166534;
+  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  font-size: 12px;
+  font-weight: 600;
+}
+.copied-badge svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
 }

@@ -10,6 +10,8 @@ New in the next beta (milestone M3, formats and export):
 - PNG pictures carry the drawing and open again in CSZ; Open also reads CDXML and Molfiles
 - InChI and InChIKey under Properties (computed locally)
 - Freehand: a chain drawn over an existing atom is bonded to it and goes on from there
+- Tidier top bar: File menu (New, Open, Save, Export, Email) and Settings pop-up (style, colours, bonds, lone pairs, η rings, R/S and E/Z); the toolbar hides and shows with the handle on its edge
+- Select and Lasso share one button, brackets [ ] ( ) { } are picked from a pop-up, like the arrows
 
 New in beta 4:
 - Wilkinson's catalyst from the library drawn symmetrically (PPh3 above, left and right, phenyl rings fanned out without overlap)

@@ -17,7 +17,7 @@ import { toEps, toPdf } from './io/vector';
 import { abbreviation } from './model/abbreviations';
 import { defaultElementColor, elementColor, shownSymbol } from './model/elements';
 import { ACTIVE_SCHEME_KEY, adoptScheme, cleanScheme, exportScheme, importScheme, loadSchemes, saveSchemes, uniqueName, type ColorScheme } from './io/color-schemes';
-import { Molecule, type BondColoring } from './model/molecule';
+import { BRACKET_KINDS, Molecule, type BondColoring, type BracketKind } from './model/molecule';
 import { cszMetadata, extractCszFromSvg } from './io/svg-embed';
 import { renderSvgDocument } from './render/render';
 import { arrowIconSvg } from './render/arrows';
@@ -54,6 +54,7 @@ const editor = new Editor($('#canvas') as unknown as SVGSVGElement, $('#context-
     $('#p-note').textContent = info.note;
     queueMicrotask(updateUndoButtons); // also fires while the editor is being constructed
     queueMicrotask(() => msPanel.refresh());
+    queueMicrotask(() => markToolKinds()); // a bracket's menu sets the kind for new brackets
   },
   onStatus: (text) => (statusEl.textContent = text),
   onClipboard: () => queueMicrotask(updateUndoButtons),
@@ -203,11 +204,24 @@ const lonePairSel = $<HTMLSelectElement>('#lone-pairs');
 lonePairSel.addEventListener('change', () => editor.updateSettings({ lonePairs: lonePairSel.value as 'off' | 'dots' | 'bar' }));
 const cip = $<HTMLInputElement>('#show-cip');
 cip.addEventListener('change', () => editor.updateSettings({ showCip: cip.checked }));
-const showToolbar = $<HTMLInputElement>('#show-toolbar');
-showToolbar.addEventListener('change', () => {
-  $('#toolbar').classList.toggle('hidden', !showToolbar.checked);
+// The toolbar is shown and hidden with the handle on its edge; the state is remembered.
+const TOOLBAR_HIDDEN_KEY = 'csz.toolbarHidden.v1';
+const toolbarHandle = $<HTMLButtonElement>('#toolbar-handle');
+function setToolbarHidden(hidden: boolean): void {
+  $('#toolbar').classList.toggle('hidden', hidden);
+  document.body.classList.toggle('toolbar-hidden', hidden);
+  toolbarHandle.setAttribute('aria-expanded', String(!hidden));
+  toolbarHandle.title = hidden ? 'Show the toolbar' : 'Hide the toolbar (click the handle again to show it)';
+  toolbarHandle.querySelector('span')!.textContent = hidden ? '›' : '‹';
+  try {
+    storage?.setItem(TOOLBAR_HIDDEN_KEY, hidden ? '1' : '0');
+  } catch {
+    /* not remembered */
+  }
   editor.render();
-});
+}
+toolbarHandle.addEventListener('click', () => setToolbarHidden(!$('#toolbar').classList.contains('hidden')));
+if (storage?.getItem(TOOLBAR_HIDDEN_KEY) === '1') setToolbarHidden(true);
 
 function syncSettingsUi(): void {
   styleUi.fillSelect();
@@ -232,7 +246,7 @@ const narrow = window.matchMedia('(max-width: 760px)');
 function toggleDrawer(name: string, force?: boolean): void {
   const cls = `show-${name}`;
   const on = force ?? !document.body.classList.contains(cls);
-  for (const other of ['tools', 'panel', 'settings']) if (other !== name) document.body.classList.remove(`show-${other}`);
+  for (const other of ['tools', 'panel']) if (other !== name) document.body.classList.remove(`show-${other}`);
   document.body.classList.toggle(cls, on);
   document.querySelectorAll<HTMLButtonElement>('[data-drawer]').forEach((b) => b.classList.toggle('active', document.body.classList.contains(`show-${b.dataset.drawer}`)));
 }
@@ -245,7 +259,7 @@ $('#toolbar').addEventListener('click', (e) => {
 });
 // Starting to draw closes any open drawer.
 $('#canvas').addEventListener('pointerdown', () => {
-  if (narrow.matches) for (const n of ['tools', 'panel', 'settings']) document.body.classList.remove(`show-${n}`);
+  if (narrow.matches) for (const n of ['tools', 'panel']) document.body.classList.remove(`show-${n}`);
   document.querySelectorAll('[data-drawer].active').forEach((b) => b.classList.remove('active'));
 });
 
@@ -281,6 +295,28 @@ function markArrowKind(): void {
   cb.classList.toggle('active', editor.tool === 'curve');
   arrowButtons.querySelector('[data-plus]')?.classList.toggle('active', editor.tool === 'plus');
   arrowButtons.querySelectorAll<HTMLButtonElement>('[data-shape]').forEach((b) => b.classList.toggle('active', editor.tool === 'shape' && b.dataset.shape === editor.shapeKind));
+  markToolKinds();
+}
+
+// Select and Lasso share one button, the bracket kinds another; each shows the kind in use and
+// opens a pop-up of kinds like the arrow buttons.
+type SelectKind = 'select' | 'lasso';
+const SELECT_ICONS: Record<SelectKind, string> = {
+  select: `<svg class="tool-icon" viewBox="0 0 16 14" width="15" height="13" aria-hidden="true"><rect x="1.5" y="1.5" width="13" height="11" stroke-dasharray="2.4 1.7"/></svg>`,
+  lasso: `<svg class="tool-icon" viewBox="0 0 16 14" width="15" height="13" aria-hidden="true"><ellipse cx="8" cy="5.5" rx="6.6" ry="4.2" stroke-dasharray="2.4 1.7"/><path d="M4.6 9.2 Q3.4 11.6 6.2 13"/></svg>`,
+};
+const SELECT_NAMES: Record<SelectKind, string> = { select: 'Select', lasso: 'Lasso' };
+const BRACKET_GLYPHS: Record<BracketKind, string> = { square: '[ ]', round: '( )', curly: '{ }' };
+const BRACKET_TITLES: Record<BracketKind, string> = { square: 'Square brackets [ ]: ions, complexes', round: 'Round brackets ( ): repeating unit', curly: 'Curly brackets { }: grouping' };
+let selectKind: SelectKind = 'select';
+const selectBtn = $<HTMLButtonElement>('#select-tool');
+const bracketBtn = $<HTMLButtonElement>('#bracket-tool');
+function markToolKinds(): void {
+  if (editor.tool === 'select' || editor.tool === 'lasso') selectKind = editor.tool;
+  selectBtn.dataset.tool = selectKind;
+  selectBtn.innerHTML = `${SELECT_ICONS[selectKind]} ${SELECT_NAMES[selectKind]}`;
+  selectBtn.classList.toggle('active', editor.tool === selectKind);
+  bracketBtn.innerHTML = `${BRACKET_GLYPHS[editor.bracketKind]}<span class="subsup"><sup>+</sup><sub>n</sub></span>`;
 }
 markArrowKind();
 arrowButtons.querySelector('[data-numbers]')!.addEventListener('click', () => editor.addCompoundNumbers());
@@ -333,7 +369,29 @@ kindPop.hidden = true;
 document.body.appendChild(kindPop);
 let kindPopFor: HTMLButtonElement | null = null;
 function fillKindPop(): void {
-  if (kindPopFor?.dataset.arrow !== undefined) {
+  if (kindPopFor === selectBtn) {
+    kindPop.innerHTML = `<div class="kind-grid two">${(['select', 'lasso'] as SelectKind[]).map((k) => `<button data-sk="${k}" class="${selectKind === k ? 'active' : ''}" title="${k === 'select' ? 'Select with a rectangle' : 'Select with a freehand lasso'}">${SELECT_ICONS[k]} ${SELECT_NAMES[k]}</button>`).join('')}</div>`;
+    kindPop.querySelectorAll<HTMLButtonElement>('[data-sk]').forEach((b) =>
+      b.addEventListener('click', () => {
+        selectKind = b.dataset.sk as SelectKind;
+        editor.tool = selectKind;
+        activate('[data-tool]', selectBtn);
+        markArrowKind();
+        kindPop.hidden = true;
+      }),
+    );
+  } else if (kindPopFor === bracketBtn) {
+    kindPop.innerHTML = `<div class="kind-grid three">${BRACKET_KINDS.map((k) => `<button data-bk="${k}" class="bracket-kind ${editor.bracketKind === k ? 'active' : ''}" title="${BRACKET_TITLES[k]}">${BRACKET_GLYPHS[k]}</button>`).join('')}</div>`;
+    kindPop.querySelectorAll<HTMLButtonElement>('[data-bk]').forEach((b) =>
+      b.addEventListener('click', () => {
+        editor.bracketKind = b.dataset.bk as BracketKind;
+        editor.tool = 'bracket';
+        activate('[data-tool]', bracketBtn);
+        markArrowKind();
+        kindPop.hidden = true;
+      }),
+    );
+  } else if (kindPopFor?.dataset.arrow !== undefined) {
     kindPop.innerHTML = arrowKindsHtml(editor.arrowStyle);
     bindArrowPanel(
       kindPop,
@@ -401,6 +459,11 @@ document.querySelectorAll<HTMLButtonElement>('[data-tool]').forEach((btn) =>
     editor.tool = btn.dataset.tool as Tool;
     activate('[data-tool]', btn);
     markArrowKind();
+    // Select/Lasso and Brackets: a click picks the tool and opens the choice of kinds; a second click closes it.
+    if (btn === selectBtn || btn === bracketBtn) {
+      if (!kindPop.hidden && kindPopFor === btn) kindPop.hidden = true;
+      else openKindPop(btn);
+    }
   }),
 );
 
@@ -1115,16 +1178,27 @@ const commands: Record<string, () => void> = {
 };
 document.querySelectorAll<HTMLButtonElement>('[data-cmd]').forEach((btn) =>
   btn.addEventListener('click', () => {
-    // A command from a drop-down menu closes the menu.
-    btn.closest('details.menu')?.removeAttribute('open');
+    // A command from a drop-down menu closes the menu (and its sub-menu).
+    for (let d = btn.closest('details'); d; d = d.parentElement?.closest('details') ?? null) d.removeAttribute('open');
     commands[btn.dataset.cmd!]();
   }),
 );
 // Drop-down menus close on a click elsewhere.
 document.addEventListener('pointerdown', (e) => {
-  document.querySelectorAll<HTMLDetailsElement>('details.menu[open]').forEach((d) => {
+  document.querySelectorAll<HTMLDetailsElement>('details.menu[open], details.submenu[open]').forEach((d) => {
     if (!d.contains(e.target as Node)) d.open = false;
   });
+});
+// Only one top-bar menu is open at a time; closing a menu closes its sub-menu.
+document.querySelectorAll<HTMLDetailsElement>('details.menu').forEach((d) =>
+  d.addEventListener('toggle', () => {
+    if (d.open) document.querySelectorAll<HTMLDetailsElement>('details.menu[open]').forEach((o) => o !== d && (o.open = false));
+    else d.querySelectorAll<HTMLDetailsElement>('details[open]').forEach((o) => (o.open = false));
+  }),
+);
+// Esc closes the menus.
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') document.querySelectorAll<HTMLDetailsElement>('details.menu[open]').forEach((d) => (d.open = false));
 });
 window.addEventListener('keydown', (e) => {
   if (!(e.ctrlKey || e.metaKey) || (e.target as HTMLElement).closest('input, select, textarea')) return;

@@ -341,7 +341,8 @@ function shapeElement(w: Writer, sh: Shape, z: number): XmlElement {
     BoundingBox: box,
     GraphicType: 'Rectangle',
     RectangleType: [radius ? 'RoundEdge' : '', sh.fill ? 'Filled' : '', dashed ? 'Dashed' : '', sh.bold ? 'Bold' : ''].filter(Boolean).join(' ') || undefined,
-    CornerRadius: radius ? fmt(radius * w.k) : undefined,
+    // Per the CDX specification in percent of the line width (6 × line width = 600).
+    CornerRadius: radius ? Math.round(((radius * w.k) / w.style.lineWidth) * 100) : undefined,
     color,
     bgcolor: bg,
   });
@@ -375,6 +376,11 @@ function modelBounds(mol: Molecule): { x: number; y: number } {
 }
 
 export function toCdxml(mol: Molecule, o: CdxmlOptions): string {
+  return `<?xml version="1.0" encoding="UTF-8" ?>\n<!DOCTYPE CDXML SYSTEM "http://www.cambridgesoft.com/xml/cdxml.dtd" >\n${writeXml(toCdxmlTree(mol, o))}\n`;
+}
+
+/** The CDXML document as an element tree (also the object tree of a binary CDX file, see cdx.ts). */
+export function toCdxmlTree(mol: Molecule, o: CdxmlOptions): XmlElement {
   const st = o.style;
   const w = new Writer(st);
   // The drawing starts one inch from the page's top left corner.
@@ -563,7 +569,7 @@ export function toCdxml(mol: Molecule, o: CdxmlOptions): string {
     },
     [colortable, fonttable, xml('page', { id: w.id(), BoundingBox: '0 0 540 720', HeaderPosition: 36, FooterPosition: 36, PrintTrimMarks: 'yes', HeightPages: 1, WidthPages: 1 }, page)],
   );
-  return `<?xml version="1.0" encoding="UTF-8" ?>\n<!DOCTYPE CDXML SYSTEM "http://www.cambridgesoft.com/xml/cdxml.dtd" >\n${writeXml(root)}\n`;
+  return root;
 }
 
 function bondAttrs(mol: Molecule, b: Bond, id: number, nodeId: Map<number, number>, w: Writer, z: number): Record<string, string | number | undefined> {
@@ -599,6 +605,8 @@ interface Ctx {
   texts: Map<string, number>;
   arrows: Map<string, number>;
   fontSize: number;
+  /** Line width of the document in pt (corner radii count in it). */
+  lineWidth: number;
   style: DrawingStyle | null;
 }
 
@@ -973,7 +981,8 @@ function readGraphic(ctx: Ctx, g: XmlElement): void {
   }
   if (type === 'Rectangle' && v.length === 4) {
     const f = flagSet(g.attrs.RectangleType);
-    const r = Number(g.attrs.CornerRadius ?? 0) / ctx.k;
+    // Percent of the line width (CDX specification).
+    const r = ((Number(g.attrs.CornerRadius ?? 0) / 100) * ctx.lineWidth) / ctx.k;
     ctx.mol.addShape('rect', v[0], v[1], v[2], v[3], {
       ...(f.has('Dashed') ? { dashed: true } : {}),
       ...(f.has('Bold') ? { bold: true } : {}),
@@ -1029,7 +1038,11 @@ function readText(ctx: Ctx, t: XmlElement): void {
 
 /** Reads a CDXML document into a CSZ drawing (model units: the median bond length is 1). */
 export function parseCdxml(src: string, style: DrawingStyle | null = null): Molecule {
-  const root = parseXml(src);
+  return parseCdxmlTree(parseXml(src), style);
+}
+
+/** Reads a CDXML element tree (from CDXML text or a binary CDX file, see cdx.ts). */
+export function parseCdxmlTree(root: XmlElement, style: DrawingStyle | null = null): Molecule {
   if (root.name !== 'CDXML') throw new Error('Not a CDXML document');
   const colors: string[] = [];
   const ct = root.children.find((c) => c.name === 'colortable');
@@ -1065,6 +1078,7 @@ export function parseCdxml(src: string, style: DrawingStyle | null = null): Mole
     texts: new Map(),
     arrows: new Map(),
     fontSize: Number(root.attrs.CaptionSize ?? root.attrs.LabelSize ?? 10),
+    lineWidth: Number(root.attrs.LineWidth) || 0.6,
     style,
   };
   const multi: XmlElement[] = [];

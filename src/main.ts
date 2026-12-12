@@ -11,6 +11,7 @@ import { FIXED_ELEMENTS, RecentElements } from './editor/recent-elements';
 import { parseCsz, serializeCsz } from './io/csz';
 import { hitLabel, resolveHit, searchStructures, type SearchHit } from './io/structure-search';
 import { fromMolfileV3000, toMolfileV3000 } from './io/molfile';
+import { parseCdx, toCdx } from './io/cdx';
 import { parseCdxml, toCdxml } from './io/cdxml';
 import { addPngData, readPngData } from './io/png';
 import { toEps, toPdf } from './io/vector';
@@ -1126,6 +1127,11 @@ fileInput.addEventListener('change', async () => {
   if (!file) return;
   try {
     const lower = file.name.toLowerCase();
+    if (lower.endsWith('.cdx')) {
+      editor.setMolecule(parseCdx(new Uint8Array(await file.arrayBuffer()), editor.style));
+      statusEl.textContent = `Opened ${file.name} (ChemDraw CDX).`;
+      return;
+    }
     if (lower.endsWith('.cdxml')) {
       editor.setMolecule(parseCdxml(await file.text(), editor.style));
       statusEl.textContent = `Opened ${file.name} (ChemDraw XML).`;
@@ -1294,6 +1300,12 @@ async function exportCdxml(): Promise<void> {
   download('structure.cdxml', text, 'chemical/x-cdxml');
 }
 
+async function exportCdx(): Promise<void> {
+  const groups = await groupStructures(editor.mol);
+  const bytes = toCdx(editor.mol, { style: editor.style, groups: (l) => groups.get(l) ?? null, program: `CSZ ${__APP_VERSION__}` });
+  download('structure.cdx', bytes, 'chemical/x-cdx');
+}
+
 const commands: Record<string, () => void> = {
   undo: () => editor.undo(),
   redo: () => editor.redo(),
@@ -1307,6 +1319,7 @@ const commands: Record<string, () => void> = {
   save: () => download('structure.csz', editor.serialize(), 'application/json'),
   'export-svg': () => download('structure.svg', drawingSvg(), 'image/svg+xml'),
   'export-cdxml': () => void exportCdxml(),
+  'export-cdx': () => void exportCdx(),
   'export-pdf': () => download('structure.pdf', toPdf(drawingSvg(), 'Chemical structure', `CSZ ${__APP_VERSION__}`), 'application/pdf'),
   'export-eps': () => download('structure.eps', toEps(drawingSvg(), 'Chemical structure', `CSZ ${__APP_VERSION__}`), 'application/postscript'),
   'export-png': () => void exportPng(300),

@@ -14,7 +14,7 @@
         <summary title="New, open, save, export and email">File ▾</summary>
         <div class="menu-items" role="menu">
           <button data-cmd="new" role="menuitem" title="New drawing">New</button>
-          <button data-cmd="open" role="menuitem" title="Open .csz, CSZ-SVG, CSZ-PNG, ChemDraw CDXML or Molfile">Open… <span class="menu-note">Ctrl+O</span></button>
+          <button data-cmd="open" role="menuitem" title="Open .csz, CSZ-SVG, CSZ-PNG, ChemDraw CDXML or CDX, or Molfile">Open… <span class="menu-note">Ctrl+O</span></button>
           <button data-cmd="save" role="menuitem" title="Save as .csz">Save .csz <span class="menu-note">Ctrl+S</span></button>
           <hr />
           <details class="submenu" id="export-menu">
@@ -22,6 +22,7 @@
             <div class="menu-items" role="menu">
               <button data-cmd="export-svg" role="menuitem" title="Vector image; opens again in CSZ (the drawing data is embedded)">SVG <span class="menu-note">vector, editable in CSZ</span></button>
               <button data-cmd="export-cdxml" role="menuitem" title="ChemDraw XML: structures, arrows, curved arrows, text, shapes and colours">CDXML <span class="menu-note">ChemDraw</span></button>
+              <button data-cmd="export-cdx" role="menuitem" title="ChemDraw binary file: the same content as CDXML, for programs that only read .cdx">CDX <span class="menu-note">ChemDraw binary</span></button>
               <button data-cmd="export-mol" role="menuitem" title="MDL Molfile V3000 (structures only)">MOL <span class="menu-note">Molfile V3000</span></button>
               <hr />
               <button data-cmd="export-pdf" role="menuitem" title="Vector PDF, one page the size of the drawing (text as outlines in the built-in fonts)">PDF <span class="menu-note">vector</span></button>
@@ -52,7 +53,7 @@
           </div>
         </div>
       </details>
-      <input type="file" id="file-input" accept=".csz,.json,.svg,.cdxml,.mol,.sdf,.png" hidden />
+      <input type="file" id="file-input" accept=".csz,.json,.svg,.cdxml,.cdx,.mol,.sdf,.png" hidden />
       <details class="menu" id="settings-menu">
         <summary title="Display settings: style, colours, bonds, lone pairs…">Settings ▾</summary>
         <div class="menu-items settings-pop" id="settings-group">

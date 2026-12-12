@@ -4,8 +4,15 @@ Firefox, Safari; PC or tablet). It is one self-contained file, works offline and
 Please read the [notes for testers](https://github.com/Lrones/csz/blob/main/docs/beta-testing.md) for a quick
 tour, known limitations and how to give feedback.
 
-Coming in the next beta:
+New in beta 6 (milestone M4, tablet, installable app and offline, and ChemDraw CDX):
+- Installable app: on the web version, File → Install app… (Chrome, Edge; Safari: Share → Add to Home Screen). After one visit it works without a connection; a bar offers to reload when a new version is ready. Installed, it opens .csz, .cdxml, .cdx and .mol files
 - ChemDraw binary CDX: export (File → Export → CDX) and open, with the same content as CDXML
+- Tablet: tap an atom for an element bubble (recent elements, + bond, … for the periodic table), long press for the context menu; with a pen, the palm is ignored and fingers move the drawing (Settings → Drawing); larger buttons for touch; up to 1024 px the side bar is a drawer over the canvas
+- Preview before placing: rings, templates and bonds at an atom show a faint grey preview first (Settings → Drawing to switch off); templates follow the pointer, a click places them
+- Shift+mouse wheel or Tab / Shift+Tab turn the preview in 30° steps (finer when zoomed in) and skip places where nothing new would be drawn; on a bond they switch the ring side. On a tablet, press shows the preview, drag aims, release places
+- Zoom control (− % + Fit) at the right of the top bar; snapping and picking get finer when zoomed in, zoom up to 400 %
+- Clean keeps a square-planar centre square planar (also the square-planar template)
+- Showing or hiding a side bar moves only the windows lying right next to it; Arrange and Properties start closed
 
 New in beta 5 (milestone M3, formats and export, and many drawing fixes):
 - Export menu: ChemDraw CDXML, PDF and EPS (vector, text as outlines), PNG at 300 or 600 dpi, SVG and MOL; InChI copy

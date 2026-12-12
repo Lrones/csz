@@ -13,7 +13,8 @@ Thank you for trying CSZ! This is an early beta. Things will break, and your fee
 Quick tour:
 - Draw bonds by dragging, chains by zigzag strokes, rings by drawing a closed shape.
 - Hover an atom and type an element symbol (`N`, `O`, `C` `l`, `F` `e` …) or `+`/`-` for charges.
-- Right-click (long press on tablets) an atom, bond or ring for more options.
+- Right-click (long press on tablets) an atom, bond or ring for more options. On a tablet, tap an atom to pick an element.
+- Install it as an app from File → Install app… on the web version; it then works offline.
 - Paste or type a SMILES, or search PubChem / CAS by name, CAS number or InChI.
 - **MS** shows the simulated high-resolution mass spectrum of the selection.
 - Save as `.csz`; export SVG or PNG (both reopen for editing), PDF, EPS, CDXML, CDX (ChemDraw binary) or Molfile.
@@ -27,7 +28,7 @@ blocks every other connection.
 
 ## Known limitations of this beta
 
-- Not yet available: name → structure, installable app (PWA). CDXML and CDX files have not been checked in ChemDraw itself yet.
+- Not yet available: name → structure. CDXML and CDX files have not been checked in ChemDraw itself yet.
 - The layout is made for PC and tablet; phones only get a basic layout.
 - Files saved with a beta may need to be opened again in a later version if the `.csz` format changes; keep your
   important structures also as Molfile.

@@ -204,7 +204,7 @@ function atomAt(mol: Molecule, p: Point, radius = SNAP_ATOM): Atom {
 }
 
 /** Adds a regular ring. `edge` = existing bonded atom pair to fuse onto; `vertex` = existing atom to spiro/attach. */
-export function addRing(mol: Molecule, n: number, opts: { center?: Point; edge?: [Atom, Atom]; vertex?: Atom; towards?: Point }): Atom[] {
+export function addRing(mol: Molecule, n: number, opts: { center?: Point; edge?: [Atom, Atom]; vertex?: Atom; towards?: Point; rotate?: number }): Atom[] {
   const step = (2 * Math.PI) / n;
   const R = 1 / (2 * Math.sin(Math.PI / n));
   let pts: Point[];
@@ -243,8 +243,8 @@ export function addRing(mol: Molecule, n: number, opts: { center?: Point; edge?:
     pts = Array.from({ length: n }, (_, k) => ({ x: c.x + R * Math.cos(a0 + k * step), y: c.y + R * Math.sin(a0 + k * step) }));
   } else {
     const c = opts.center ?? { x: 0, y: 0 };
-    // Standard orientation: a vertex at the top (benzene with vertical side bonds).
-    const a0 = -Math.PI / 2;
+    // Standard orientation: a vertex at the top (benzene with vertical side bonds); `rotate` turns it.
+    const a0 = -Math.PI / 2 + (opts.rotate ?? 0);
     pts = Array.from({ length: n }, (_, k) => ({ x: c.x + R * Math.cos(a0 + k * step), y: c.y + R * Math.sin(a0 + k * step) }));
   }
   const atoms = pts.map((p, k) => {

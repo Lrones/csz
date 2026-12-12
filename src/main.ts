@@ -62,6 +62,8 @@ const editor = new Editor($('#canvas') as unknown as SVGSVGElement, $('#context-
   onClipboard: () => queueMicrotask(updateUndoButtons),
   onArrowKind: () => markArrowKind(),
   onCurveKind: () => markArrowKind(),
+  onPlacing: (key) => markPlacing(key),
+  onAtomTap: (id, x, y) => openAtomBubble(id, x, y),
   onElementUsed: (el, replacesLast) => {
     const before = recent.dynamic().join();
     recent.use(el, replacesLast);
@@ -281,6 +283,22 @@ aroCircles.addEventListener('change', () => editor.updateSettings({ aromaticCirc
 hapticSel.addEventListener('change', () => editor.updateSettings({ hapticStyle: hapticSel.value as 'circle' | 'dashed' | 'ionic' }));
 const lonePairSel = $<HTMLSelectElement>('#lone-pairs');
 lonePairSel.addEventListener('change', () => editor.updateSettings({ lonePairs: lonePairSel.value as 'off' | 'dots' | 'bar' }));
+// Drawing preferences of this browser (not saved with drawings).
+function prefCheckbox(sel: string, key: string, apply: (on: boolean) => void): void {
+  const box = $<HTMLInputElement>(sel);
+  box.checked = storage?.getItem(key) !== '0';
+  apply(box.checked);
+  box.addEventListener('change', () => {
+    apply(box.checked);
+    try {
+      storage?.setItem(key, box.checked ? '1' : '0');
+    } catch {
+      /* not remembered */
+    }
+  });
+}
+prefCheckbox('#ghost-preview', 'csz.ghostPreview.v1', (on) => (editor.ghostPreview = on));
+prefCheckbox('#pen-fingers-pan', 'csz.penFingersPan.v1', (on) => (editor.penFingersPan = on));
 const cip = $<HTMLInputElement>('#show-cip');
 cip.addEventListener('change', () => editor.updateSettings({ showCip: cip.checked }));
 // The toolbar (left) and the side bar (right) are shown and hidden with the handle on their
@@ -811,7 +829,17 @@ otherBtn.title = 'All elements (periodic table)';
 otherBtn.classList.add('wide');
 // The periodic table can be moved by its grip and stays where it was put.
 makeDraggable($('#periodic'), { gripOnly: true });
-const periodic = new PeriodicPicker($('#periodic'), (el) => pickElement(el), {
+/** Atom tapped (finger or pen) whose element the periodic table sets next; null: the table picks a tool element. */
+let tapAtom: number | null = null;
+const periodic = new PeriodicPicker($('#periodic'), (el) => {
+  if (tapAtom !== null) {
+    editor.applyElementTo(tapAtom, el);
+    tapAtom = null;
+    periodic.close();
+    return;
+  }
+  pickElement(el);
+}, {
   get: (el) => elementColor(el, 'jmol'),
   set: (el, hex) => {
     // A changed colour goes into the scheme in use (a new "My colours" scheme if none is).
@@ -824,7 +852,64 @@ const periodic = new PeriodicPicker($('#periodic'), (el) => pickElement(el), {
   },
 });
 periodic.togglers.add(otherBtn);
-otherBtn.addEventListener('click', () => periodic.toggle());
+otherBtn.addEventListener('click', () => {
+  tapAtom = null;
+  periodic.toggle();
+});
+
+// Fingers and pens: a tap on an atom with the draw tool opens a small bubble of elements
+// (hover + key needs a mouse and a keyboard). The bubble also adds a bond at that atom.
+const atomBubble = document.createElement('div');
+atomBubble.className = 'atom-bubble';
+atomBubble.hidden = true;
+atomBubble.setAttribute('role', 'menu');
+atomBubble.setAttribute('aria-label', 'Element of this atom');
+$('.canvas-wrap').append(atomBubble);
+function openAtomBubble(id: number, clientX: number, clientY: number): void {
+  const els = [...FIXED_ELEMENTS, ...recent.dynamic()];
+  atomBubble.innerHTML = '';
+  for (const el of els) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = shownSymbol(el);
+    b.title = `Make this atom ${el}`;
+    b.addEventListener('click', () => {
+      atomBubble.hidden = true;
+      editor.applyElementTo(id, el);
+    });
+    atomBubble.append(b);
+  }
+  const more = document.createElement('button');
+  more.type = 'button';
+  more.textContent = '…';
+  more.title = 'All elements (periodic table)';
+  more.addEventListener('click', () => {
+    atomBubble.hidden = true;
+    tapAtom = id;
+    periodic.open();
+  });
+  const bond = document.createElement('button');
+  bond.type = 'button';
+  bond.className = 'bubble-bond';
+  bond.textContent = '+ bond';
+  bond.title = 'Add a bond at this atom (or drag from the atom to draw bonds and chains)';
+  bond.addEventListener('click', () => {
+    atomBubble.hidden = true;
+    editor.extendAtom(id);
+  });
+  atomBubble.append(more, bond);
+  const wrap = $('.canvas-wrap').getBoundingClientRect();
+  atomBubble.hidden = false;
+  const w = atomBubble.offsetWidth;
+  const h = atomBubble.offsetHeight;
+  atomBubble.style.left = `${Math.max(4, Math.min(clientX - wrap.left - w / 2, wrap.width - w - 4))}px`;
+  // Above the finger, so the hand does not cover it (below when there is no room).
+  const top = clientY - wrap.top - h - 28;
+  atomBubble.style.top = `${top >= 4 ? top : clientY - wrap.top + 28}px`;
+}
+document.addEventListener('pointerdown', (e) => {
+  if (!atomBubble.hidden && !atomBubble.contains(e.target as Node)) atomBubble.hidden = true;
+});
 renderElementButtons();
 
 function selectDraw(): void {
@@ -861,6 +946,24 @@ async function insertSmiles(smiles: string, replace: boolean): Promise<boolean> 
   }
 }
 
+/**
+ * A template button: the template follows the pointer as a ghost and a click or tap on the
+ * canvas puts it there (Shift + wheel or Tab turns it, a drag aims it). Pressing the same
+ * button again inserts it next to the drawing, as before.
+ */
+function placeTemplate(part: Molecule, key: string): void {
+  clearTemplates();
+  if (!editor.armTemplate(part, key)) {
+    editor.insertTemplate(part);
+    return;
+  }
+  activate('[data-tool]', document.querySelector('[data-tool=draw]')!);
+  markPlacing(key);
+}
+function markPlacing(key: string | null): void {
+  document.querySelectorAll<HTMLElement>('[data-place]').forEach((b) => b.classList.toggle('active', b.dataset.place === key));
+}
+
 // Template library: coordination geometries (placeholders M and L) and molecules.
 for (const g of GEOMETRIES) {
   const btn = document.createElement('button');
@@ -868,7 +971,8 @@ for (const g of GEOMETRIES) {
   // Icon only: the name is in the tooltip (and aria-label).
   btn.innerHTML = geometryIcon(g);
   btn.setAttribute('aria-label', g.name);
-  btn.addEventListener('click', () => editor.insertTemplate(buildGeometry(g.id)));
+  btn.dataset.place = `geo:${g.id}`;
+  btn.addEventListener('click', () => placeTemplate(buildGeometry(g.id), `geo:${g.id}`));
   $('#geo-buttons').appendChild(btn);
 }
 // The user's own templates: kept in this browser only; export/import as a file on request.
@@ -898,7 +1002,8 @@ function templateTile(t: UserTemplate): HTMLElement {
   const label = document.createElement('span');
   label.textContent = t.name;
   btn.append(label);
-  btn.addEventListener('click', () => editor.insertTemplate(templateMolecule(t)));
+  btn.dataset.place = `user:${t.name}`;
+  btn.addEventListener('click', () => placeTemplate(templateMolecule(t), `user:${t.name}`));
   const small = (cls: string, text: string, title: string, fn: () => void) => {
     const b = document.createElement('button');
     b.type = 'button';

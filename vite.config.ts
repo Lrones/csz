@@ -1,7 +1,7 @@
 import { defineConfig, type Plugin } from 'vite';
 import { viteSingleFile } from 'vite-plugin-singlefile';
 import pkg from './package.json' with { type: 'json' };
-import { PUBLIC_FILES, serviceWorkerSource, webManifest } from './src/pwa/sw-source';
+import { PUBLIC_FILES, serviceWorkerSource, webManifest } from './src/pwa/sw-source.ts';
 
 /**
  * Content Security Policy for production builds. connect-src allows only the two structure

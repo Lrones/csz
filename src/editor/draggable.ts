@@ -37,13 +37,20 @@ type Rect = { left: number; top: number; right: number; bottom: number };
 /**
  * How a tool window should move when the side bar on `side` opens or closes, given its box
  * and the box of the area it is placed in, before and after: a window at that bar (within
- * `near` px of the area's edge on that side) goes along with the area; any other window
+ * `near` px of the area's edge on that side) goes along with that edge; any other window
  * stays where it was on the screen.
  */
-export function barShift(side: 'left' | 'right', before: Rect, after: Rect, roomBefore: Rect, near = BAR_NEAR): { dx: number; dy: number } {
+export function barShift(
+  side: 'left' | 'right',
+  before: Rect,
+  after: Rect,
+  roomBefore: Rect,
+  roomAfter: Rect,
+  near = BAR_NEAR,
+): { dx: number; dy: number } {
   const atBar = side === 'left' ? before.left - roomBefore.left <= near : roomBefore.right - before.right <= near;
-  if (atBar) return { dx: 0, dy: 0 };
-  return { dx: before.left - after.left, dy: before.top - after.top };
+  const edge = side === 'left' ? roomAfter.left - roomBefore.left : roomAfter.right - roomBefore.right;
+  return { dx: before.left + (atBar ? edge : 0) - after.left, dy: before.top - after.top };
 }
 
 /**
@@ -56,7 +63,7 @@ export function keepWindowsInPlace(side: 'left' | 'right', change: () => void): 
   change();
   for (const { p, r, room: rb } of open) {
     if (!shown(p)) continue;
-    const { dx, dy } = barShift(side, r, p.getBoundingClientRect(), rb);
+    const { dx, dy } = barShift(side, r, p.getBoundingClientRect(), rb, room(p));
     if (dx || dy) shifters.get(p)?.(dx, dy);
   }
 }

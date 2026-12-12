@@ -1888,3 +1888,21 @@ details.menu .menu-form .search-hits button {
   display: flex;
   align-items: center;
 }
+
+/* A new version of the installed app is ready (PWA). */
+.update-bar {
+  position: fixed;
+  z-index: 50;
+  left: 50%;
+  bottom: 16px;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  max-width: calc(100vw - 24px);
+  padding: 8px 12px;
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 6px 24px rgb(0 0 0 / 16%);
+}

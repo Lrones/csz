@@ -31,6 +31,7 @@ import { registerFonts } from './render/fonts';
 import { missingGlyphs, outlineText } from './render/outline';
 import { initStyleDialog } from './style-dialog';
 import { initMassSpectrumPanel } from './ms-panel';
+import { initPwa } from './pwa/register';
 import { deleteTemplate, exportTemplates, importTemplates, loadTemplates, renameTemplate, saveTemplate, templateCategories, templateMolecule, userTemplates, type UserTemplate } from './io/user-templates';
 
 const $ = <T extends HTMLElement>(sel: string) => document.querySelector(sel) as T;
@@ -1113,7 +1114,11 @@ const fileInput = $<HTMLInputElement>('#file-input');
 fileInput.addEventListener('change', async () => {
   const file = fileInput.files?.[0];
   fileInput.value = '';
-  if (!file) return;
+  if (file) await openFile(file);
+});
+
+/** Opens a drawing file (read in this browser only): .csz, CSZ-SVG/PNG, CDXML, CDX or Molfile. */
+async function openFile(file: File): Promise<void> {
   try {
     const lower = file.name.toLowerCase();
     if (lower.endsWith('.cdx')) {
@@ -1161,7 +1166,7 @@ fileInput.addEventListener('change', async () => {
   } catch (err) {
     statusEl.textContent = `Could not open file: ${(err as Error).message}`;
   }
-});
+}
 
 function updateUndoButtons(): void {
   const u = document.querySelector<HTMLButtonElement>('[data-cmd=undo]');
@@ -1387,6 +1392,9 @@ window.addEventListener('keydown', (e) => {
 
 // Start with a small demo so the canvas is not empty.
 editor.setMolecule(ferrocene());
+
+// Installed app: offline copy, "Install app" in the File menu, updates, files opened with CSZ.
+initPwa({ status: (t) => (statusEl.textContent = t), openFile: (f) => void openFile(f) }, $<HTMLButtonElement>('#install-app'));
 
 // Show the build version so beta testers can quote it in feedback.
 const versionTag = document.getElementById('app-version');

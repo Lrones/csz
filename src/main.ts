@@ -285,7 +285,7 @@ const cip = $<HTMLInputElement>('#show-cip');
 cip.addEventListener('change', () => editor.updateSettings({ showCip: cip.checked }));
 // The toolbar (left) and the side bar (right) are shown and hidden with the handle on their
 // inner edge; the state is remembered in this browser.
-function sideHandle(handleSel: string, barSel: string, key: string, name: string, side: 'left' | 'right'): (hidden: boolean) => void {
+function sideHandle(handleSel: string, barSel: string, key: string, name: string, side: 'left' | 'right', overlay?: MediaQueryList): (hidden: boolean, remember?: boolean) => void {
   const handle = $<HTMLButtonElement>(handleSel);
   const bar = $(barSel);
   const set = (hidden: boolean, remember = true) => {
@@ -305,12 +305,20 @@ function sideHandle(handleSel: string, barSel: string, key: string, name: string
   // The drawing stays where it is on the screen when a bar opens or closes, and so do the
   // tool windows, except those lying right at that bar.
   const toggle = (hidden: boolean, remember = true) => keepWindowsInPlace(side, () => editor.keepInPlace(() => set(hidden, remember)));
-  handle.addEventListener('click', () => toggle(!bar.classList.contains('hidden')));
-  set(storage?.getItem(key) === '1', false);
+  // While the bar lies over the canvas (tablets), it starts closed and its state is not remembered.
+  handle.addEventListener('click', () => toggle(!bar.classList.contains('hidden'), !overlay?.matches));
+  set(overlay?.matches ? true : storage?.getItem(key) === '1', false);
   return toggle;
 }
+// Up to tablet width (1024 px) the side bar lies over the canvas like a drawer and starts
+// closed, so the drawing gets the whole screen; a handle opens it.
+const overlayPanel = window.matchMedia('(max-width: 1024px) and (min-width: 761px)');
 sideHandle('#toolbar-handle', '#toolbar', 'csz.toolbarHidden.v1', 'toolbar', 'left');
-const setSidePanelHidden = sideHandle('#panel-handle', '#side-panel', 'csz.sidePanelHidden.v1', 'side bar', 'right');
+const setSidePanelHidden = sideHandle('#panel-handle', '#side-panel', 'csz.sidePanelHidden.v1', 'side bar', 'right', overlayPanel);
+// Drawing on the canvas closes the side bar while it lies over the canvas (not remembered).
+$('#canvas').addEventListener('pointerdown', () => {
+  if (overlayPanel.matches && !$('#side-panel').classList.contains('hidden')) setSidePanelHidden(true, false);
+});
 
 function syncSettingsUi(): void {
   styleUi.fillSelect();
@@ -1367,7 +1375,7 @@ window.addEventListener('keydown', (e) => {
 $('#hotkeys-pane').innerHTML = hotkeysHtml();
 
 function showTab(name: string): void {
-  if (name === 'hotkeys') setSidePanelHidden(false);
+  if (name === 'hotkeys') setSidePanelHidden(false, !overlayPanel.matches);
   document.querySelectorAll<HTMLButtonElement>('[data-tab]').forEach((b) => {
     const on = b.dataset.tab === name;
     b.classList.toggle('active', on);

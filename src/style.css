@@ -1906,3 +1906,90 @@ details.menu .menu-form .search-hits button {
   border-radius: 8px;
   box-shadow: 0 6px 24px rgb(0 0 0 / 16%);
 }
+
+/* ---------------------------------------------------------------- tablets (M4)
+   Up to 1024 px the side bar is a drawer over the canvas (it starts closed); fingers and pens
+   get buttons of at least 40 px. */
+@media (max-width: 1024px) and (min-width: 761px) {
+  main {
+    position: relative;
+  }
+  #side-panel {
+    position: absolute;
+    z-index: 20;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: min(320px, 80vw);
+    box-shadow: -6px 0 24px rgb(0 0 0 / 14%);
+  }
+  .panel-handle {
+    position: absolute;
+    z-index: 21;
+    top: 0;
+    bottom: 0;
+    right: 0;
+  }
+  main:has(#side-panel:not(.hidden)) .panel-handle {
+    right: min(320px, 80vw);
+  }
+}
+
+@media (pointer: coarse) {
+  .toolbar {
+    width: 222px;
+  }
+  .toolbar .grid button,
+  .toolbar .stack button,
+  .toolbar select,
+  .toolbar input[type='text'] {
+    min-height: 40px;
+  }
+  .toolbar .grid button {
+    min-width: 40px;
+  }
+  /* Tool and action buttons: symbol and name on one line, the same on every button. */
+  .toolbar section:first-child .grid button,
+  #action-buttons button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    white-space: nowrap;
+    font-size: 13px;
+  }
+  .topbar button,
+  .topbar summary,
+  .topbar select {
+    min-height: 40px;
+    min-width: 40px;
+  }
+  .topbar summary {
+    display: inline-flex;
+    align-items: center;
+  }
+  .kind-grid button,
+  .context-menu button,
+  .menu-items button,
+  .menu-items summary,
+  .tabs button {
+    min-height: 40px;
+  }
+  .context-menu button {
+    min-width: 40px;
+  }
+  .context-menu input[type='color'] {
+    min-width: 40px;
+    min-height: 36px;
+  }
+  .settings-pop select,
+  .settings-pop input[type='text'],
+  .settings-pop input[type='password'] {
+    min-height: 40px;
+  }
+  .settings-pop input[type='checkbox'],
+  .props input[type='checkbox'] {
+    width: 22px;
+    height: 22px;
+  }
+}

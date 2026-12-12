@@ -5,7 +5,7 @@ import type { BondTool } from './editor/sketch';
 import { arrangeWilkinson, ferrocene, SMILES_EXAMPLES, zeise } from './examples';
 import { buildGeometry, GEOMETRIES, geometryIcon } from './templates';
 import { hotkeysHtml } from './hotkeys';
-import { makeDraggable } from './editor/draggable';
+import { keepWindowsInPlace, makeDraggable } from './editor/draggable';
 import { PeriodicPicker } from './editor/periodic-picker';
 import { FIXED_ELEMENTS, RecentElements } from './editor/recent-elements';
 import { parseCsz, serializeCsz } from './io/csz';
@@ -69,8 +69,7 @@ const editor = new Editor($('#canvas') as unknown as SVGSVGElement, $('#context-
 // Simulated HRMS of the selection (refreshed from onChange, which runs its microtasks after this line).
 const msPanel = initMassSpectrumPanel(editor, $('.canvas-wrap'));
 
-// Structure properties: a movable window, opened from the top bar (open or closed is remembered).
-const PROPS_OPEN_KEY = 'csz.propsOpen.v1';
+// Structure properties: a movable window, opened from the top bar; closed at start.
 const propsPanel = $('#props-panel');
 const propsToggle = $<HTMLButtonElement>('#props-toggle');
 makeDraggable(propsPanel, { window: true });
@@ -78,15 +77,10 @@ function showProps(show: boolean): void {
   propsPanel.hidden = !show;
   propsToggle.classList.toggle('active', show);
   propsToggle.setAttribute('aria-pressed', String(show));
-  try {
-    storage?.setItem(PROPS_OPEN_KEY, show ? '1' : '0');
-  } catch {
-    /* not remembered */
-  }
 }
 propsToggle.addEventListener('click', () => showProps(propsPanel.hidden === true));
 $('#props-close').addEventListener('click', () => showProps(false));
-showProps(storage?.getItem(PROPS_OPEN_KEY) === '1');
+showProps(false);
 // Which properties the Label button writes (ticked in the window; remembered).
 const LABEL_FIELDS_KEY = 'csz.labelFields.v1';
 const labelBoxes = [...propsPanel.querySelectorAll<HTMLInputElement>('[data-label-field]')];
@@ -306,8 +300,9 @@ function sideHandle(handleSel: string, barSel: string, key: string, name: string
     }
     editor.render();
   };
-  // The drawing stays where it is on the screen when a bar opens or closes.
-  const toggle = (hidden: boolean, remember = true) => editor.keepInPlace(() => set(hidden, remember));
+  // The drawing stays where it is on the screen when a bar opens or closes, and so do the
+  // tool windows, except those lying right at that bar.
+  const toggle = (hidden: boolean, remember = true) => keepWindowsInPlace(side, () => editor.keepInPlace(() => set(hidden, remember)));
   handle.addEventListener('click', () => toggle(!bar.classList.contains('hidden')));
   set(storage?.getItem(key) === '1', false);
   return toggle;
@@ -416,7 +411,7 @@ function markToolKinds(): void {
 markArrowKind();
 actionButtons.querySelector('[data-numbers]')!.addEventListener('click', () => editor.addCompoundNumbers());
 // Arrange window (top bar): align, space, mirror and line up a scheme; movable, stays open
-// until closed (open or closed is remembered), like Properties.
+// until closed and is closed at start, like Properties.
 const ALIGN_ICON = (d: string) => `<svg class="tool-icon" viewBox="0 0 16 14" width="16" height="14" aria-hidden="true">${d}</svg>`;
 const alignPop = document.createElement('div');
 alignPop.className = 'align-pop ms-panel arrange-panel';
@@ -449,22 +444,16 @@ alignPop.innerHTML = `
   </div>`;
 $('.canvas-wrap').appendChild(alignPop);
 makeDraggable(alignPop, { window: true });
-const ARRANGE_OPEN_KEY = 'csz.arrangeOpen.v1';
 const arrangeToggle = $<HTMLButtonElement>('#arrange-toggle');
 function showArrange(show: boolean): void {
   alignPop.hidden = !show;
   arrangeToggle.classList.toggle('active', show);
   arrangeToggle.setAttribute('aria-pressed', String(show));
-  try {
-    storage?.setItem(ARRANGE_OPEN_KEY, show ? '1' : '0');
-  } catch {
-    /* not remembered */
-  }
 }
 arrangeToggle.addEventListener('click', () => showArrange(alignPop.hidden === true));
 alignPop.querySelector('.ms-close')!.addEventListener('click', () => showArrange(false));
 alignPop.querySelector('[data-arrange]')!.addEventListener('click', () => editor.arrange());
-showArrange(storage?.getItem(ARRANGE_OPEN_KEY) === '1');
+showArrange(false);
 // Choice of arrow kinds under the two arrow buttons (same look as the Align pop-up).
 const kindPop = document.createElement('div');
 kindPop.className = 'align-pop kind-pop';

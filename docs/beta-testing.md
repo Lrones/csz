@@ -16,7 +16,7 @@ Quick tour:
 - Right-click (long press on tablets) an atom, bond or ring for more options.
 - Paste or type a SMILES, or search PubChem / CAS by name, CAS number or InChI.
 - **MS** shows the simulated high-resolution mass spectrum of the selection.
-- Save as `.csz`; export SVG or PNG (both reopen for editing), PDF, EPS, CDXML or Molfile.
+- Save as `.csz`; export SVG or PNG (both reopen for editing), PDF, EPS, CDXML, CDX (ChemDraw binary) or Molfile.
 
 ## Privacy
 
@@ -27,7 +27,7 @@ blocks every other connection.
 
 ## Known limitations of this beta
 
-- Not yet available: binary CDX (CDXML works), name → structure, installable app (PWA). CDXML files have not been checked in ChemDraw itself yet.
+- Not yet available: name → structure, installable app (PWA). CDXML and CDX files have not been checked in ChemDraw itself yet.
 - The layout is made for PC and tablet; phones only get a basic layout.
 - Files saved with a beta may need to be opened again in a later version if the `.csz` format changes; keep your
   important structures also as Molfile.

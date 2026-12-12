@@ -1,0 +1,244 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE CDXML SYSTEM "http://www.cambridgesoft.com/xml/cdxml.dtd" >
+<CDXML CreationProgram="CSZ M3 test" BondLength="14.4" LineWidth="0.6" BoldWidth="2" BondSpacing="18" MarginWidth="1.6" HashSpacing="2.5" ChainAngle="120" LabelFont="3" LabelSize="10" LabelFace="96" CaptionFont="3" CaptionSize="10" CaptionFace="0" color="0" bgcolor="1">
+  <colortable>
+    <color r="1" g="1" b="1"/>
+    <color r="0" g="0" b="0"/>
+    <color r="0.2" g="0.4" b="0.8"/>
+    <color r="1" g="0.851" b="0.4"/>
+    <color r="0" g="0.5333" b="0"/>
+    <color r="0.8" g="0" b="0"/>
+    <color r="0" g="0.3333" b="0.8"/>
+  </colortable>
+  <fonttable>
+    <font id="3" charset="iso-8859-1" name="Arial"/>
+  </fonttable>
+  <page id="140" BoundingBox="0 0 540 720" HeaderPosition="36" FooterPosition="36" PrintTrimMarks="yes" HeightPages="1" WidthPages="1">
+    <graphic id="1" Z="1" BoundingBox="233.28 172.8 276.48 213.12" GraphicType="Rectangle" RectangleType="RoundEdge Dashed" CornerRadius="4.32" color="4"/>
+    <graphic id="2" Z="2" BoundingBox="227.52 169.92 282.24 216" GraphicType="Oval" OvalType="Bold" Center3D="254.88 192.96 0" MajorAxisEnd3D="282.24 192.96 0" MinorAxisEnd3D="254.88 216 0"/>
+    <curve id="3" Z="3" BoundingBox="242.41 178.56 267.35 207.36" Closed="yes" FillType="Solid" color="5" bgcolor="5" CurvePoints="254.88 178.56 254.88 178.56 254.88 178.56 267.35 185.76 267.35 185.76 267.35 185.76 267.35 200.16 267.35 200.16 267.35 200.16 254.88 207.36 254.88 207.36 254.88 207.36 242.41 200.16 242.41 200.16 242.41 200.16 242.41 185.76 242.41 185.76 242.41 185.76 254.88 178.56 254.88 178.56 254.88 178.56"/>
+    <fragment id="13" Z="11">
+      <n id="4" p="233.28 149.76" Z="4"/>
+      <n id="5" p="245.81 142.56" Z="5" NumHydrogens="0">
+        <t id="6" p="242.81 146.06" LabelJustification="Left" LabelAlignment="Left">
+          <s font="3" size="10" face="96">C</s>
+        </t>
+      </n>
+      <n id="7" p="258.19 149.76" Z="6" NumHydrogens="0">
+        <t id="8" p="255.19 153.26" LabelJustification="Left" LabelAlignment="Left">
+          <s font="3" size="10" face="96">C</s>
+        </t>
+      </n>
+      <n id="9" p="270.72 142.56" Z="7"/>
+      <b id="10" Z="8" B="4" E="5" Order="2" DoublePosition="Left"/>
+      <b id="11" Z="9" B="5" E="7" Order="2" DoublePosition="Right"/>
+      <b id="12" Z="10" B="7" E="9" Order="2" DoublePosition="Center"/>
+    </fragment>
+    <fragment id="23" Z="21">
+      <n id="14" p="103.68 185.76" Z="12"/>
+      <n id="15" p="118.08 185.76" Z="13"/>
+      <n id="16" p="89.28 185.76" Z="14"/>
+      <n id="17" p="103.68 171.36" Z="15"/>
+      <n id="18" p="103.68 200.16" Z="16"/>
+      <b id="19" Z="17" B="14" E="15" Display="WedgeBegin"/>
+      <b id="20" Z="18" B="14" E="16" Display="WedgedHashBegin"/>
+      <b id="21" Z="19" B="14" E="17" Display="Wavy"/>
+      <b id="22" Z="20" B="14" E="18" Display="Bold"/>
+    </fragment>
+    <fragment id="30" Z="27">
+      <n id="24" p="164.16 185.76" Z="22" Element="8" NumHydrogens="0" Charge="-1">
+        <t id="25" p="161.16 189.26" LabelJustification="Left" LabelAlignment="Left">
+          <s font="3" size="10" face="96">O</s>
+          <s font="3" size="10" face="64">-</s>
+        </t>
+      </n>
+      <n id="26" p="176.69 192.96" Z="23"/>
+      <n id="27" p="189.07 185.76" Z="24"/>
+      <b id="28" Z="25" B="24" E="26"/>
+      <b id="29" Z="26" B="26" E="27" Order="2" DoublePosition="Right"/>
+    </fragment>
+    <fragment id="43" Z="40">
+      <n id="31" p="254.88 178.56" Z="28"/>
+      <n id="32" p="267.35 185.76" Z="29"/>
+      <n id="33" p="267.35 200.16" Z="30"/>
+      <n id="34" p="254.88 207.36" Z="31"/>
+      <n id="35" p="242.41 200.16" Z="32"/>
+      <n id="36" p="242.41 185.76" Z="33"/>
+      <b id="37" Z="34" B="31" E="32"/>
+      <b id="38" Z="35" B="32" E="33"/>
+      <b id="39" Z="36" B="33" E="34"/>
+      <b id="40" Z="37" B="34" E="35"/>
+      <b id="41" Z="38" B="35" E="36"/>
+      <b id="42" Z="39" B="36" E="31"/>
+    </fragment>
+    <fragment id="73" Z="48">
+      <n id="44" p="103.68 236.16" Z="41" Element="7" NumHydrogens="0" color="6">
+        <t id="45" p="100.68 239.66" LabelJustification="Left" LabelAlignment="Left">
+          <s font="3" size="10" color="6" face="96">N</s>
+        </t>
+      </n>
+      <n id="46" p="118.08 236.16" Z="42" NodeType="Fragment">
+        <fragment id="52">
+          <n id="47" p="118.08 236.16" Element="8"/>
+          <n id="48" p="132.48 236.16"/>
+          <b id="49" B="47" E="48"/>
+          <n id="50" p="103.68 236.16" NodeType="ExternalConnectionPoint"/>
+          <b id="51" B="50" E="47"/>
+        </fragment>
+        <t id="53" p="115.08 239.66" LabelJustification="Left" LabelAlignment="Left">
+          <s font="3" size="10" face="0">OMe</s>
+        </t>
+      </n>
+      <n id="54" p="89.28 236.16" Z="43" NodeType="Fragment">
+        <fragment id="66">
+          <n id="55" p="89.28 236.16"/>
+          <n id="56" p="98.71 247.04" Element="8"/>
+          <n id="57" p="75.14 238.88" Element="8"/>
+          <n id="58" p="65.71 228"/>
+          <n id="59" p="51.57 230.72"/>
+          <b id="60" B="55" E="56" Order="2"/>
+          <b id="61" B="55" E="57"/>
+          <b id="62" B="57" E="58"/>
+          <b id="63" B="58" E="59"/>
+          <n id="64" p="103.68 236.16" NodeType="ExternalConnectionPoint"/>
+          <b id="65" B="64" E="55"/>
+        </fragment>
+        <t id="67" p="92.28 239.66" LabelJustification="Right" LabelAlignment="Right">
+          <s font="3" size="10" face="0">EtO</s>
+          <s font="3" size="10" face="32">2</s>
+          <s font="3" size="10" face="0">C</s>
+        </t>
+      </n>
+      <n id="68" p="103.68 250.56" Z="44" NumHydrogens="3" Isotope="13">
+        <t id="69" p="100.68 254.06" LabelJustification="Left" LabelAlignment="Left">
+          <s font="3" size="10" face="64">13</s>
+          <s font="3" size="10" face="96">CH</s>
+          <s font="3" size="10" face="32">3</s>
+        </t>
+      </n>
+      <b id="70" Z="45" B="44" E="46"/>
+      <b id="71" Z="46" B="44" E="54"/>
+      <b id="72" Z="47" B="44" E="68"/>
+    </fragment>
+    <fragment id="100" Z="72">
+      <n id="74" p="182.88 243.36" Z="49" Element="26" NumHydrogens="0">
+        <t id="75" p="179.88 246.86" LabelJustification="Left" LabelAlignment="Left">
+          <s font="3" size="10" face="96">Fe</s>
+        </t>
+      </n>
+      <n id="76" p="182.88 217.83" Z="50"/>
+      <n id="77" p="194.53 221.04" Z="51"/>
+      <n id="78" p="190.08 226.25" Z="52"/>
+      <n id="79" p="175.68 226.25" Z="53"/>
+      <n id="80" p="171.23 221.04" Z="54"/>
+      <n id="81" p="190.08 260.47" Z="55"/>
+      <n id="82" p="194.53 265.68" Z="56"/>
+      <n id="83" p="182.88 268.89" Z="57"/>
+      <n id="84" p="171.23 265.68" Z="58"/>
+      <n id="85" p="175.68 260.47" Z="59"/>
+      <n id="86" p="182.88 222.48" NodeType="MultiAttachment" Attachments="76 77 78 79 80"/>
+      <b id="87" Z="60" B="74" E="86"/>
+      <n id="88" p="182.88 264.24" NodeType="MultiAttachment" Attachments="81 82 83 84 85"/>
+      <b id="89" Z="61" B="74" E="88"/>
+      <b id="90" Z="62" B="76" E="77"/>
+      <b id="91" Z="63" B="77" E="78"/>
+      <b id="92" Z="64" B="78" E="79" Display="Bold"/>
+      <b id="93" Z="65" B="79" E="80"/>
+      <b id="94" Z="66" B="80" E="76"/>
+      <b id="95" Z="67" B="81" E="82"/>
+      <b id="96" Z="68" B="82" E="83" Display="Bold"/>
+      <b id="97" Z="69" B="83" E="84" Display="Bold"/>
+      <b id="98" Z="70" B="84" E="85"/>
+      <b id="99" Z="71" B="85" E="81"/>
+    </fragment>
+    <graphic id="101" Z="73" BoundingBox="72 226.08 135.36 259.2" GraphicType="Bracket" BracketType="SquarePair"/>
+    <t id="102" p="136.56 230.48">
+      <s font="3" size="10" face="0">+</s>
+    </t>
+    <t id="103" p="74.88 90.14" LineHeight="12.5">
+      <s font="3" size="10" face="1">1</s>
+    </t>
+    <t id="104" p="146.88 90.14" LineHeight="12.5">
+      <s font="3" size="10" face="1">2</s>
+    </t>
+    <t id="105" p="218.88 90.14" LineHeight="12.5">
+      <s font="3" size="10" face="1">3</s>
+    </t>
+    <t id="106" p="74.88 118.94" LineHeight="12.5">
+      <s font="3" size="10" face="1">4</s>
+    </t>
+    <t id="107" p="146.88 118.94" LineHeight="12.5">
+      <s font="3" size="10" face="1">5</s>
+    </t>
+    <t id="108" p="218.88 118.94" LineHeight="12.5">
+      <s font="3" size="10" face="1">6</s>
+    </t>
+    <t id="109" p="74.88 147.74" LineHeight="12.5">
+      <s font="3" size="10" face="1">7</s>
+    </t>
+    <t id="110" p="146.88 147.74" LineHeight="12.5">
+      <s font="3" size="10" face="1">8</s>
+    </t>
+    <t id="111" p="218.88 147.74" LineHeight="12.5">
+      <s font="3" size="10" face="1">9</s>
+    </t>
+    <t id="112" p="74.88 183.74" LineHeight="12.5">
+      <s font="3" size="10" face="1">10</s>
+    </t>
+    <t id="113" p="146.88 183.74" LineHeight="12.5">
+      <s font="3" size="10" face="1">11</s>
+    </t>
+    <t id="114" p="218.88 183.74" LineHeight="12.5">
+      <s font="3" size="10" face="1">12</s>
+    </t>
+    <t id="115" p="74.88 234.14" LineHeight="12.5">
+      <s font="3" size="10" face="1">13</s>
+    </t>
+    <t id="116" p="146.88 234.14" LineHeight="12.5">
+      <s font="3" size="10" face="1">14</s>
+    </t>
+    <t id="117" p="218.88 234.14" LineHeight="12.5">
+      <s font="3" size="10" face="1">15</s>
+    </t>
+    <t id="118" p="233.28 242.78" LineHeight="12.5">
+      <s font="3" size="10" face="0">yield: 85 %, </s>
+      <s font="3" size="10" face="2">cis</s>
+      <s font="3" size="10" face="0">/</s>
+      <s font="3" size="10" face="2">trans</s>
+      <s font="3" size="10" face="0"> 3:1
+CH</s>
+      <s font="3" size="10" face="32">2</s>
+      <s font="3" size="10" face="0">Cl</s>
+      <s font="3" size="10" face="32">2</s>
+      <s font="3" size="10" face="0">, Δ</s>
+    </t>
+    <arrow id="119" Z="74" BoundingBox="89.28 72 132.48 84.96" ArrowheadHead="Full" FillType="None" ArrowheadType="Solid" HeadSize="1000" ArrowheadCenterSize="875" ArrowheadWidth="250" Head3D="132.48 84.96 0" Tail3D="89.28 84.96 0" Center3D="110.88 96.48 0" MajorAxisEnd3D="135.36 96.48 0" MinorAxisEnd3D="110.88 120.96 0" AngularSize="-123.86"/>
+    <arrow id="121" Z="75" BoundingBox="161.28 84.96 204.48 84.96" ArrowheadHead="HalfLeft" ArrowheadTail="HalfLeft" FillType="None" ArrowheadType="Solid" HeadSize="1000" ArrowheadCenterSize="875" ArrowheadWidth="250" ArrowShaftSpacing="400" Head3D="204.48 84.96 0" Tail3D="161.28 84.96 0"/>
+    <t id="122" p="182.88 77.26" Justification="Center" LineHeight="12.5">
+      <s font="3" size="10" face="0">H</s>
+      <s font="3" size="10" face="32">2</s>
+      <s font="3" size="10" face="0">O</s>
+    </t>
+    <t id="123" p="182.88 99.16" Justification="Center" LineHeight="12.5">
+      <s font="3" size="10" face="0">25 °C</s>
+    </t>
+    <arrow id="125" Z="76" BoundingBox="233.28 84.96 276.48 84.96" ArrowheadHead="Full" FillType="None" ArrowheadType="Hollow" HeadSize="1000" ArrowheadCenterSize="875" ArrowheadWidth="250" ArrowShaftSpacing="336" Head3D="276.48 84.96 0" Tail3D="233.28 84.96 0"/>
+    <arrow id="127" Z="77" BoundingBox="89.28 113.76 132.48 113.76" ArrowheadHead="Full" FillType="None" ArrowheadType="Solid" HeadSize="1000" ArrowheadCenterSize="875" ArrowheadWidth="250" NoGo="Cross" Head3D="132.48 113.76 0" Tail3D="89.28 113.76 0"/>
+    <arrow id="129" Z="78" BoundingBox="161.28 113.76 204.48 113.76" ArrowheadHead="Full" FillType="None" ArrowheadType="Solid" HeadSize="1000" ArrowheadCenterSize="875" ArrowheadWidth="250" NoGo="Hash" Head3D="204.48 113.76 0" Tail3D="161.28 113.76 0"/>
+    <arrow id="131" Z="79" BoundingBox="233.28 113.76 276.48 113.76" ArrowheadHead="Full" FillType="None" ArrowheadType="Solid" HeadSize="1000" ArrowheadCenterSize="875" ArrowheadWidth="250" LineType="Dashed" color="7" Head3D="276.48 113.76 0" Tail3D="233.28 113.76 0"/>
+    <arrow id="133" Z="80" BoundingBox="89.28 142.56 132.48 142.56" ArrowheadHead="Full" ArrowheadTail="Full" FillType="None" ArrowheadType="Solid" HeadSize="1000" ArrowheadCenterSize="875" ArrowheadWidth="250" Head3D="132.48 142.56 0" Tail3D="89.28 142.56 0"/>
+    <curve id="135" Z="81" BoundingBox="161.28 132.48 204.48 152.64" ArrowheadHead="Full" FillType="None" ArrowheadType="Solid" HeadSize="1000" ArrowheadCenterSize="875" ArrowheadWidth="250" CurvePoints="161.28 142.56 161.28 142.56 166.08 139.2 167.04 132.48 175.68 132.48 184.32 132.48 181.44 152.64 190.08 152.64 198.72 152.64 199.68 145.92 204.48 142.56 204.48 142.56"/>
+    <curve id="137" Z="82" BoundingBox="162.69 172.62 178.26 188.01" ArrowheadHead="Full" ArrowheadType="Solid" HeadSize="850" ArrowheadCenterSize="875" ArrowheadWidth="250" CurvePoints="162.69 179.62 162.69 179.62 171.87 172.62 178.26 178.87 171.5 188.01 171.5 188.01"/>
+    <curve id="138" Z="83" BoundingBox="175.67 174.39 187.81 188.43" ArrowheadHead="HalfLeft" ArrowheadType="Solid" HeadSize="850" ArrowheadCenterSize="875" ArrowheadWidth="250" color="8" CurvePoints="182.19 188.43 182.19 188.43 175.67 179.15 182.71 174.39 187.81 183.17 187.81 183.17"/>
+    <scheme id="139">
+      <step id="120" ReactionStepArrows="119"/>
+      <step id="124" ReactionStepArrows="121" ReactionStepObjectsAboveArrow="122" ReactionStepObjectsBelowArrow="123"/>
+      <step id="126" ReactionStepArrows="125"/>
+      <step id="128" ReactionStepArrows="127"/>
+      <step id="130" ReactionStepArrows="129"/>
+      <step id="132" ReactionStepArrows="131"/>
+      <step id="134" ReactionStepArrows="133"/>
+      <step id="136" ReactionStepArrows="135"/>
+    </scheme>
+  </page>
+</CDXML>

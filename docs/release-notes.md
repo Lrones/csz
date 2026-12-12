@@ -4,6 +4,9 @@ Firefox, Safari; PC or tablet). It is one self-contained file, works offline and
 Please read the [notes for testers](https://github.com/Lrones/csz/blob/main/docs/beta-testing.md) for a quick
 tour, known limitations and how to give feedback.
 
+Coming in the next beta:
+- ChemDraw binary CDX: export (File → Export → CDX) and open, with the same content as CDXML
+
 New in beta 5 (milestone M3, formats and export, and many drawing fixes):
 - Export menu: ChemDraw CDXML, PDF and EPS (vector, text as outlines), PNG at 300 or 600 dpi, SVG and MOL; InChI copy
 - CDXML import and export: structures with group labels, η bonds, colours, double bond positions; scheme arrows (straight, arcs, free Bézier curves) with conditions; curved electron arrows; text, compound numbers, brackets, frames, ovals, lines and ring fills

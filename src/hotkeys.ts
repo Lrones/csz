@@ -74,7 +74,7 @@ export const HOTKEYS: HotkeyGroup[] = [
       { keys: ['Shift', 'Click'], action: 'Ring tool: place the other type (saturated ↔ unsaturated) than the one chosen in its pop-up' },
       { keys: ['Metal → ring'], action: 'η bond' },
       { keys: ['Right-click η bond'], action: 'Ring view: flat or perspective (sandwich, front edge bold)' },
-      { keys: ['Shift', 'Wheel'], action: 'Turn where a ring, bond or template goes in 30° steps (on a bond: the ring\'s side); the faint preview shows it' },
+      { keys: ['Shift', 'Wheel'], action: 'Turn where a ring, bond or template goes: 30° steps, finer when zoomed in (15° from 150 %, 5° from 300 %); places where nothing new would be drawn are skipped; on a bond: the ring\'s side. The faint preview shows it' },
       { keys: ['Tab'], action: 'Same as Shift + wheel (Shift+Tab turns back)' },
       { keys: ['Drag'], action: 'Ring tool or template: aim it (towards the pointer, 30° steps), release to place' },
       { keys: ['Template', 'Click'], action: 'A template follows the pointer; click places it (press its button again: next to the drawing)' },
@@ -120,7 +120,7 @@ export const HOTKEYS: HotkeyGroup[] = [
   {
     title: 'View and document',
     items: [
-      { keys: ['Wheel'], action: 'Zoom' },
+      { keys: ['Wheel'], action: 'Zoom (also − / % / + / Fit at the right of the top bar; zoomed in, the pointer reaches less far, so close atoms and bonds are easier to hit)' },
       { keys: ['Alt', 'Drag'], action: 'Pan (also middle mouse button, or two fingers on touch screens)' },
       { keys: ['Pinch'], action: 'Zoom with two fingers' },
       { keys: ['Shift', 'C'], action: 'Clean structure (selection, or everything)' },

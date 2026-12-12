@@ -63,6 +63,10 @@ const editor = new Editor($('#canvas') as unknown as SVGSVGElement, $('#context-
   onArrowKind: () => markArrowKind(),
   onCurveKind: () => markArrowKind(),
   onPlacing: (key) => markPlacing(key),
+  onZoom: (z) => {
+    const el = document.getElementById('zoom-level');
+    if (el) el.textContent = `${Math.round(z * 100)} %`;
+  },
   onAtomTap: (id, x, y) => openAtomBubble(id, x, y),
   onElementUsed: (el, replacesLast) => {
     const before = recent.dynamic().join();
@@ -1505,6 +1509,18 @@ window.addEventListener('keydown', (e) => {
 
 // Start with a small demo so the canvas is not empty.
 editor.setMolecule(ferrocene());
+
+// Zoom control (top bar, right): steps of about 25 %, click on the level for 100 %, Fit.
+const ZOOM_STEPS = [0.25, 0.33, 0.5, 0.67, 0.75, 1, 1.25, 1.5, 2, 2.5, 3, 4, 5, 6, 8];
+function zoomStep(dir: 1 | -1): void {
+  const z = editor.zoom;
+  const next = dir > 0 ? ZOOM_STEPS.find((s) => s > z * 1.01) : [...ZOOM_STEPS].reverse().find((s) => s < z / 1.01);
+  if (next) editor.setZoom(next);
+}
+$('#zoom-in').addEventListener('click', () => zoomStep(1));
+$('#zoom-out').addEventListener('click', () => zoomStep(-1));
+$('#zoom-level').addEventListener('click', () => editor.setZoom(1));
+$('#zoom-fit').addEventListener('click', () => editor.fit());
 
 // Installed app: offline copy, "Install app" in the File menu, updates, files opened with CSZ.
 initPwa({ status: (t) => (statusEl.textContent = t), openFile: (f) => void openFile(f) }, $<HTMLButtonElement>('#install-app'));

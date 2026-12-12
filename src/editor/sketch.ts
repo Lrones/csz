@@ -5,6 +5,11 @@ import { dist, distToSegment, type Atom, type Bond, type BondOrder, type Molecul
 export type BondTool = 'single' | 'double' | 'triple' | 'wedge' | 'hash' | 'wavy' | 'bold' | 'dative' | 'dashed' | 'dotted';
 
 export const SNAP_ATOM = 0.35;
+/** Scale of the pointer's reach (snapping stroke ends and corners onto atoms): below 1 when zoomed in. */
+let snapScale = 1;
+export function setSnapScale(f: number): void {
+  snapScale = f;
+}
 const CLICK_LENGTH = 0.3;
 
 /** Ramer–Douglas–Peucker polyline simplification. */
@@ -323,7 +328,7 @@ export function applyStroke(mol: Molecule, raw: Point[], tool: BondTool = 'singl
     }
     const n = Math.max(3, Math.min(8, pts.length));
     // Fuse onto an existing bond if two consecutive corners land on bonded atoms.
-    const snapped = pts.map((p) => nearestAtom(mol, p, 0.45));
+    const snapped = pts.map((p) => nearestAtom(mol, p, 0.45 * snapScale));
     for (let i = 0; i < snapped.length; i++) {
       const p = snapped[i];
       const q = snapped[(i + 1) % snapped.length];
@@ -337,8 +342,8 @@ export function applyStroke(mol: Molecule, raw: Point[], tool: BondTool = 'singl
     return { kind: 'ring', atoms: atoms.map((a) => a.id) };
   }
 
-  const startAtom = nearestAtom(mol, start);
-  const endAtom = nearestAtom(mol, end, 0.4, startAtom ? new Set([startAtom.id]) : undefined);
+  const startAtom = nearestAtom(mol, start, SNAP_ATOM * snapScale);
+  const endAtom = nearestAtom(mol, end, 0.4 * snapScale, startAtom ? new Set([startAtom.id]) : undefined);
 
   if (c.length === 2) {
     // Haptic: metal <-> inside of a ring.
@@ -683,7 +688,7 @@ export function strokeHit(mol: Molecule, stroke: Point[], exclude: Set<number>):
     arc += dist(stroke[i - 1], stroke[i]);
     if (arc < HIT_START) continue;
     let best: Atom | null = null;
-    let bd = HIT_RADIUS;
+    let bd = HIT_RADIUS * snapScale;
     for (const a of atoms) {
       const d = dist(a, stroke[i]);
       if (d < bd) [bd, best] = [d, a];

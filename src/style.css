@@ -1911,6 +1911,9 @@ details.menu .menu-form .search-hits button {
    Up to 1024 px the side bar is a drawer over the canvas (it starts closed); fingers and pens
    get buttons of at least 40 px. */
 @media (max-width: 1024px) and (min-width: 761px) {
+  .topbar {
+    gap: 8px 10px;
+  }
   main {
     position: relative;
   }
@@ -2022,4 +2025,21 @@ details.menu .menu-form .search-hits button {
 .atom-bubble .bubble-bond {
   grid-column: span 2;
   font-size: 13px;
+}
+
+/* Zoom control at the right end of the top bar. */
+.zoom-ctl {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.zoom-ctl #zoom-level {
+  min-width: 62px;
+  font-variant-numeric: tabular-nums;
+}
+.zoom-ctl .icon-btn {
+  min-width: 30px;
+  font-size: 16px;
+  line-height: 1;
 }

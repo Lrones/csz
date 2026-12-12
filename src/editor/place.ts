@@ -7,26 +7,40 @@ import { addRing, applyBondTool, freeDirection, nearestAtom, type BondTool } fro
  * The same functions make the ghost preview (on a copy of the drawing) and the real change.
  */
 
-/** One step of the attachment angle (30°, the angle grid). */
+/** One step of the attachment angle at normal zoom (30°, the angle grid). */
 export const ATTACH_STEP = Math.PI / 6;
 
-/** How a placement is aimed: `turn` steps of 30° from the automatic choice, or towards a point (drag). */
+/**
+ * Step of the attachment angle at a zoom level (1 = normal): finer when zoomed in, so that
+ * a closer look also allows a finer choice (30°, 15° from 1.5×, 5° from 3×).
+ */
+export function attachStep(zoom: number): number {
+  return zoom >= 3 ? Math.PI / 36 : zoom >= 1.5 ? Math.PI / 12 : ATTACH_STEP;
+}
+
+/**
+ * How a placement is aimed: `angle` (radians) added to the automatic choice, `flip` to put a
+ * fused ring on the other side of its bond, or `towards` a point (drag; 30° grid).
+ */
 export interface Aim {
-  turn?: number;
+  angle?: number;
+  flip?: boolean;
   towards?: Point;
+  /** Grid a drag direction snaps to (default 30°; finer when zoomed in). */
+  grid?: number;
 }
 
 /** What is under the click: an atom, a bond, or nothing. */
 export type PlaceHit = { type: 'atom'; id: number } | { type: 'bond'; id: number } | null;
 
-/** Angle snapped to the 30° grid. */
-export function snapAngle(a: number): number {
-  return Math.round(a / ATTACH_STEP) * ATTACH_STEP;
+/** Angle snapped to a grid (default the 30° grid). */
+export function snapAngle(a: number, grid = ATTACH_STEP): number {
+  return Math.round(a / grid) * grid;
 }
 
-/** Direction from `from` to `to`, snapped to the 30° grid. */
-function aimAngle(from: Point, to: Point): number {
-  return snapAngle(Math.atan2(to.y - from.y, to.x - from.x));
+/** Direction from `from` to `to`, snapped to the grid. */
+function aimAngle(from: Point, to: Point, grid?: number): number {
+  return snapAngle(Math.atan2(to.y - from.y, to.x - from.x), grid);
 }
 
 /** Direction a ring leaves an atom by default: away from its neighbours. */
@@ -38,15 +52,15 @@ function ringDirection(mol: Molecule, v: Atom): number {
 
 /**
  * Places a ring of `n` atoms: on an atom (attached by a vertex), fused onto a bond (on the side
- * away from the substituents; an odd turn or a drag to the other side flips it), or free with its
- * centre at `p` (turned in 30° steps). `unsaturated`: alternating double bonds where possible.
+ * away from the substituents; `flip` or a drag to the other side puts it there), or free with its
+ * centre at `p` (turned by `angle`). `unsaturated`: alternating double bonds where possible.
  */
 export function placeRing(mol: Molecule, n: number, unsaturated: boolean, hit: PlaceHit, p: Point, aim: Aim = {}): Atom[] {
-  const turn = aim.turn ?? 0;
+  const turn = aim.angle ?? 0;
   let atoms: Atom[];
   if (hit?.type === 'atom') {
     const v = mol.atom(hit.id);
-    const ang = aim.towards && dist(aim.towards, v) > 0.3 ? aimAngle(v, aim.towards) : ringDirection(mol, v) + turn * ATTACH_STEP;
+    const ang = aim.towards && dist(aim.towards, v) > 0.3 ? aimAngle(v, aim.towards, aim.grid) : ringDirection(mol, v) + turn;
     atoms = addRing(mol, n, { vertex: v, towards: { x: v.x + Math.cos(ang), y: v.y + Math.sin(ang) } });
   } else if (hit?.type === 'bond') {
     const b = mol.bonds.get(hit.id)!;
@@ -62,11 +76,11 @@ export function placeRing(mol: Molecule, n: number, unsaturated: boolean, hit: P
       const others = [...mol.neighbors(b.a), ...mol.neighbors(b.b)].filter((x) => x.id !== b.a && x.id !== b.b);
       const side = others.reduce((s, o) => s + Math.sign((o.x - m.x) * nx + (o.y - m.y) * ny), 0);
       dir = side > 0 ? -1 : 1;
-      if (Math.abs(turn) % 2 === 1) dir = -dir;
+      if (aim.flip) dir = -dir;
     }
     atoms = addRing(mol, n, { edge: [pa, pb], towards: { x: m.x + nx * dir, y: m.y + ny * dir } });
   } else {
-    const rotate = aim.towards && dist(aim.towards, p) > 0.3 ? aimAngle(p, aim.towards) + Math.PI / 2 : turn * ATTACH_STEP;
+    const rotate = aim.towards && dist(aim.towards, p) > 0.3 ? aimAngle(p, aim.towards, aim.grid) + Math.PI / 2 : turn;
     atoms = addRing(mol, n, { center: p, rotate });
   }
   if (unsaturated) {
@@ -80,20 +94,20 @@ export function placeRing(mol: Molecule, n: number, unsaturated: boolean, hit: P
 }
 
 /**
- * Adds a bond: from an atom in its best free direction (turned in 30° steps, or towards a drag),
+ * Adds a bond: from an atom in its best free direction (turned by `angle`, or towards a drag),
  * or a new bond at an empty spot (−30° by default). Returns the atoms of the new bond.
  */
 export function placeBond(mol: Molecule, hitAtom: number | null, p: Point, tool: BondTool, aim: Aim = {}): [Atom, Atom] {
-  const turn = aim.turn ?? 0;
+  const turn = aim.angle ?? 0;
   if (hitAtom !== null) {
     const a = mol.atom(hitAtom);
-    const ang = aim.towards && dist(aim.towards, a) > 0.3 ? aimAngle(a, aim.towards) : freeDirection(mol, a) + turn * ATTACH_STEP;
+    const ang = aim.towards && dist(aim.towards, a) > 0.3 ? aimAngle(a, aim.towards, aim.grid) : freeDirection(mol, a) + turn;
     const q = { x: a.x + Math.cos(ang), y: a.y + Math.sin(ang) };
     const target = nearestAtom(mol, q, 0.3, new Set([a.id])) ?? mol.addAtom('C', q.x, q.y);
     applyBondTool(mol.addBond(a.id, target.id), tool);
     return [a, target];
   }
-  const ang = aim.towards && dist(aim.towards, p) > 0.3 ? aimAngle(p, aim.towards) : -Math.PI / 6 + turn * ATTACH_STEP;
+  const ang = aim.towards && dist(aim.towards, p) > 0.3 ? aimAngle(p, aim.towards, aim.grid) : -Math.PI / 6 + turn;
   const a = mol.addAtom('C', p.x, p.y);
   const b = mol.addAtom('C', p.x + Math.cos(ang), p.y + Math.sin(ang));
   applyBondTool(mol.addBond(a.id, b.id), tool);
@@ -101,7 +115,7 @@ export function placeBond(mol: Molecule, hitAtom: number | null, p: Point, tool:
 }
 
 /**
- * Places a template (a copy of `part`) with its centre at `p`, turned in 30° steps or by the
+ * Places a template (a copy of `part`) with its centre at `p`, turned by `angle` or by the
  * direction of a drag. Atoms turn; brackets, texts, arrows and shapes move with their centre.
  * Returns the ids of the new atoms.
  */
@@ -111,7 +125,7 @@ export function placePart(mol: Molecule, part: Molecule, p: Point, aim: Aim = {}
   const xs = atoms.map((a) => a.x);
   const ys = atoms.map((a) => a.y);
   const c = { x: (Math.min(...xs) + Math.max(...xs)) / 2, y: (Math.min(...ys) + Math.max(...ys)) / 2 };
-  const ang = aim.towards && dist(aim.towards, p) > 0.3 ? aimAngle(p, aim.towards) : (aim.turn ?? 0) * ATTACH_STEP;
+  const ang = aim.towards && dist(aim.towards, p) > 0.3 ? aimAngle(p, aim.towards, aim.grid) : aim.angle ?? 0;
   const copy = part.clone();
   if (ang) {
     const [cos, sin] = [Math.cos(ang), Math.sin(ang)];

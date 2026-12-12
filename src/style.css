@@ -158,10 +158,9 @@ h3 {
   display: block;
   background: #fff;
   touch-action: none;
-  /* Own crosshair, black with a white edge: the system crosshair on Windows is an inverting
-     cursor, which can stay white (after the drawing is redrawn under it, and over a white
-     page then looks wrong or vanishes). This one looks the same on every background. */
-  cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Cpath d='M12 2v7M12 15v7M2 12h7M15 12h7' stroke='%23fff' stroke-width='3' stroke-linecap='round'/%3E%3Cpath d='M12 2.5v6.5M12 15v6.5M2.5 12h6.5M15 12h6.5' stroke='%23000' stroke-width='1.2'/%3E%3Ccircle cx='12' cy='12' r='1' fill='%23000' stroke='%23fff' stroke-width='0.8'/%3E%3C/svg%3E") 12 12, crosshair;
+  /* Own crosshair, plain dark: the system crosshair on Windows is an inverting cursor, which
+     can stay white after the drawing is redrawn under it. */
+  cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Cpath d='M12.5 3v7M12.5 15v7M3 12.5h7M15 12.5h7' stroke='%231d2230' stroke-width='1'/%3E%3C/svg%3E") 12 12, crosshair;
   user-select: none;
   -webkit-user-select: none;
 }

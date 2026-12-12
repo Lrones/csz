@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { clampShift } from '../src/editor/draggable';
+import { clampShift, barShift } from '../src/editor/draggable';
 
 describe('clampShift (movable panels stay inside the window)', () => {
   it('leaves a panel alone that lies inside', () => {
@@ -31,5 +31,20 @@ describe('freePlace', () => {
     const moved = { left: r.left + dx, top: r.top + dy, right: r.right + dx, bottom: r.bottom + dy };
     expect(moved.left >= open.right || moved.top >= open.bottom).toBe(true);
     expect(freePlace({ left: 400, top: 20, right: 500, bottom: 80 }, [open], 1200, 800)).toEqual({ dx: 0, dy: 0 });
+  });
+});
+
+describe('barShift', () => {
+  const room = { left: 100, top: 50, right: 900, bottom: 700 };
+  const box = (left: number, top: number) => ({ left, top, right: left + 200, bottom: top + 150 });
+  it('lets a window at the left bar move with the drawing area', () => {
+    expect(barShift('left', box(110, 60), box(260, 60), room)).toEqual({ dx: 0, dy: 0 });
+  });
+  it('keeps a window away from the bar in place on the screen', () => {
+    expect(barShift('left', box(400, 60), box(550, 60), room)).toEqual({ dx: -150, dy: 0 });
+  });
+  it('treats the right bar by the right edge', () => {
+    expect(barShift('right', box(690, 60), box(690, 60), room)).toEqual({ dx: 0, dy: 0 });
+    expect(barShift('right', box(110, 60), box(260, 60), room)).toEqual({ dx: -150, dy: 0 });
   });
 });

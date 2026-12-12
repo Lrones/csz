@@ -26,6 +26,40 @@ const WINDOW_Z = 12;
 /** Open tool windows, bottom to top. */
 const stack: HTMLElement[] = [];
 const windows = new Set<HTMLElement>();
+/** Moves a tool window by (dx, dy) and keeps it inside the app window. */
+const shifters = new Map<HTMLElement, (dx: number, dy: number) => void>();
+
+/** Distance (px) from the edge of the drawing area within which a window counts as lying at a side bar. */
+export const BAR_NEAR = 24;
+
+type Rect = { left: number; top: number; right: number; bottom: number };
+
+/**
+ * How a tool window should move when the side bar on `side` opens or closes, given its box
+ * and the box of the area it is placed in, before and after: a window at that bar (within
+ * `near` px of the area's edge on that side) goes along with the area; any other window
+ * stays where it was on the screen.
+ */
+export function barShift(side: 'left' | 'right', before: Rect, after: Rect, roomBefore: Rect, near = BAR_NEAR): { dx: number; dy: number } {
+  const atBar = side === 'left' ? before.left - roomBefore.left <= near : roomBefore.right - before.right <= near;
+  if (atBar) return { dx: 0, dy: 0 };
+  return { dx: before.left - after.left, dy: before.top - after.top };
+}
+
+/**
+ * Runs `change` (which opens or closes the side bar on `side`, shifting the drawing area) so
+ * that only the open tool windows lying at that bar move with it; the others stay in place.
+ */
+export function keepWindowsInPlace(side: 'left' | 'right', change: () => void): void {
+  const room = (p: HTMLElement) => ((p.offsetParent as HTMLElement | null) ?? document.documentElement).getBoundingClientRect();
+  const open = [...windows].filter(shown).map((p) => ({ p, r: p.getBoundingClientRect(), room: room(p) }));
+  change();
+  for (const { p, r, room: rb } of open) {
+    if (!shown(p)) continue;
+    const { dx, dy } = barShift(side, r, p.getBoundingClientRect(), rb);
+    if (dx || dy) shifters.get(p)?.(dx, dy);
+  }
+}
 
 /** Puts a tool window on top of the others. */
 export function bringToFront(panel: HTMLElement): void {
@@ -151,6 +185,11 @@ export function makeDraggable(panel: HTMLElement, options: DraggableOptions = {}
   };
   if (options.window) {
     windows.add(panel);
+    shifters.set(panel, (dx, dy) => {
+      offset = { x: offset.x + dx, y: offset.y + dy };
+      apply();
+      clamp();
+    });
     if (shown(panel)) bringToFront(panel);
     // The window used last lies on top (also a click into it, not only a drag).
     panel.addEventListener('pointerdown', () => bringToFront(panel), true);

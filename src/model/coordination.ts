@@ -184,7 +184,12 @@ export function metallacyclopropanesToEta2(mol: Molecule): void {
  * closed η ring (Cp, η6-arene) keep their layout. Returns the metals that were laid out, so
  * that their parts are not turned afterwards (their bonds already lie on the grid).
  */
-export function layoutCoordinationCentres(mol: Molecule, only?: ReadonlySet<number>): Set<number> {
+/**
+ * `keepDrawn`: Clean of a drawing: a centre drawn square planar (plain bonds about 90° apart)
+ * stays square planar for any metal. Not for structures from SMILES, whose first layout says
+ * nothing about the geometry.
+ */
+export function layoutCoordinationCentres(mol: Molecule, only?: ReadonlySet<number>, keepDrawn = false): Set<number> {
   const done = new Set<number>();
   /** Atoms whose place is fixed by a centre laid out before (bridging ligands, the next metal). */
   const pinned = new Set<number>();
@@ -192,13 +197,21 @@ export function layoutCoordinationCentres(mol: Molecule, only?: ReadonlySet<numb
     .filter((a) => isCentre(a.el) && (!only || only.has(a.id)))
     .sort((p, q) => arms(mol, q.id).length - arms(mol, p.id).length || p.id - q.id);
   for (const metal of metals) {
-    if (layoutCentre(mol, metal.id, pinned)) {
+    if (layoutCentre(mol, metal.id, pinned, keepDrawn)) {
       done.add(metal.id);
       pinned.add(metal.id);
       for (const arm of arms(mol, metal.id)) for (const id of arm.atoms) pinned.add(id);
     }
   }
   return done;
+}
+
+/** Four plain (not wedged) metal–ligand bonds whose directions are about 90° apart. */
+function drawnSquarePlanar(mol: Molecule, list: Arm[], current: number[]): boolean {
+  if (list.some((arm) => arm.bond === undefined || mol.bonds.get(arm.bond)!.stereo !== 'none')) return false;
+  const a = [...current].sort((p, q) => p - q);
+  const gaps = a.map((x, i) => (i + 1 < a.length ? a[i + 1] - x : a[0] + 2 * Math.PI - x));
+  return gaps.every((g) => Math.abs(g - Math.PI / 2) < (25 * Math.PI) / 180);
 }
 
 /** Cost of a layout in which equal ligands are not mirror images of each other (≈ 50° turn of one ligand). */
@@ -231,7 +244,7 @@ function arms(mol: Molecule, metal: number): Arm[] {
   return out;
 }
 
-function layoutCentre(mol: Molecule, metalId: number, pinned: Set<number>): boolean {
+function layoutCentre(mol: Molecule, metalId: number, pinned: Set<number>, keepDrawn = false): boolean {
   const metal = mol.atom(metalId);
   const list = arms(mol, metalId);
   // A single ligand (organolithium, a placeholder) has nothing to arrange; the rest of the
@@ -239,7 +252,7 @@ function layoutCentre(mol: Molecule, metalId: number, pinned: Set<number>): bool
   if (list.length < 2) return false;
   // Closed η rings (sandwich, half-sandwich) have their own perspective layout.
   for (const arm of list) if (arm.haptic !== undefined && arm.atoms.length > 2 && isClosedRing(mol, arm.atoms)) return false;
-  const vs = variants(metal.el, list.length);
+  let vs = variants(metal.el, list.length);
   if (!vs.length) return false;
 
   // Ligands sharing atoms belong to one chelate (or bridge to another centre).
@@ -259,6 +272,10 @@ function layoutCentre(mol: Molecule, metalId: number, pinned: Set<number>): bool
     return Math.atan2(c.y - metal.y, c.x - metal.x);
   });
   const isPinned = list.map((arm) => arm.atoms.every((id) => pinned.has(id)));
+  // Four ligands drawn flat as a cross (plain bonds, about 90° apart, e.g. the square-planar
+  // template or a hand-drawn Pt complex) stay square planar: Clean does not make them
+  // tetrahedral, whatever the metal (Leon 2026-12-12).
+  if (keepDrawn && list.length === 4 && !inChelate.some(Boolean) && drawnSquarePlanar(mol, list, current)) vs = vs.map((v) => (v.sites.every((x) => x.stereo === 'none') && v.penalty ? { ...v, penalty: 0 } : { ...v, penalty: (v.penalty ?? 0) + 40 }));
   // Equal ligands (same donor and fragment) should sit symmetrically: there must be a mirror
   // line through the metal that maps every ligand onto an equal one. A small cost only, so a
   // drawn isomer (cis/trans) is never changed for it.

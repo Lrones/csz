@@ -253,7 +253,7 @@ export async function cleanStructure(mol: Molecule, ids?: Iterable<number>): Pro
     // Selected coordination centres (hand-drawn complexes too, and the placeholder M) are first
     // set on their template, with the longer M–L bonds (Leon 2026-12-08); then they stay put.
     const centres = new Set(part.filter((id) => sel.has(id) && isCentre(mol.atom(id).el)));
-    if (centres.size && !haptics.length) layoutCoordinationCentres(mol, centres);
+    if (centres.size && !haptics.length) layoutCoordinationCentres(mol, centres, true);
     const pinned = new Set<number>();
     for (const id of part) {
       const nb = mol.neighbors(id).map((a) => a.id);

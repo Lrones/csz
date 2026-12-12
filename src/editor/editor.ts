@@ -3231,7 +3231,21 @@ export class Editor {
     this.attachFlip = false;
     this.ghost = null;
     if (had && this.overlayLayer) this.renderOverlay();
-    if (was) this.cb?.onPlacing?.(null);
+    if (was) {
+      this.cb?.onPlacing?.(null);
+      this.refreshCursor();
+    }
+  }
+
+  /**
+   * Makes the browser set the mouse pointer again. On Windows the crosshair is an inverting
+   * cursor that can stay white after the template ghost under it disappears (Esc); a short
+   * change of the cursor type forces a fresh one.
+   */
+  private refreshCursor(): void {
+    if (!this.svg) return;
+    this.svg.style.cursor = 'default';
+    requestAnimationFrame(() => requestAnimationFrame(() => (this.svg.style.cursor = '')));
   }
 
   /**

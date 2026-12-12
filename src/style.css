@@ -1888,3 +1888,158 @@ details.menu .menu-form .search-hits button {
   display: flex;
   align-items: center;
 }
+
+/* A new version of the installed app is ready (PWA). */
+.update-bar {
+  position: fixed;
+  z-index: 50;
+  left: 50%;
+  bottom: 16px;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  max-width: calc(100vw - 24px);
+  padding: 8px 12px;
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 6px 24px rgb(0 0 0 / 16%);
+}
+
+/* ---------------------------------------------------------------- tablets (M4)
+   Up to 1024 px the side bar is a drawer over the canvas (it starts closed); fingers and pens
+   get buttons of at least 40 px. */
+@media (max-width: 1024px) and (min-width: 761px) {
+  .topbar {
+    gap: 8px 10px;
+  }
+  main {
+    position: relative;
+  }
+  #side-panel {
+    position: absolute;
+    z-index: 20;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: min(320px, 80vw);
+    box-shadow: -6px 0 24px rgb(0 0 0 / 14%);
+  }
+  .panel-handle {
+    position: absolute;
+    z-index: 21;
+    top: 0;
+    bottom: 0;
+    right: 0;
+  }
+  main:has(#side-panel:not(.hidden)) .panel-handle {
+    right: min(320px, 80vw);
+  }
+}
+
+@media (pointer: coarse) {
+  .toolbar {
+    width: 222px;
+  }
+  .toolbar .grid button,
+  .toolbar .geo-grid button,
+  .toolbar #geo-buttons button,
+  .toolbar .stack button,
+  .toolbar form button,
+  .toolbar .tpl-file button,
+  .toolbar select,
+  .toolbar input[type='text'] {
+    min-height: 40px;
+  }
+  .toolbar .grid button {
+    min-width: 40px;
+  }
+  /* Tool and action buttons: symbol and name on one line, the same on every button. */
+  .toolbar section:first-child .grid button,
+  #action-buttons button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    white-space: nowrap;
+    font-size: 13px;
+  }
+  .topbar button,
+  .topbar summary,
+  .topbar select {
+    min-height: 40px;
+    min-width: 40px;
+  }
+  .topbar summary {
+    display: inline-flex;
+    align-items: center;
+  }
+  .kind-grid button,
+  .context-menu button,
+  .menu-items button,
+  .menu-items summary,
+  .tabs button {
+    min-height: 40px;
+  }
+  .context-menu button {
+    min-width: 40px;
+  }
+  .context-menu input[type='color'] {
+    min-width: 40px;
+    min-height: 36px;
+  }
+  .settings-pop select,
+  .settings-pop input[type='text'],
+  .settings-pop input[type='password'] {
+    min-height: 40px;
+  }
+  .settings-pop input[type='checkbox'],
+  .props input[type='checkbox'] {
+    width: 22px;
+    height: 22px;
+  }
+}
+
+/* Tap on an atom (finger or pen): elements to choose, the periodic table, or a new bond. */
+.atom-bubble {
+  position: absolute;
+  z-index: 25;
+  display: grid;
+  grid-template-columns: repeat(5, 44px);
+  gap: 4px;
+  padding: 6px;
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: 0 6px 24px rgb(0 0 0 / 16%);
+}
+.atom-bubble[hidden] {
+  display: none;
+}
+.atom-bubble button {
+  min-height: 44px;
+  padding: 0;
+  font-size: 16px;
+}
+.atom-bubble .bubble-bond {
+  grid-column: span 2;
+  font-size: 13px;
+}
+
+/* Zoom control at the right end of the top bar. */
+.zoom-ctl {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.zoom-ctl #zoom-level {
+  min-width: 62px;
+  font-variant-numeric: tabular-nums;
+}
+.zoom-ctl .icon-btn {
+  min-width: 30px;
+  font-size: 16px;
+  line-height: 1;
+}

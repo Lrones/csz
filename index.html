@@ -33,6 +33,7 @@
               <button data-cmd="copy-inchi" role="menuitem" title="Copy the standard InChI and InChIKey of the drawing (or the selection) to the clipboard">InChI <span class="menu-note">copy</span></button>
             </div>
           </details>
+          <button id="install-app" role="menuitem" hidden title="Install CSZ as an app on this device: own window, works without internet. Your drawings stay on this device.">Install app… <span class="menu-note">offline</span></button>
           <button data-cmd="email" role="menuitem" title="Send the drawing by email from your own mail app: as SVG with embedded CSZ data (opens again in CSZ). Nothing is sent until you send the email yourself.">Email… <span class="menu-note">✉</span></button>
           <hr />
           <div class="menu-form">
@@ -86,6 +87,11 @@
             <label title="Aromatic rings (benzene, pyridine...) with a circle instead of alternating double bonds"><input type="checkbox" id="aromatic-circles" /> Aromatic circles</label>
             <label title="CIP descriptors at stereocentres and stereogenic double bonds"><input type="checkbox" id="show-cip" /> R/S, E/Z</label>
           </span>
+          <span class="set-label">Drawing</span>
+          <span class="set-ctl set-checks">
+            <label title="Show faintly where a ring, template or bond goes before you click (mouse)"><input type="checkbox" id="ghost-preview" checked /> Preview before placing</label>
+            <label title="Once a pen is used on a tablet, the pen draws and one finger moves the drawing (two fingers zoom). Off: fingers draw too."><input type="checkbox" id="pen-fingers-pan" checked /> Pen draws, fingers move</label>
+          </span>
           <span class="set-label" title="CAS Common Chemistry API token for the online structure search (File menu)">CAS token</span>
           <span class="set-ctl set-token">
             <form id="cas-token-form">
@@ -105,6 +111,12 @@
         <button data-cmd="cut" class="icon-btn" title="Cut (Ctrl+X)" aria-label="Cut"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M7.8 16.2 18 4M16.2 16.2 6 4"/></svg></button>
         <button data-cmd="copy" class="icon-btn" title="Copy selection, or everything (Ctrl+C)" aria-label="Copy"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/></svg></button>
         <button data-cmd="paste" class="icon-btn" title="Paste (Ctrl+V; at the mouse pointer)" aria-label="Paste" disabled><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V3h6v1M9 10h6M9 14h6"/></svg></button>
+      </div>
+      <div class="zoom-ctl" role="group" aria-label="Zoom">
+        <button type="button" id="zoom-out" class="icon-btn" title="Zoom out (mouse wheel)" aria-label="Zoom out">−</button>
+        <button type="button" id="zoom-level" title="Zoom level · click: back to 100 %" aria-label="Zoom level, click for 100 %">100 %</button>
+        <button type="button" id="zoom-in" class="icon-btn" title="Zoom in (mouse wheel). Zoomed in, the pointer reaches less far and Shift + wheel turns in finer steps." aria-label="Zoom in">+</button>
+        <button type="button" id="zoom-fit" title="Fit the whole drawing into the view" aria-label="Fit to view">Fit</button>
       </div>
       <div class="group narrow-only" id="narrow-toggles">
         <button data-drawer="tools" title="Show or hide the tools">Tools</button>
@@ -248,7 +260,8 @@
             <li><b>Straight drag</b>: about 1 bond long = one bond, about 2 = straight line (180°), 3 or more = zigzag chain of that length. The badge shows how many atoms you will add. <b>Sketch</b> a zigzag = chain (120°), a closed shape = ring.</li>
             <li>Sketch over a bond = higher order; a small circle inside a ring = aromatic.</li>
             <li>Line from a metal into a ring = η bond (e.g. ferrocene). Right-click the η bond to show the ring flat or in perspective.</li>
-            <li><b>Click</b> atom = new bond, click bond = cycle order.</li>
+            <li><b>Click</b> atom = new bond, click bond = cycle order. A faint preview shows where a ring, bond or template goes; <kbd>Shift</kbd>+wheel or <kbd>Tab</kbd> turns it, dragging aims it.</li>
+            <li><b>Tablet</b>: tap an atom to choose its element, long press = right-click, the pen draws (a resting hand is ignored), two fingers move and zoom.</li>
             <li><b>Hover + key</b> sets the element: N, O, S… Two quick keys for two letters: C l = Cl, B r = Br, F e = Fe, P t = Pt.</li>
             <li>Hover atom: <kbd>+</kbd>/<kbd>-</kbd> charge. Hover bond: <kbd>1</kbd>–<kbd>3</kbd> order, <kbd>W</kbd> wedge, <kbd>H</kbd> hash, <kbd>Y</kbd> wavy, <kbd>B</kbd> bold, <kbd>D</kbd> dative (again = flip), <kbd>-</kbd> dashed, <kbd>.</kbd> dotted.</li>
             <li><b>Schemes</b>: pick an arrow under Scheme and drag (or click) to draw it. Double-click an arrow to choose its kind and write the conditions above and below; drag its ends to change it.</li>

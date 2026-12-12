@@ -64,20 +64,20 @@ import { applyArrowStyle, arrowPanelHtml, bindArrowPanel, styleOf, type ArrowSty
 import { alignObjects, distributeObjects, mirrorObjects, type AlignMode, type ObjectSelection } from './align';
 import { bendThrough, bezierAt, curveGeometry, curveIconSvg, curvePartAt, curveSvg } from '../render/curves';
 import { makeDraggable } from './draggable';
+import { attachStep, placeBond, placePart, placeRing, type Aim, type PlaceHit } from './place';
 import { eraseAlong, eraseAt, removeBondTidy } from './erase';
 import { ElementKeys } from './keys';
 import {
-  addRing,
   applyBondTool,
   cycleDoubleBondPosition,
   applyStroke,
   freezeChain,
   type FrozenChain,
   combineDativeWedge,
-  freeDirection,
   nearestAtom,
   nearestBond,
   setDrawingGeometry,
+  setSnapScale,
   type BondTool,
 } from './sketch';
 
@@ -110,6 +110,8 @@ type Hover =
 /** A pointer gesture in progress. */
 type Gesture =
   | { mode: 'stroke'; points: Point[]; times: number[]; frozen?: FrozenChain }
+  /** A ring or template is placed: the press shows it, a drag aims it, the release sets it. */
+  | { mode: 'place'; start: Point; hit: PlaceHit; aim: Aim; shift: boolean }
   | { mode: 'erase'; last: Point; changed: boolean }
   | { mode: 'drag'; atoms: number[]; brackets?: number[]; texts?: number[]; arrows?: number[]; shapes?: number[]; curves?: number[]; editText?: number; editArrow?: number; start: Point; last: Point; moved: boolean; origin?: Point }
   | { mode: 'bracket'; start: Point; end: Point }
@@ -180,6 +182,12 @@ export interface EditorCallbacks {
   onClipboard?: () => void;
   /** An element was placed by the user; `replacesLast` = two-key upgrade of the previous one. */
   onElementUsed?: (el: string, replacesLast: boolean) => void;
+  /** The zoom level changed (1 = default size), for the zoom control. */
+  onZoom?: (zoom: number) => void;
+  /** A template started or stopped being placed (key of the template, or null). */
+  onPlacing?: (key: string | null) => void;
+  /** A finger or pen tapped an atom with the draw tool (no hover + key there): offer the elements. */
+  onAtomTap?: (id: number, clientX: number, clientY: number) => void;
   /** The kind of new arrows changed (picked in an arrow's menu). */
   onArrowKind?: (kind: ArrowKind) => void;
   /** The kind of new curved arrows changed (picked in a curved arrow's menu). */
@@ -214,7 +222,15 @@ const ROTATE_STEP = 15;
 
 export class Editor {
   mol = new Molecule();
-  tool: Tool = 'draw';
+  /** Current tool; changing it ends placing a template and resets the attachment angle. */
+  get tool(): Tool {
+    return this.toolValue;
+  }
+  set tool(t: Tool) {
+    this.toolValue = t;
+    this.resetPlacing();
+  }
+  private toolValue: Tool = 'draw';
   bondTool: BondTool = 'single';
   /** The fill colour chosen last, used when a ring fill is switched on. */
   private lastRingFill?: string;
@@ -239,7 +255,35 @@ export class Editor {
   shapeKind: ShapeKind = 'rect';
   /** Corner radius of new rectangles: the last one set with a radius handle or menu (model units). */
   rectRadius = 0;
-  template: Template = { kind: 'bond' };
+  /** What a click with the draw tool adds; changing it ends placing a template. */
+  get template(): Template {
+    return this.templateValue;
+  }
+  set template(t: Template) {
+    this.templateValue = t;
+    this.resetPlacing();
+  }
+  private templateValue: Template = { kind: 'bond' };
+  /** A template being placed with the draw tool (it follows the pointer as a ghost); null: none. */
+  private placing: { part: Molecule; key: string } | null = null;
+  /** Attachment angle (radians) added to the automatic choice, and a fused ring on the other side of its bond (Shift + wheel, Tab); reset when the pointer moves to another atom or bond. */
+  private attachAngle = 0;
+  private attachFlip = false;
+  private attachKey = '';
+  /** The wheel turned the angle while Shift was held: a click then is a plain click (not the other ring type). */
+  private shiftTurned = false;
+  /** Faint preview of what a click would add: a copy of the drawing and its new atoms and bonds. */
+  private ghost: { mol: Molecule; firstNew: number } | null = null;
+  /** Ghost preview on/off (Settings). */
+  ghostPreview = true;
+  /** After a pen was used, fingers only move and zoom the drawing (the pen draws). */
+  penFingersPan = true;
+  private penDown = false;
+  private penUsed = false;
+  /** Touches ignored as a resting hand (while the pen is down, or a large contact area). */
+  private ignoredPointers = new Set<number>();
+  /** Wheel distance collected towards the next 30° step (trackpads send many small steps). */
+  private wheelTurn = 0;
   settings: ViewSettings = {
     style: 'acs',
     colors: 'jmol',
@@ -325,6 +369,10 @@ export class Editor {
     svg.addEventListener('pointerleave', () => {
       this.pointer = null;
       this.setHover(null);
+      this.updateGhost();
+    });
+    window.addEventListener('keyup', (e) => {
+      if (e.key === 'Shift') this.shiftTurned = false;
     });
     svg.addEventListener('wheel', (e) => this.onWheel(e), { passive: false });
     svg.addEventListener('contextmenu', (e) => this.onContextMenu(e));
@@ -634,6 +682,31 @@ export class Editor {
     return (PX_PER_BOND * this.style.bondLength) / 14.4;
   }
 
+  /** Zoom level: 1 = the default size of a bond on screen. */
+  get zoom(): number {
+    return this.view.s / this.pxPerBond();
+  }
+
+  /**
+   * Pointer reach in drawing units shrinks when zoomed in: hitting, snapping onto atoms and
+   * bonds keep about the same distance on the screen, so close objects can be told apart.
+   */
+  private fine(): number {
+    return Math.max(0.2, Math.min(1, 1 / this.zoom));
+  }
+
+  /** Sets the zoom level (1 = default), keeping the middle of the view where it is. */
+  setZoom(z: number): void {
+    const rect = this.svg.getBoundingClientRect();
+    const w = rect.width || 800;
+    const h = rect.height || 600;
+    const s = Math.max(8, Math.min(400, z * this.pxPerBond()));
+    const cx = this.view.ox + w / 2 / this.view.s;
+    const cy = this.view.oy + h / 2 / this.view.s;
+    this.view = { s, ox: cx - w / 2 / s, oy: cy - h / 2 / s };
+    this.render();
+  }
+
   fit(): void {
     const rect = this.svg.getBoundingClientRect();
     const w = rect.width || 800;
@@ -691,6 +764,8 @@ export class Editor {
     }
     this.viewBl = bl;
     const { ox, oy, s } = this.view;
+    setSnapScale(this.fine());
+    this.cb.onZoom?.(this.zoom);
     this.svg.setAttribute('viewBox', `${ox * bl} ${oy * bl} ${((rect.width || 800) / s) * bl} ${((rect.height || 600) / s) * bl}`);
     this.bodyLayer.innerHTML = renderBody(this.mol, {
       style: this.style,
@@ -890,6 +965,7 @@ export class Editor {
         over += `<line x1="${p.x * bl}" y1="${p.y * bl}" x2="${q.x * bl}" y2="${q.y * bl}" stroke="#1d4ed8" stroke-opacity="0.9" stroke-width="${lw * 1.5}" stroke-linecap="round"/>`;
       }
     }
+    over += this.ghostSvg();
     this.overlayLayer.innerHTML = over;
   }
 
@@ -998,6 +1074,8 @@ export class Editor {
   }
 
   private hitTest(p: Point): Hover {
+    // Reach shrinks when zoomed in (about the same distance on the screen).
+    const k = this.fine();
     // Partial charges first: small marks next to atoms that would otherwise catch the pointer.
     let pBest: Atom | null = null;
     let pD = (this.style.fontSize * 0.55) / this.style.bondLength;
@@ -1025,27 +1103,27 @@ export class Editor {
     if (lBest) return { type: 'part', ...lBest };
     // Curved arrows before atoms: their ends sit close to atoms and bonds.
     for (const c of [...this.mol.curves.values()].reverse()) {
-      const part = curvePartAt(this.mol, c, p, 0.1);
+      const part = curvePartAt(this.mol, c, p, 0.1 * k);
       if (part) return { type: 'curve', id: c.id, part };
     }
     for (const f of this.mol.ringFills.values()) {
       if (!f.atoms.every((id) => this.mol.atoms.has(id))) continue;
-      if (dist(p, ringFillHandle(this.mol, f)) < 0.1) return { type: 'fill', id: f.id };
+      if (dist(p, ringFillHandle(this.mol, f)) < 0.1 * k) return { type: 'fill', id: f.id };
     }
-    const a = nearestAtom(this.mol, p, 0.32);
+    const a = nearestAtom(this.mol, p, 0.32 * k);
     if (a) return { type: 'atom', id: a.id };
     const t = this.textAt(p);
     if (t) return { type: 'text', id: t.id };
     for (const ar of [...this.mol.arrows.values()].reverse()) {
-      const pt = arrowPointAt(ar, p, 0.14);
+      const pt = arrowPointAt(ar, p, 0.14 * k);
       if (pt) return { type: 'arrow', id: ar.id, part: pt.handle ? 'handle' : 'point', index: pt.index, ...(pt.inHandle ? { inHandle: true } : {}) };
       const part = arrowPartAt(ar, p, this.style);
       if (part) return { type: 'arrow', id: ar.id, part };
     }
     // Bonds and η bonds compete: the closer line wins (an η line can run close to ring bonds).
     let best: Hover = null;
-    let bestD = 0.18;
-    const b = nearestBond(this.mol, p, 0.18);
+    let bestD = 0.18 * k;
+    const b = nearestBond(this.mol, p, 0.18 * k);
     if (b) {
       best = { type: 'bond', id: b.id };
       bestD = distToSegment(p, this.mol.atom(b.a), this.mol.atom(b.b));
@@ -1226,9 +1304,10 @@ export class Editor {
    */
   private curveAnchor(p: Point, other?: CurveEnd): CurveEnd {
     const same = (e: CurveEnd) => !!other && JSON.stringify(e) === JSON.stringify(other);
-    const a = nearestAtom(this.mol, p, 0.32);
+    const k = this.fine();
+    const a = nearestAtom(this.mol, p, 0.32 * k);
     if (a && !same({ atom: a.id })) return { atom: a.id };
-    const b = nearestBond(this.mol, p, 0.2);
+    const b = nearestBond(this.mol, p, 0.2 * k);
     if (b && !same({ bond: b.id })) return { bond: b.id };
     return { x: p.x, y: p.y };
   }
@@ -1322,6 +1401,16 @@ export class Editor {
       this.closeMenu();
       return;
     }
+    if (e.pointerType === 'pen') {
+      this.penDown = true;
+      if (!this.penUsed && this.penFingersPan) this.cb.onStatus?.('Pen: the pen draws, one finger moves the drawing, two fingers zoom. A resting hand is ignored.');
+      this.penUsed = true;
+    }
+    if (e.pointerType === 'touch' && (this.penDown || (e.width >= 40 && e.height >= 40))) {
+      // Palm rejection: a hand resting on the screen while the pen draws (or a large contact area).
+      this.ignoredPointers.add(e.pointerId);
+      return;
+    }
     this.svg.setPointerCapture(e.pointerId);
     if (e.pointerType === 'touch') {
       this.touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -1330,6 +1419,11 @@ export class Editor {
         return;
       }
       if (this.touches.size > 2 || this.gesture?.mode === 'pinch') return;
+      if (this.penUsed && this.penFingersPan) {
+        // Once a pen is used, a finger moves the drawing (the pen draws).
+        this.gesture = { mode: 'pan', last: { x: e.clientX, y: e.clientY } };
+        return;
+      }
     }
     const p = this.toModel(e);
     if (e.pointerType !== 'mouse') {
@@ -1344,6 +1438,7 @@ export class Editor {
           if (!this.hitTest(p) && !this.ringAt(p)) return;
           this.gesture = null;
           this.preview = null;
+          this.ghost = null;
           this.badge.hidden = true;
           this.renderOverlay();
           this.openMenuAt(p, start.x, start.y);
@@ -1644,18 +1739,29 @@ export class Editor {
       if (changed) this.afterErase();
       return;
     }
+    if (this.tool === 'draw' && (this.placing || this.template.kind === 'ring')) {
+      // Rings and templates: the press shows where it goes, a drag aims it, the release sets it.
+      const hit = this.placing ? null : this.placeHit(this.hover);
+      const shift = e.shiftKey && !this.shiftTurned;
+      const aim: Aim = this.currentAim();
+      this.gesture = { mode: 'place', start: p, hit, aim, shift };
+      this.updateGhost({ at: p, hit, aim, shift });
+      return;
+    }
     this.gesture = { mode: 'stroke', points: [p], times: [performance.now()] };
     this.startStrokeFade();
   }
 
   private onPointerMove(e: PointerEvent): void {
+    if (this.ignoredPointers.has(e.pointerId)) return;
     if (this.touches.has(e.pointerId)) this.touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (this.gesture?.mode === 'pinch') {
       if (this.touches.size >= 2) this.updatePinch();
       return;
     }
     const p = this.toModel(e);
-    if (e.pointerType === 'mouse') this.pointer = p;
+    // Mouse and hovering pen: the pointer position (paste, ghost preview).
+    if (e.pointerType !== 'touch') this.pointer = p;
     if (this.rotateHold && Math.hypot(e.clientX - this.rotateHold.start.x, e.clientY - this.rotateHold.start.y) > 6) {
       window.clearTimeout(this.rotateHold.timer);
       this.rotateHold = null;
@@ -1673,6 +1779,22 @@ export class Editor {
       this.fillNear = nearId;
       this.setHover(this.hitTest(p));
       if (changed) this.renderOverlay();
+      // A new atom or bond under the pointer starts again from the automatic attachment angle.
+      const key = this.placing ? 'place' : `${this.hover?.type ?? ''}:${this.hover && 'id' in this.hover ? this.hover.id : ''}`;
+      if (key !== this.attachKey) {
+        this.attachKey = key;
+        if (!this.placing) {
+          this.attachAngle = 0;
+          this.attachFlip = false;
+        }
+      }
+      if (e.pointerType !== 'touch') this.updateGhost();
+      return;
+    }
+    if (g.mode === 'place') {
+      // Dragging aims the ring or template: towards the pointer, on the 30° grid.
+      g.aim = dist(p, g.start) > 0.35 * this.fine() ? { towards: p, grid: attachStep(this.zoom) } : this.currentAim();
+      this.updateGhost({ at: g.start, hit: g.hit, aim: g.aim, shift: g.shift });
       return;
     }
     if (g.mode === 'fillScale') {
@@ -1930,6 +2052,8 @@ export class Editor {
   }
 
   private onPointerUp(e: PointerEvent): void {
+    if (this.ignoredPointers.delete(e.pointerId)) return;
+    if (e.pointerType === 'pen') this.penDown = false;
     const wasTouch = this.touches.delete(e.pointerId);
     if (this.gesture?.mode === 'pinch') {
       // Lifting one finger ends the zoom; the other one just pans until it is lifted too.
@@ -2049,15 +2173,28 @@ export class Editor {
       this.setHover(this.hitTest(p));
       return;
     }
+    if (g.mode === 'place') {
+      this.ghost = null;
+      this.click(g.start, g.shift, g.aim);
+      this.renderOverlay();
+      this.setHover(this.hitTest(p));
+      if (e.pointerType === 'mouse') this.updateGhost();
+      return;
+    }
     const pts = g.points;
     const length = pts.reduce((s, q, i) => (i ? s + dist(pts[i - 1], q) : 0), 0);
-    if (length < 0.3) this.click(pts[0], e.shiftKey);
+    const tapped = length < 0.3 ? this.hitTest(pts[0]) : null;
+    if (length < 0.3 && e.pointerType !== 'mouse' && tapped?.type === 'atom' && this.tool === 'draw' && this.template.kind === 'bond' && this.cb.onAtomTap) {
+      // Fingers and pens have no hover + key: a tap on an atom offers the elements.
+      this.cb.onAtomTap(tapped.id, e.clientX, e.clientY);
+    } else if (length < 0.3) this.click(pts[0], e.shiftKey && !this.shiftTurned);
     else if (this.tool === 'draw') {
       applyStroke(this.mol, pts, this.bondTool, g.frozen);
       this.commit();
     }
     this.renderOverlay();
     this.setHover(this.hitTest(p));
+    if (e.pointerType === 'mouse') this.updateGhost();
   }
 
   // ---------------------------------------------------------------- brackets
@@ -3054,6 +3191,16 @@ export class Editor {
       this.applyRotate();
       return;
     }
+    if (e.shiftKey && this.aimable(this.hover)) {
+      // Shift + wheel turns the attachment angle (ring, bond, template) in 30° steps.
+      this.wheelTurn += e.deltaY || e.deltaX; // shift + wheel scrolls sideways in some browsers
+      if (Math.abs(this.wheelTurn) >= 40) {
+        this.shiftTurned = true;
+        this.turnAttachment(this.wheelTurn > 0 ? 1 : -1);
+        this.wheelTurn = 0;
+      }
+      return;
+    }
     if (this.tool === 'align' && this.hover?.type === 'bond') {
       // Align tool over a bond: each wheel step turns it to the next grid angle (shift: the whole structure).
       const d = e.deltaY || e.deltaX; // shift + wheel scrolls sideways in some browsers
@@ -3062,22 +3209,210 @@ export class Editor {
     }
     const p = this.toModel(e);
     const factor = Math.exp(-e.deltaY * 0.0015);
-    const s = Math.max(8, Math.min(200, this.view.s * factor));
+    const s = Math.max(8, Math.min(400, this.view.s * factor));
     const r = this.svg.getBoundingClientRect();
     this.view = { s, ox: p.x - (e.clientX - r.left) / s, oy: p.y - (e.clientY - r.top) / s };
     this.render();
   }
 
+  // ---------------------------------------------------------------- placing and ghost preview
+
+  /** Atom or bond under a click, as placing sees it. */
+  private placeHit(h: Hover): PlaceHit {
+    return h?.type === 'atom' || h?.type === 'bond' ? { type: h.type, id: h.id } : null;
+  }
+
+  /** Ends placing a template and resets the attachment angle (another tool or template was chosen). */
+  private resetPlacing(): void {
+    const had = !!this.placing || !!this.ghost;
+    const was = this.placing;
+    this.placing = null;
+    this.attachAngle = 0;
+    this.attachFlip = false;
+    this.ghost = null;
+    if (had && this.overlayLayer) this.renderOverlay();
+    if (was) {
+      this.cb?.onPlacing?.(null);
+      this.refreshCursor();
+    }
+  }
+
+  /**
+   * Makes the browser set the mouse pointer again. On Windows the crosshair is an inverting
+   * cursor that can stay white after the template ghost under it disappears (Esc); a short
+   * change of the cursor type forces a fresh one.
+   */
+  private refreshCursor(): void {
+    if (!this.svg) return;
+    this.svg.style.cursor = 'default';
+    requestAnimationFrame(() => requestAnimationFrame(() => (this.svg.style.cursor = '')));
+  }
+
+  /**
+   * Starts placing a template: it follows the pointer as a ghost and a click (or tap) puts it
+   * there; Shift + wheel or Tab turns it. `key` names it: arming the same template again
+   * returns false (the caller then inserts it next to the drawing instead).
+   */
+  armTemplate(part: Molecule, key: string): boolean {
+    if (this.placing?.key === key) {
+      this.resetPlacing();
+      return false;
+    }
+    this.tool = 'draw';
+    this.placing = { part, key };
+    this.cb.onPlacing?.(key);
+    this.cb.onStatus?.('Click (or tap) where the template goes · Shift + wheel or Tab turns it · drag to aim it · Esc stops');
+    this.updateGhost();
+    return true;
+  }
+
+  /** True while a template is being placed. */
+  get placingTemplate(): string | null {
+    return this.placing?.key ?? null;
+  }
+
+  /** Whether a click at the pointer would place something that has a direction (ring, bond, template). */
+  private aimable(h: Hover): boolean {
+    if (this.tool !== 'draw') return false;
+    if (this.placing) return true;
+    const t = this.template;
+    if (t.kind === 'ring') return !h || h.type === 'atom' || h.type === 'bond';
+    if (t.kind === 'bond') return !h || h.type === 'atom';
+    return false;
+  }
+
+  /** The attachment chosen with Shift + wheel or Tab, for a click at the pointer. */
+  private currentAim(): Aim {
+    return { angle: this.attachAngle, flip: this.attachFlip, grid: attachStep(this.zoom) };
+  }
+
+  /**
+   * Turns the attachment by one step forwards or back (wheel with Shift, Tab): the angle in
+   * steps that get finer when zoomed in (30°, 15°, 5°), or the side of a ring fused onto a bond.
+   * Positions where a click would add nothing new (every atom already there) are skipped.
+   */
+  private turnAttachment(dir: 1 | -1): void {
+    const p = this.pointer;
+    const hit = this.placeHit(this.hover);
+    const sideOnly = this.template.kind === 'ring' && hit?.type === 'bond' && !this.placing;
+    const step = attachStep(this.zoom);
+    const tries = sideOnly ? 1 : Math.round((2 * Math.PI) / step);
+    let found = false;
+    for (let k = 1; k <= tries; k++) {
+      const aim: Aim = sideOnly ? { flip: !this.attachFlip } : { angle: this.attachAngle + dir * k * step, flip: this.attachFlip };
+      const sim = p ? this.simulate(p, hit, aim, false) : null;
+      if (!p || (sim && sim.newAtoms > 0)) {
+        if (sideOnly) this.attachFlip = !this.attachFlip;
+        else this.attachAngle += dir * k * step;
+        found = true;
+        break;
+      }
+    }
+    this.updateGhost();
+    if (!found) {
+      this.cb.onStatus?.(sideOnly ? 'The other side is taken: nothing new would be drawn there' : 'Every other direction is taken: nothing new would be drawn there');
+      return;
+    }
+    const deg = Math.round(((((this.attachAngle * 180) / Math.PI) % 360) + 540) % 360) - 180;
+    const what = sideOnly ? (this.attachFlip ? 'other side' : 'usual side') : `${deg > 0 ? '+' : ''}${deg}°`;
+    this.cb.onStatus?.(`Attachment: ${what} · Shift + wheel or Tab turns further (${Math.round((step * 180) / Math.PI)}° steps, finer when zoomed in), taken places are skipped, click to place`);
+  }
+
+  /** What a click would add, made on a copy of the drawing (for the ghost and for skipping taken places). */
+  private simulate(p: Point, hit: PlaceHit, aim: Aim, shift: boolean): { mol: Molecule; firstNew: number; newAtoms: number } | null {
+    const copy = this.mol.clone();
+    const firstNew = copy.newId();
+    const t = this.template;
+    if (this.placing) placePart(copy, this.placing.part, p, aim);
+    else if (t.kind === 'ring') placeRing(copy, t.n, t.aromatic !== shift, hit, p, aim);
+    else if (t.kind === 'bond' && hit?.type === 'atom') placeBond(copy, hit.id, p, this.bondTool, aim);
+    else return null;
+    if (copy.newId() <= firstNew + 1) return null;
+    let newAtoms = 0;
+    for (const id of copy.atoms.keys()) if (id >= firstNew) newAtoms++;
+    return { mol: copy, firstNew, newAtoms };
+  }
+
+  /**
+   * The ghost: what a click at the pointer (or the placing gesture) would add, made on a copy of
+   * the drawing. Shown for rings, templates and bonds from an atom (not for elements).
+   */
+  private updateGhost(place?: { at: Point; hit: PlaceHit; aim: Aim; shift: boolean }): void {
+    const had = !!this.ghost;
+    this.ghost = null;
+    const p = place?.at ?? this.pointer;
+    const show = this.ghostPreview || !!place;
+    if (show && p && this.tool === 'draw' && (place || this.aimable(this.hover))) {
+      const sim = this.simulate(p, place ? place.hit : this.placeHit(this.hover), place?.aim ?? this.currentAim(), place?.shift ?? false);
+      if (sim) this.ghost = { mol: sim.mol, firstNew: sim.firstNew };
+    }
+    if (had || this.ghost) this.renderOverlay();
+  }
+
+  /** SVG of the ghost: the new bonds (and atoms) only, faint; existing atoms appear as bare vertices. */
+  private ghostSvg(): string {
+    const g = this.ghost;
+    if (!g) return '';
+    const ids = new Set<number>();
+    for (const a of g.mol.atoms.values()) if (a.id >= g.firstNew) ids.add(a.id);
+    for (const b of g.mol.bonds.values()) {
+      if (b.id < g.firstNew) continue;
+      ids.add(b.a);
+      ids.add(b.b);
+    }
+    const sub = g.mol.subset(ids);
+    for (const a of sub.atoms.values()) {
+      if (this.mol.atoms.has(a.id)) {
+        // An existing atom: only the vertex where the new bonds meet it.
+        a.el = 'C';
+        delete a.abbr;
+        a.charge = 0;
+        delete a.isotope;
+        delete a.partial;
+      }
+    }
+    // Bonds between two existing atoms are drawn already.
+    for (const b of [...sub.bonds.values()]) if (b.id < g.firstNew) sub.bonds.delete(b.id);
+    const body = renderBody(sub, { style: this.style, colors: 'mono', dativeArrows: this.settings.dativeArrows, aromaticCircles: this.settings.aromaticCircles, hapticStyle: this.settings.hapticStyle, lonePairs: 'off' });
+    return `<g class="ghost" opacity="0.32" pointer-events="none">${body}</g>`;
+  }
+
+  /** Sets the element of an atom (tap on an atom with a finger or pen, then an element). */
+  applyElementTo(id: number, el: string): void {
+    if (!this.mol.atoms.has(id)) return;
+    if (el !== 'C' || !this.toggleCarbonLabel(id)) this.setElement(id, el);
+    this.cb.onElementUsed?.(el, false);
+    this.commit();
+  }
+
+  /** Adds a bond at an atom in its best free direction, as a click with the bond tool does. */
+  extendAtom(id: number): void {
+    if (!this.mol.atoms.has(id)) return;
+    placeBond(this.mol, id, this.mol.atom(id), this.bondTool);
+    this.commit();
+  }
+
   // ---------------------------------------------------------------- clicks
 
-  /** A click with the current tool; `shift`: with a ring template, the other ring type. */
-  private click(p: Point, shift = false): void {
+  /**
+   * A click with the current tool; `shift`: with a ring template, the other ring type. `aim`:
+   * the attachment angle (default: the steps chosen with Shift + wheel or Tab).
+   */
+  private click(p: Point, shift = false, aim: Aim = this.currentAim()): void {
     const h = this.hitTest(p);
     if (this.tool === 'erase') {
       if (h) this.deleteItem(h);
       return;
     }
     if (this.tool !== 'draw') return;
+    if (this.placing) {
+      // A template being placed: its centre goes where the click is.
+      const ids = placePart(this.mol, this.placing.part, p, aim);
+      relieveCrowding(this.mol, ids, undefined, 30, true);
+      this.commit();
+      this.cb.onStatus?.('Template placed · click again for another, Esc to stop');
+      return;
+    }
     const t = this.template;
     if (t.kind === 'element') {
       if (h?.type === 'atom') {
@@ -3088,39 +3423,13 @@ export class Editor {
       return;
     }
     if (t.kind === 'ring') {
-      let atoms: Atom[];
-      if (h?.type === 'atom') atoms = addRing(this.mol, t.n, { vertex: this.mol.atom(h.id) });
-      else if (h?.type === 'bond') {
-        const b = this.mol.bonds.get(h.id)!;
-        // Fuse on the side away from the existing substituents.
-        const pa = this.mol.atom(b.a);
-        const pb = this.mol.atom(b.b);
-        const others = [...this.mol.neighbors(b.a), ...this.mol.neighbors(b.b)].filter((x) => x.id !== b.a && x.id !== b.b);
-        const m = { x: (pa.x + pb.x) / 2, y: (pa.y + pb.y) / 2 };
-        const nx = -(pb.y - pa.y);
-        const ny = pb.x - pa.x;
-        const side = others.reduce((s, o) => s + Math.sign((o.x - m.x) * nx + (o.y - m.y) * ny), 0);
-        const dir = side > 0 ? -1 : 1;
-        atoms = addRing(this.mol, t.n, { edge: [pa, pb], towards: { x: m.x + nx * dir, y: m.y + ny * dir } });
-      } else atoms = addRing(this.mol, t.n, { center: p });
       // Shift + click places the type that is not chosen (saturated ↔ unsaturated).
-      if (t.aromatic !== shift) {
-        for (let i = 0; i < atoms.length; i += 2) {
-          const b = this.mol.bondBetween(atoms[i].id, atoms[(i + 1) % atoms.length].id)!;
-          const busy = (id: number) => this.mol.bondsOf(id).some((x) => x !== b && x.order > 1);
-          if (!busy(b.a) && !busy(b.b)) b.order = 2;
-        }
-      }
+      placeRing(this.mol, t.n, t.aromatic !== shift, this.placeHit(h), p, aim);
       this.commit();
       return;
     }
     if (h?.type === 'atom') {
-      const a = this.mol.atom(h.id);
-      const ang = freeDirection(this.mol, a);
-      const q = { x: a.x + Math.cos(ang), y: a.y + Math.sin(ang) };
-      const target = nearestAtom(this.mol, q, 0.3, new Set([a.id])) ?? this.mol.addAtom('C', q.x, q.y);
-      const bond = this.mol.addBond(a.id, target.id);
-      applyBondTool(bond, this.bondTool);
+      placeBond(this.mol, h.id, p, this.bondTool, aim);
     } else if (h?.type === 'bond') {
       const b = this.mol.bonds.get(h.id)!;
       const stereoTool = this.bondTool === 'single' || this.bondTool === 'wedge' || this.bondTool === 'hash';
@@ -3141,10 +3450,7 @@ export class Editor {
     } else if (h?.type === 'haptic') {
       return;
     } else {
-      const a = this.mol.addAtom('C', p.x, p.y);
-      const ang = -Math.PI / 6;
-      const b = this.mol.addAtom('C', p.x + Math.cos(ang), p.y + Math.sin(ang));
-      applyBondTool(this.mol.addBond(a.id, b.id), this.bondTool);
+      placeBond(this.mol, null, p, this.bondTool, aim);
     }
     this.commit();
   }
@@ -3288,6 +3594,12 @@ export class Editor {
       return;
     }
     if (e.altKey) return;
+    if (e.key === 'Tab' && this.pointer && this.aimable(this.hover)) {
+      // Tab (Shift+Tab back) turns the attachment angle like Shift + wheel.
+      e.preventDefault();
+      this.turnAttachment(e.shiftKey ? -1 : 1);
+      return;
+    }
     if (e.shiftKey && e.key.toLowerCase() === 'c') {
       e.preventDefault();
       void this.clean();
@@ -3295,6 +3607,7 @@ export class Editor {
     }
     if (e.key === 'Escape') {
       this.closeMenu();
+      this.resetPlacing();
       this.keys.reset();
       this.clearSelection();
       return;

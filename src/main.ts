@@ -31,6 +31,7 @@ import { registerFonts } from './render/fonts';
 import { missingGlyphs, outlineText } from './render/outline';
 import { initStyleDialog } from './style-dialog';
 import { initMassSpectrumPanel } from './ms-panel';
+import { initPwa } from './pwa/register';
 import { deleteTemplate, exportTemplates, importTemplates, loadTemplates, renameTemplate, saveTemplate, templateCategories, templateMolecule, userTemplates, type UserTemplate } from './io/user-templates';
 
 const $ = <T extends HTMLElement>(sel: string) => document.querySelector(sel) as T;
@@ -61,6 +62,12 @@ const editor = new Editor($('#canvas') as unknown as SVGSVGElement, $('#context-
   onClipboard: () => queueMicrotask(updateUndoButtons),
   onArrowKind: () => markArrowKind(),
   onCurveKind: () => markArrowKind(),
+  onPlacing: (key) => markPlacing(key),
+  onZoom: (z) => {
+    const el = document.getElementById('zoom-level');
+    if (el) el.textContent = `${Math.round(z * 100)} %`;
+  },
+  onAtomTap: (id, x, y) => openAtomBubble(id, x, y),
   onElementUsed: (el, replacesLast) => {
     const before = recent.dynamic().join();
     recent.use(el, replacesLast);
@@ -280,11 +287,27 @@ aroCircles.addEventListener('change', () => editor.updateSettings({ aromaticCirc
 hapticSel.addEventListener('change', () => editor.updateSettings({ hapticStyle: hapticSel.value as 'circle' | 'dashed' | 'ionic' }));
 const lonePairSel = $<HTMLSelectElement>('#lone-pairs');
 lonePairSel.addEventListener('change', () => editor.updateSettings({ lonePairs: lonePairSel.value as 'off' | 'dots' | 'bar' }));
+// Drawing preferences of this browser (not saved with drawings).
+function prefCheckbox(sel: string, key: string, apply: (on: boolean) => void): void {
+  const box = $<HTMLInputElement>(sel);
+  box.checked = storage?.getItem(key) !== '0';
+  apply(box.checked);
+  box.addEventListener('change', () => {
+    apply(box.checked);
+    try {
+      storage?.setItem(key, box.checked ? '1' : '0');
+    } catch {
+      /* not remembered */
+    }
+  });
+}
+prefCheckbox('#ghost-preview', 'csz.ghostPreview.v1', (on) => (editor.ghostPreview = on));
+prefCheckbox('#pen-fingers-pan', 'csz.penFingersPan.v1', (on) => (editor.penFingersPan = on));
 const cip = $<HTMLInputElement>('#show-cip');
 cip.addEventListener('change', () => editor.updateSettings({ showCip: cip.checked }));
 // The toolbar (left) and the side bar (right) are shown and hidden with the handle on their
 // inner edge; the state is remembered in this browser.
-function sideHandle(handleSel: string, barSel: string, key: string, name: string, side: 'left' | 'right'): (hidden: boolean) => void {
+function sideHandle(handleSel: string, barSel: string, key: string, name: string, side: 'left' | 'right', overlay?: MediaQueryList): (hidden: boolean, remember?: boolean) => void {
   const handle = $<HTMLButtonElement>(handleSel);
   const bar = $(barSel);
   const set = (hidden: boolean, remember = true) => {
@@ -304,12 +327,20 @@ function sideHandle(handleSel: string, barSel: string, key: string, name: string
   // The drawing stays where it is on the screen when a bar opens or closes, and so do the
   // tool windows, except those lying right at that bar.
   const toggle = (hidden: boolean, remember = true) => keepWindowsInPlace(side, () => editor.keepInPlace(() => set(hidden, remember)));
-  handle.addEventListener('click', () => toggle(!bar.classList.contains('hidden')));
-  set(storage?.getItem(key) === '1', false);
+  // While the bar lies over the canvas (tablets), it starts closed and its state is not remembered.
+  handle.addEventListener('click', () => toggle(!bar.classList.contains('hidden'), !overlay?.matches));
+  set(overlay?.matches ? true : storage?.getItem(key) === '1', false);
   return toggle;
 }
+// Up to tablet width (1024 px) the side bar lies over the canvas like a drawer and starts
+// closed, so the drawing gets the whole screen; a handle opens it.
+const overlayPanel = window.matchMedia('(max-width: 1024px) and (min-width: 761px)');
 sideHandle('#toolbar-handle', '#toolbar', 'csz.toolbarHidden.v1', 'toolbar', 'left');
-const setSidePanelHidden = sideHandle('#panel-handle', '#side-panel', 'csz.sidePanelHidden.v1', 'side bar', 'right');
+const setSidePanelHidden = sideHandle('#panel-handle', '#side-panel', 'csz.sidePanelHidden.v1', 'side bar', 'right', overlayPanel);
+// Drawing on the canvas closes the side bar while it lies over the canvas (not remembered).
+$('#canvas').addEventListener('pointerdown', () => {
+  if (overlayPanel.matches && !$('#side-panel').classList.contains('hidden')) setSidePanelHidden(true, false);
+});
 
 function syncSettingsUi(): void {
   styleUi.fillSelect();
@@ -802,7 +833,17 @@ otherBtn.title = 'All elements (periodic table)';
 otherBtn.classList.add('wide');
 // The periodic table can be moved by its grip and stays where it was put.
 makeDraggable($('#periodic'), { gripOnly: true });
-const periodic = new PeriodicPicker($('#periodic'), (el) => pickElement(el), {
+/** Atom tapped (finger or pen) whose element the periodic table sets next; null: the table picks a tool element. */
+let tapAtom: number | null = null;
+const periodic = new PeriodicPicker($('#periodic'), (el) => {
+  if (tapAtom !== null) {
+    editor.applyElementTo(tapAtom, el);
+    tapAtom = null;
+    periodic.close();
+    return;
+  }
+  pickElement(el);
+}, {
   get: (el) => elementColor(el, 'jmol'),
   set: (el, hex) => {
     // A changed colour goes into the scheme in use (a new "My colours" scheme if none is).
@@ -815,7 +856,64 @@ const periodic = new PeriodicPicker($('#periodic'), (el) => pickElement(el), {
   },
 });
 periodic.togglers.add(otherBtn);
-otherBtn.addEventListener('click', () => periodic.toggle());
+otherBtn.addEventListener('click', () => {
+  tapAtom = null;
+  periodic.toggle();
+});
+
+// Fingers and pens: a tap on an atom with the draw tool opens a small bubble of elements
+// (hover + key needs a mouse and a keyboard). The bubble also adds a bond at that atom.
+const atomBubble = document.createElement('div');
+atomBubble.className = 'atom-bubble';
+atomBubble.hidden = true;
+atomBubble.setAttribute('role', 'menu');
+atomBubble.setAttribute('aria-label', 'Element of this atom');
+$('.canvas-wrap').append(atomBubble);
+function openAtomBubble(id: number, clientX: number, clientY: number): void {
+  const els = [...FIXED_ELEMENTS, ...recent.dynamic()];
+  atomBubble.innerHTML = '';
+  for (const el of els) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = shownSymbol(el);
+    b.title = `Make this atom ${el}`;
+    b.addEventListener('click', () => {
+      atomBubble.hidden = true;
+      editor.applyElementTo(id, el);
+    });
+    atomBubble.append(b);
+  }
+  const more = document.createElement('button');
+  more.type = 'button';
+  more.textContent = '…';
+  more.title = 'All elements (periodic table)';
+  more.addEventListener('click', () => {
+    atomBubble.hidden = true;
+    tapAtom = id;
+    periodic.open();
+  });
+  const bond = document.createElement('button');
+  bond.type = 'button';
+  bond.className = 'bubble-bond';
+  bond.textContent = '+ bond';
+  bond.title = 'Add a bond at this atom (or drag from the atom to draw bonds and chains)';
+  bond.addEventListener('click', () => {
+    atomBubble.hidden = true;
+    editor.extendAtom(id);
+  });
+  atomBubble.append(more, bond);
+  const wrap = $('.canvas-wrap').getBoundingClientRect();
+  atomBubble.hidden = false;
+  const w = atomBubble.offsetWidth;
+  const h = atomBubble.offsetHeight;
+  atomBubble.style.left = `${Math.max(4, Math.min(clientX - wrap.left - w / 2, wrap.width - w - 4))}px`;
+  // Above the finger, so the hand does not cover it (below when there is no room).
+  const top = clientY - wrap.top - h - 28;
+  atomBubble.style.top = `${top >= 4 ? top : clientY - wrap.top + 28}px`;
+}
+document.addEventListener('pointerdown', (e) => {
+  if (!atomBubble.hidden && !atomBubble.contains(e.target as Node)) atomBubble.hidden = true;
+});
 renderElementButtons();
 
 function selectDraw(): void {
@@ -852,6 +950,24 @@ async function insertSmiles(smiles: string, replace: boolean): Promise<boolean> 
   }
 }
 
+/**
+ * A template button: the template follows the pointer as a ghost and a click or tap on the
+ * canvas puts it there (Shift + wheel or Tab turns it, a drag aims it). Pressing the same
+ * button again inserts it next to the drawing, as before.
+ */
+function placeTemplate(part: Molecule, key: string): void {
+  clearTemplates();
+  if (!editor.armTemplate(part, key)) {
+    editor.insertTemplate(part);
+    return;
+  }
+  activate('[data-tool]', document.querySelector('[data-tool=draw]')!);
+  markPlacing(key);
+}
+function markPlacing(key: string | null): void {
+  document.querySelectorAll<HTMLElement>('[data-place]').forEach((b) => b.classList.toggle('active', b.dataset.place === key));
+}
+
 // Template library: coordination geometries (placeholders M and L) and molecules.
 for (const g of GEOMETRIES) {
   const btn = document.createElement('button');
@@ -859,7 +975,8 @@ for (const g of GEOMETRIES) {
   // Icon only: the name is in the tooltip (and aria-label).
   btn.innerHTML = geometryIcon(g);
   btn.setAttribute('aria-label', g.name);
-  btn.addEventListener('click', () => editor.insertTemplate(buildGeometry(g.id)));
+  btn.dataset.place = `geo:${g.id}`;
+  btn.addEventListener('click', () => placeTemplate(buildGeometry(g.id), `geo:${g.id}`));
   $('#geo-buttons').appendChild(btn);
 }
 // The user's own templates: kept in this browser only; export/import as a file on request.
@@ -889,7 +1006,8 @@ function templateTile(t: UserTemplate): HTMLElement {
   const label = document.createElement('span');
   label.textContent = t.name;
   btn.append(label);
-  btn.addEventListener('click', () => editor.insertTemplate(templateMolecule(t)));
+  btn.dataset.place = `user:${t.name}`;
+  btn.addEventListener('click', () => placeTemplate(templateMolecule(t), `user:${t.name}`));
   const small = (cls: string, text: string, title: string, fn: () => void) => {
     const b = document.createElement('button');
     b.type = 'button';
@@ -1113,7 +1231,11 @@ const fileInput = $<HTMLInputElement>('#file-input');
 fileInput.addEventListener('change', async () => {
   const file = fileInput.files?.[0];
   fileInput.value = '';
-  if (!file) return;
+  if (file) await openFile(file);
+});
+
+/** Opens a drawing file (read in this browser only): .csz, CSZ-SVG/PNG, CDXML, CDX or Molfile. */
+async function openFile(file: File): Promise<void> {
   try {
     const lower = file.name.toLowerCase();
     if (lower.endsWith('.cdx')) {
@@ -1161,7 +1283,7 @@ fileInput.addEventListener('change', async () => {
   } catch (err) {
     statusEl.textContent = `Could not open file: ${(err as Error).message}`;
   }
-});
+}
 
 function updateUndoButtons(): void {
   const u = document.querySelector<HTMLButtonElement>('[data-cmd=undo]');
@@ -1362,7 +1484,7 @@ window.addEventListener('keydown', (e) => {
 $('#hotkeys-pane').innerHTML = hotkeysHtml();
 
 function showTab(name: string): void {
-  if (name === 'hotkeys') setSidePanelHidden(false);
+  if (name === 'hotkeys') setSidePanelHidden(false, !overlayPanel.matches);
   document.querySelectorAll<HTMLButtonElement>('[data-tab]').forEach((b) => {
     const on = b.dataset.tab === name;
     b.classList.toggle('active', on);
@@ -1387,6 +1509,21 @@ window.addEventListener('keydown', (e) => {
 
 // Start with a small demo so the canvas is not empty.
 editor.setMolecule(ferrocene());
+
+// Zoom control (top bar, right): steps of about 25 %, click on the level for 100 %, Fit.
+const ZOOM_STEPS = [0.25, 0.33, 0.5, 0.67, 0.75, 1, 1.25, 1.5, 2, 2.5, 3, 4, 5, 6, 8];
+function zoomStep(dir: 1 | -1): void {
+  const z = editor.zoom;
+  const next = dir > 0 ? ZOOM_STEPS.find((s) => s > z * 1.01) : [...ZOOM_STEPS].reverse().find((s) => s < z / 1.01);
+  if (next) editor.setZoom(next);
+}
+$('#zoom-in').addEventListener('click', () => zoomStep(1));
+$('#zoom-out').addEventListener('click', () => zoomStep(-1));
+$('#zoom-level').addEventListener('click', () => editor.setZoom(1));
+$('#zoom-fit').addEventListener('click', () => editor.fit());
+
+// Installed app: offline copy, "Install app" in the File menu, updates, files opened with CSZ.
+initPwa({ status: (t) => (statusEl.textContent = t), openFile: (f) => void openFile(f) }, $<HTMLButtonElement>('#install-app'));
 
 // Show the build version so beta testers can quote it in feedback.
 const versionTag = document.getElementById('app-version');

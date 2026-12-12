@@ -1,6 +1,7 @@
 import { defineConfig, type Plugin } from 'vite';
 import { viteSingleFile } from 'vite-plugin-singlefile';
 import pkg from './package.json' with { type: 'json' };
+import { PUBLIC_FILES, serviceWorkerSource, webManifest } from './src/pwa/sw-source.ts';
 
 /**
  * Content Security Policy for production builds. connect-src allows only the two structure
@@ -17,6 +18,8 @@ function csp(single: boolean): Plugin {
     "img-src 'self' data: blob:",
     "font-src 'self'",
     `connect-src ${single ? '' : "'self' "}https://pubchem.ncbi.nlm.nih.gov https://commonchemistry.cas.org`,
+    // The installed app (PWA): its manifest and its offline service worker, both from this site.
+    ...(single ? [] : ["manifest-src 'self'", "worker-src 'self'"]),
     "object-src 'none'",
     "base-uri 'none'",
     "form-action 'none'",
@@ -29,12 +32,42 @@ function csp(single: boolean): Plugin {
   };
 }
 
+/**
+ * Installable app (PWA) for the hosted build: a web app manifest, the icons and a service
+ * worker that keeps the app's own files for offline use. Not part of the single-file build
+ * (a file opened from disk or an embedded preview cannot install a service worker).
+ */
+function pwa(): Plugin {
+  return {
+    name: 'csz-pwa',
+    apply: 'build',
+    transformIndexHtml: (html) =>
+      html.replace(
+        '<title>',
+        [
+          '<link rel="manifest" href="manifest.webmanifest" />',
+          '<meta name="theme-color" content="#ffffff" />',
+          '<link rel="icon" href="icons/icon.svg" type="image/svg+xml" />',
+          '<link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />',
+          '<meta name="mobile-web-app-capable" content="yes" />',
+          '<title>',
+        ].join('\n    '),
+      ),
+    generateBundle(_options, bundle) {
+      const files = [...Object.keys(bundle), ...PUBLIC_FILES].filter((f) => !f.endsWith('.map')).sort();
+      this.emitFile({ type: 'asset', fileName: 'manifest.webmanifest', source: webManifest(pkg.version) });
+      this.emitFile({ type: 'asset', fileName: 'sw.js', source: serviceWorkerSource(pkg.version, [...files, 'manifest.webmanifest']) });
+    },
+  };
+}
+
 export default defineConfig(({ mode }) => {
   const single = mode === 'single';
   return {
     base: './',
-    define: { __APP_VERSION__: JSON.stringify(pkg.version) },
-    plugins: [csp(single), ...(single ? [viteSingleFile({ removeViteModuleLoader: true })] : [])],
+    define: { __APP_VERSION__: JSON.stringify(pkg.version), __PWA__: JSON.stringify(!single) },
+    publicDir: single ? false : 'public',
+    plugins: [csp(single), ...(single ? [viteSingleFile({ removeViteModuleLoader: true })] : [pwa()])],
     build: {
       outDir: single ? 'dist-single' : 'dist',
       target: 'es2022',

@@ -167,6 +167,32 @@ describe('library structures', () => {
     expect(min).toBeGreaterThan(0.6);
   });
 
+  it('keeps the square-planar template square planar after Clean (any metal, also the placeholder M)', async () => {
+    const { cleanStructure } = await import('../src/chem/rdkit');
+    const { buildGeometry } = await import('../src/templates');
+    for (const el of ['M', 'Fe', 'Pt']) {
+      const m = buildGeometry('square-planar');
+      const metal = [...m.atoms.values()].find((a) => a.el === 'M')!;
+      metal.el = el;
+      await cleanStructure(m);
+      const bonds = [...m.bonds.values()];
+      expect(bonds.every((b) => b.stereo === 'none')).toBe(true);
+      const angles = bonds.map((b) => {
+        const o = m.atom(b.a).id === metal.id ? m.atom(b.b) : m.atom(b.a);
+        return Math.round((Math.atan2(o.y - metal.y, o.x - metal.x) * 180) / Math.PI);
+      }).sort((p, q) => p - q);
+      expect(angles).toEqual([-90, 0, 90, 180]);
+    }
+  });
+
+  it('still makes a plain tetrahedral drawing tetrahedral (wedges) for a tetrahedral metal', async () => {
+    const { cleanStructure } = await import('../src/chem/rdkit');
+    const { buildGeometry } = await import('../src/templates');
+    const m = buildGeometry('tetrahedral');
+    await cleanStructure(m);
+    expect([...m.bonds.values()].some((b) => b.stereo !== 'none')).toBe(true);
+  });
+
   it('inserts caffeine upright (ring bonds on the 30° grid)', async () => {
     const m = (await smilesToMolecule('CN1C=NC2=C1C(=O)N(C)C(=O)N2C'))!;
     const six = m.rings().find((r) => r.length === 6)!;

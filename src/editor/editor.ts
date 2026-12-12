@@ -374,6 +374,20 @@ export class Editor {
     window.addEventListener('keyup', (e) => {
       if (e.key === 'Shift') this.shiftTurned = false;
     });
+    // The browser's own context menu is kept away from the app (it left the pointer stuck as a
+    // white arrow on Windows); text fields keep it for copy and paste. After one was shown, the
+    // pointer is set again when it comes back onto the drawing.
+    let nativeMenu = false;
+    document.addEventListener('contextmenu', (e) => {
+      if (e.defaultPrevented) return;
+      if ((e.target as Element | null)?.closest?.('input, textarea, select, [contenteditable="true"]')) nativeMenu = true;
+      else e.preventDefault();
+    });
+    svg.addEventListener('pointerenter', () => {
+      if (!nativeMenu) return;
+      nativeMenu = false;
+      this.refreshCursor();
+    });
     svg.addEventListener('wheel', (e) => this.onWheel(e), { passive: false });
     svg.addEventListener('contextmenu', (e) => this.onContextMenu(e));
     // The context menu can be moved by its grip; each new menu opens at the pointer again.
@@ -3231,19 +3245,16 @@ export class Editor {
     this.attachFlip = false;
     this.ghost = null;
     if (had && this.overlayLayer) this.renderOverlay();
-    if (was) {
-      this.cb?.onPlacing?.(null);
-      this.refreshCursor();
-    }
+    if (was) this.cb?.onPlacing?.(null);
   }
 
   /**
-   * Makes the browser set the mouse pointer again. On Windows the crosshair is an inverting
-   * cursor that can stay white after the template ghost under it disappears (Esc); a short
-   * change of the cursor type forces a fresh one.
+   * Makes the browser set the mouse pointer again. After the browser's own context menu (Chrome
+   * on Windows) the pointer stays the white arrow over the drawing: Chrome believes the
+   * crosshair is still set and does not set it again until another window is activated. A short
+   * change of the cursor type forces it.
    */
   private refreshCursor(): void {
-    if (!this.svg) return;
     this.svg.style.cursor = 'default';
     requestAnimationFrame(() => requestAnimationFrame(() => (this.svg.style.cursor = '')));
   }
@@ -3859,6 +3870,8 @@ export class Editor {
   }
 
   closeMenu(): void {
+    // A right-click menu was open: the pointer over the drawing is set afresh (see refreshCursor).
+    if (!this.menu.hidden) this.refreshCursor();
     this.menu.hidden = true;
     this.menu.innerHTML = '';
     const done = this.onMenuClose;

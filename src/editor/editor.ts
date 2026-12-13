@@ -305,6 +305,7 @@ export class Editor {
     colors: 'jmol',
     bondColoring: 'half',
     bondGradient: true,
+    endGradient: true,
     dativeArrows: true,
     showCip: false,
     // Leon 2026-12-07: organic rings in Kekulé form by default, η-bound rings (Cp) with a circle.

@@ -118,3 +118,42 @@ export function restack(mol: Molecule, sel: ObjectSelection, dir: 1 | -1): numbe
   return picked.length;
 }
 
+
+/** The groups of a drawing in order of creation, with the number of objects (a structure counts once). */
+export function listGroups(mol: Molecule): { id: number; objects: number }[] {
+  const count = new Map<number, Set<string>>();
+  const add = (g: number | undefined, key: string) => {
+    if (g === undefined) return;
+    if (!count.has(g)) count.set(g, new Set());
+    count.get(g)!.add(key);
+  };
+  // Atoms: one entry per connected structure (its smallest atom id reached through bonds).
+  const root = new Map<number, number>();
+  const find = (x: number): number => {
+    while (root.get(x) !== undefined && root.get(x) !== x) x = root.get(x)!;
+    return x;
+  };
+  for (const id of mol.atoms.keys()) root.set(id, id);
+  for (const b of mol.bonds.values()) {
+    const [p, q] = [find(b.a), find(b.b)];
+    if (p !== q) root.set(Math.max(p, q), Math.min(p, q));
+  }
+  for (const h of mol.haptics.values()) for (const x of h.atoms) {
+    const [p, q] = [find(h.metal), find(x)];
+    if (p !== q) root.set(Math.max(p, q), Math.min(p, q));
+  }
+  for (const a of mol.atoms.values()) add(a.group, `s${find(a.id)}`);
+  for (const t of mol.texts.values()) add(t.group, `t${t.id}`);
+  for (const a of mol.arrows.values()) add(a.group, `a${a.id}`);
+  for (const s of mol.shapes.values()) add(s.group, `h${s.id}`);
+  for (const c of mol.curves.values()) add(c.group, `c${c.id}`);
+  return [...count.entries()].sort((p, q) => p[0] - q[0]).map(([id, keys]) => ({ id, objects: keys.size }));
+}
+
+/** Selects exactly the members of group `id`. */
+export function selectGroup(mol: Molecule, sel: SelectionSets, id: number): void {
+  for (const [kind, map] of members(mol)) {
+    sel[kind].clear();
+    for (const o of map.values()) if (o.group === id) sel[kind].add((o as unknown as { id: number }).id);
+  }
+}

@@ -2129,3 +2129,15 @@ details.menu .menu-form .search-hits button {
   max-width: 100%;
   text-align: center;
 }
+.arrange-panel .group-list-row[hidden] {
+  display: none;
+}
+.arrange-panel .group-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  max-width: 190px;
+}
+.arrange-panel .group-list button {
+  min-width: 26px;
+}

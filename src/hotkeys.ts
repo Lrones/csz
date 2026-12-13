@@ -105,7 +105,7 @@ export const HOTKEYS: HotkeyGroup[] = [
       { keys: ['Hold', 'Drag'], action: 'Hold still on a selected atom or bond: rotate about it (inner ring snaps to 15°, outside free, wheel ±1°)' },
       { keys: ['Hold', 'Shift', 'Drag'], action: 'While rotating, hold Shift: pseudo-3D rotation about an axis in the plane, across the drag (15° steps; wedges and hashes swap when the back turns to the front)' },
       { keys: ['Ctrl', 'A'], action: 'Select all' },
-      { keys: ['Drag corner'], action: 'Scale the selection with the small square at its corner (5 % steps, Shift: free); also Arrange → Scale' },
+      { keys: ['Drag corner'], action: 'Scale the selection with the small square at its corner (5 % steps, Shift: free); also Arrange → Scale; Arrange → Journal size sets structures back to the style bond length' },
       { keys: ['Ctrl', 'G'], action: 'Group the selection: a click on one member selects the whole group' },
       { keys: ['Ctrl', 'Shift', 'G'], action: 'Ungroup' },
       { keys: ['Ctrl', ']'], action: 'Bring to front (Ctrl+[ sends to the back)' },

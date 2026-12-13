@@ -78,6 +78,7 @@ const editor = new Editor($('#canvas') as unknown as SVGSVGElement, $('#context-
     queueMicrotask(() => msPanel.refresh());
     queueMicrotask(() => markToolKinds()); // a bracket's menu sets the kind for new brackets
     queueMicrotask(showEmptyHint);
+    queueMicrotask(() => refreshGroupList());
   },
   onStatus: (text) => (statusEl.textContent = text),
   onClipboard: () => queueMicrotask(updateUndoButtons),
@@ -499,6 +500,7 @@ alignPop.innerHTML = `
     <button data-group title="Group the selected objects: a click on one selects them all, and they move together (Ctrl+G)">Group</button>
     <button data-ungroup title="Dissolve the groups of the selection (Ctrl+Shift+G)">Ungroup</button>
   </div>
+  <div class="row group-list-row" hidden><span>Groups</span><div class="group-list"></div></div>
   <div class="row"><span>Order</span>
     <button data-restack="1" title="Bring the selection to the front, over everything else (Ctrl+])">To front</button>
     <button data-restack="-1" title="Send the selection to the back, under everything else (Ctrl+[)">To back</button>
@@ -506,6 +508,7 @@ alignPop.innerHTML = `
   <div class="row"><span>Scale</span>
     <input type="number" id="scale-pc" min="10" max="1000" step="5" value="100" aria-label="Scale in per cent" title="New size in % of the current one" /><span class="unit">%</span>
     <button data-scale title="Scale the selection (or everything) about its middle. Structures too: their bonds then differ from the journal style's bond length. The selection also has a corner handle to drag.">Apply</button>
+    <button data-scale-reset title="Back to the journal style's size: the selected structures (or all) get the style's bond length again; arrows and texts of the selection follow">Journal size</button>
   </div>
   <div class="row"><span>Mirror</span>
     <button data-mirror="x" title="Mirror left ↔ right (selection or everything). True mirror image: stereocentres (R/S) and front/back of complexes are inverted.">${ALIGN_ICON('<path d="M8 0.5V13.5" stroke-dasharray="1.5 1.2"/><path d="M6 3L1.5 7L6 11Z"/><path d="M10 3L14.5 7L10 11Z" fill="none"/>')}</button>
@@ -516,13 +519,45 @@ makeDraggable(alignPop, { window: true });
 const arrangeToggle = $<HTMLButtonElement>('#arrange-toggle');
 function showArrange(show: boolean): void {
   alignPop.hidden = !show;
+  groupListKey = '';
+  refreshGroupList();
   arrangeToggle.classList.toggle('active', show);
   arrangeToggle.setAttribute('aria-pressed', String(show));
 }
 arrangeToggle.addEventListener('click', () => showArrange(alignPop.hidden === true));
 alignPop.querySelector('.ms-close')!.addEventListener('click', () => showArrange(false));
 alignPop.querySelector('[data-arrange]')!.addEventListener('click', () => editor.arrange());
+alignPop.querySelector('[data-scale-reset]')!.addEventListener('click', () => editor.resetScale());
 alignPop.querySelector('[data-group]')!.addEventListener('click', () => editor.group());
+/** One button per group of the drawing: a click selects that group. */
+let groupListKey = '';
+function refreshGroupList(): void {
+  if (alignPop.hidden) return;
+  const groups = editor.groupList();
+  const key = groups.map((g) => `${g.id}:${g.objects}`).join();
+  if (key === groupListKey) return;
+  groupListKey = key;
+  const row = alignPop.querySelector<HTMLElement>('.group-list-row')!;
+  row.hidden = !groups.length;
+  const box = row.querySelector('.group-list')!;
+  box.replaceChildren(
+    ...groups.map((g, i) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = `${i + 1}`;
+      b.title = `Select group ${i + 1} (${g.objects} object${g.objects === 1 ? '' : 's'})`;
+      b.addEventListener('click', () => {
+        if (editor.tool !== 'select' && editor.tool !== 'lasso') {
+          editor.tool = 'select';
+          activate('[data-tool]', selectBtn);
+          markArrowKind();
+        }
+        editor.selectGroup(g.id);
+      });
+      return b;
+    }),
+  );
+}
 alignPop.querySelector('[data-ungroup]')!.addEventListener('click', () => editor.ungroup());
 alignPop.querySelectorAll<HTMLButtonElement>('[data-restack]').forEach((b) => b.addEventListener('click', () => editor.restack(Number(b.dataset.restack) as 1 | -1)));
 const scaleInput = alignPop.querySelector<HTMLInputElement>('#scale-pc')!;

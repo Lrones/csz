@@ -2,8 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { appleKeys, clipboardHtml, cszFromHtml, isApple, pastedKind, smilesWord } from '../src/io/clipboard';
 import { Autosave, backupAge, type Backup, type BackupStore } from '../src/io/autosave';
 import { parseCsz, serializeCsz } from '../src/io/csz';
-import { scaleObjects, selectionBox } from '../src/editor/align';
-import { dropGroup, expandToGroups, groupSelection, restack, ungroupSelection, type SelectionSets } from '../src/editor/groups';
+import { resetScale, scaleObjects, selectionBox } from '../src/editor/align';
+import { dropGroup, expandToGroups, groupSelection, listGroups, restack, selectGroup, ungroupSelection, type SelectionSets } from '../src/editor/groups';
 import { stackedLayers } from '../src/model/stacking';
 import { Molecule } from '../src/model/molecule';
 import { renderBody, textBoxExtent } from '../src/render/render';
@@ -181,7 +181,58 @@ describe('scaling (structures too)', () => {
   });
 });
 
+describe('back to the journal size', () => {
+  it('sets scaled structures back to the style bond length; the scheme around keeps its proportions', () => {
+    const m = new Molecule();
+    const a = m.addAtom('C', 0, 0);
+    const b = m.addAtom('C', 1, 0);
+    const ab = m.addBond(a.id, b.id);
+    const ar = m.addArrow('forward', 2, 0, 4, 0);
+    scaleObjects(m, style, null, 1.6);
+    expect(len(m, ab.id)).toBeCloseTo(1.6, 6);
+    expect(resetScale(m, style, null)).toBe(1);
+    expect(len(m, ab.id)).toBeCloseTo(1, 6);
+    expect(Math.hypot(ar.x2 - ar.x1, ar.y2 - ar.y1)).toBeCloseTo(2, 6);
+    expect(resetScale(m, style, null)).toBe(0); // already journal size
+  });
+
+  it('structures of different sizes are each set back on their own', () => {
+    const m = new Molecule();
+    const a = m.addAtom('C', 0, 0);
+    const b = m.addAtom('O', 2, 0);
+    const c = m.addAtom('C', 5, 0);
+    const d = m.addAtom('N', 5.5, 0);
+    const ab = m.addBond(a.id, b.id);
+    const cd = m.addBond(c.id, d.id);
+    expect(resetScale(m, style, { atoms: [a.id, b.id, c.id, d.id], arrows: [], texts: [], shapes: [] })).toBe(2);
+    expect(len(m, ab.id)).toBeCloseTo(1, 6);
+    expect(len(m, cd.id)).toBeCloseTo(1, 6);
+  });
+});
+
 describe('groups and stacking order', () => {
+  it('lists the groups with their object count and selects one', () => {
+    const m = new Molecule();
+    const a = m.addAtom('C', 0, 0);
+    const b = m.addAtom('O', 1, 0);
+    m.addBond(a.id, b.id);
+    const t = m.addText(0, 1, 'x');
+    const ar = m.addArrow('forward', 3, 0, 5, 0);
+    const sel: SelectionSets = { atoms: new Set([a.id, b.id]), texts: new Set([t.id]), arrows: new Set(), shapes: new Set(), curves: new Set() };
+    const g = groupSelection(m, sel, 2)!;
+    const g2 = groupSelection(m, { atoms: new Set(), texts: new Set(), arrows: new Set([ar.id]), shapes: new Set(), curves: new Set() }, 2);
+    expect(g2).not.toBeNull();
+    expect(listGroups(m)).toEqual([
+      { id: g, objects: 2 },
+      { id: g2, objects: 1 },
+    ]);
+    const pick: SelectionSets = { atoms: new Set(), texts: new Set(), arrows: new Set([ar.id]), shapes: new Set(), curves: new Set() };
+    selectGroup(m, pick, g);
+    expect([...pick.atoms].sort()).toEqual([a.id, b.id].sort());
+    expect(pick.texts.has(t.id)).toBe(true);
+    expect(pick.arrows.size).toBe(0);
+  });
+
   function figure() {
     const m = new Molecule();
     const a = m.addAtom('C', 0, 0);

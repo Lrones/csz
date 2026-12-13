@@ -384,3 +384,35 @@ export function selectionBox(mol: Molecule, style: DrawingStyle, sel: ObjectSele
     y2: Math.max(...objs.map((o) => o.y2)),
   };
 }
+
+/** Median length of the bonds among `atoms` (model units; 1 = the style's bond length), or null without bonds. Metal bonds are left out (templates draw them longer). */
+function medianBond(mol: Molecule, atoms: Set<number>): number | null {
+  const l = [...mol.bonds.values()]
+    .filter((b) => atoms.has(b.a) && atoms.has(b.b) && b.kind === 'covalent')
+    .map((b) => Math.hypot(mol.atom(b.a).x - mol.atom(b.b).x, mol.atom(b.a).y - mol.atom(b.b).y))
+    .sort((x, y) => x - y);
+  return l.length ? l[l.length >> 1] : null;
+}
+
+/**
+ * Back to the journal style's size (Leon 2026-12-13): the selected structures (or all) are
+ * scaled so that their bonds have the style's bond length again. When all structures share one
+ * size, the whole selection (arrows, texts, shapes too) scales with them about its middle, so a
+ * scheme keeps its proportions; structures of different sizes are each set back about their own
+ * middle. Returns the number of structures changed.
+ */
+export function resetScale(mol: Molecule, style: DrawingStyle, sel: ObjectSelection | null): number {
+  const atoms = sel === null ? [...mol.atoms.keys()] : [...sel.atoms].filter((id) => mol.atoms.has(id));
+  const comps = structuresOf(mol, atoms)
+    .map((ids) => ({ ids, m: medianBond(mol, new Set(ids)) }))
+    .filter((c): c is { ids: number[]; m: number } => c.m !== null && Math.abs(c.m - 1) > 1e-3);
+  if (!comps.length) return 0;
+  const ms = comps.map((c) => c.m);
+  const same = Math.max(...ms) / Math.min(...ms) < 1.02 && comps.length === structuresOf(mol, atoms).filter((ids) => medianBond(mol, new Set(ids)) !== null).length;
+  if (same) {
+    scaleObjects(mol, style, sel, 1 / ms[0]);
+    return comps.length;
+  }
+  for (const c of comps) scaleObjects(mol, style, { atoms: c.ids, arrows: [], texts: [], shapes: [] }, 1 / c.m);
+  return comps.length;
+}

@@ -61,8 +61,8 @@ import { addNumbers, renumber, structuresOf } from './numbers';
 import { SHAPE_NAMES, cornerRadius, radiusFromHandle, radiusHandle, shapePartAt, shapeSvg } from '../render/shapes';
 import { arrangeScheme } from './arrange';
 import { applyArrowStyle, arrowPanelHtml, bindArrowPanel, styleOf, type ArrowStyle } from './arrow-panel';
-import { dropGroup, expandToGroups, groupSelection, restack, ungroupSelection, type SelectionSets } from './groups';
-import { alignObjects, distributeObjects, mirrorObjects, scaleObjects, selectionBox, SCALE_MAX, SCALE_MIN, type AlignMode, type ObjectSelection } from './align';
+import { dropGroup, expandToGroups, groupSelection, listGroups, restack, selectGroup, ungroupSelection, type SelectionSets } from './groups';
+import { alignObjects, distributeObjects, mirrorObjects, resetScale, scaleObjects, selectionBox, SCALE_MAX, SCALE_MIN, type AlignMode, type ObjectSelection } from './align';
 import { bendThrough, bezierAt, curveGeometry, curveIconSvg, curvePartAt, curveSvg } from '../render/curves';
 import { makeDraggable } from './draggable';
 import { attachStep, placeBond, placePart, placeRing, type Aim, type PlaceHit } from './place';
@@ -1329,6 +1329,30 @@ export class Editor {
     }
     this.commit();
     this.scaleStatus(Math.max(SCALE_MIN, Math.min(SCALE_MAX, factor)));
+  }
+
+  /** Back to the journal style's size: the selected structures (or all) get the style's bond length again. */
+  resetScale(): void {
+    const n = resetScale(this.mol, this.style, this.anySelected() ? this.objectSelection() : null);
+    if (!n) {
+      this.cb.onStatus?.(`Journal size: the ${this.anySelected() ? 'selected structures already have' : 'structures already have'} the ${this.style.name} bond length`);
+      return;
+    }
+    this.commit();
+    this.cb.onStatus?.(`${n} structure${n === 1 ? '' : 's'} back to the ${this.style.name} bond length · Ctrl+Z undoes it`);
+  }
+
+  /** The groups of the drawing (for the Arrange window), in order of creation. */
+  groupList(): { id: number; objects: number }[] {
+    return listGroups(this.mol);
+  }
+
+  /** Selects group `id` (Select tool keeps it; drag to move, Del deletes). */
+  selectGroup(id: number): void {
+    selectGroup(this.mol, this.selectionSets(), id);
+    this.renderOverlay();
+    this.emitChange();
+    this.cb.onStatus?.(this.describeSelection());
   }
 
   private scaleStatus(f: number): void {

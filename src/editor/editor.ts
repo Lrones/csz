@@ -168,6 +168,8 @@ export interface ViewSettings {
   lonePairs: 'off' | 'dots' | 'bar';
   /** Half-coloured bonds with a short gradient instead of a hard cut. */
   bondGradient?: boolean;
+  /** Fully coloured bonds fade into the other atom's colour at its end. */
+  endGradient?: boolean;
   /** With element colours: bond colouring of atoms that set none themselves. */
   bondColoring?: BondColoring;
   /** η-bound rings when circles are off: dashed lines to all ring atoms, or charge-separated. */
@@ -840,6 +842,7 @@ export class Editor {
       lonePairs: this.settings.lonePairs,
       hapticStyle: this.settings.hapticStyle,
       bondGradient: this.settings.bondGradient,
+      endGradient: this.settings.endGradient,
       bondColoring: this.settings.bondColoring,
       atomCip: this.settings.showCip ? this.atomCip : undefined,
       bondCip: this.settings.showCip ? this.bondCip : undefined,

@@ -29,6 +29,11 @@ export interface RenderOptions {
   aromaticCircles?: boolean;
   /** Half-coloured bonds blend with a short gradient in the middle instead of a hard cut. */
   bondGradient?: boolean;
+  /**
+   * Fully coloured bonds between atoms of different colours fade into the other atom's colour
+   * with the same short gradient, right at that atom's end of the bond.
+   */
+  endGradient?: boolean;
   /** Bond colouring of atoms that set none themselves (default 'no'). */
   bondColoring?: BondColoring;
   /**
@@ -791,6 +796,8 @@ interface Ctx {
   aroBonds: Set<number>;
   /** Counter for unique gradient ids. */
   grad?: number;
+  /** While a fully coloured bond is drawn with a fade at one end: the colour it fades into. */
+  fade?: string;
   /** Extent of each drawn label (for highlights), and of its head atom alone. */
   ext?: Map<number, Extent & { head: Extent }>;
   /** Atoms whose (ionic) charge is written at the square bracket around their complex instead. */
@@ -804,9 +811,11 @@ interface Ctx {
 function gradientPaint(ctx: Ctx, p: Point, q: Point, cp: string, cq: string): string {
   ctx.grad = (ctx.grad ?? 0) + 1;
   const id = `csz-g${ctx.grad}`;
+  // A fade at the end of a fully coloured bond: the same blend length, at the far end.
+  const [o1, o2] = ctx.fade === cq ? ['0.8', '1'] : ctx.fade === cp ? ['0', '0.2'] : ['0.4', '0.6'];
   ctx.out.push(
     `<linearGradient id="${id}" gradientUnits="userSpaceOnUse" x1="${fmt(p.x)}" y1="${fmt(p.y)}" x2="${fmt(q.x)}" y2="${fmt(q.y)}">` +
-      `<stop offset="0.4" stop-color="${cp}"/><stop offset="0.6" stop-color="${cq}"/></linearGradient>`,
+      `<stop offset="${o1}" stop-color="${cp}"/><stop offset="${o2}" stop-color="${cq}"/></linearGradient>`,
   );
   return `url(#${id})`;
 }
@@ -1352,6 +1361,37 @@ function drawBond(ctx: Ctx, bond: Bond): void {
     if (!ctx.o.dativeArrows) return drawBond(ctx, { ...bond, a: bond.b, b: bond.a, kind: 'covalent' });
     return drawDativeWedge(ctx, bond);
   }
+  // A fully coloured bond between atoms of different colours can fade into the other atom's
+  // colour at that atom's end: drawn as a two-coloured bond whose gradient sits at the end.
+  const end = endFade(ctx, bond);
+  if (!end) return drawBondLines(ctx, bond);
+  const o = ctx.o;
+  ctx.o = { ...o, bondGradient: true };
+  ctx.fade = end.color;
+  try {
+    drawBondLines(ctx, bond, end);
+  } finally {
+    ctx.o = o;
+    ctx.fade = undefined;
+  }
+}
+
+/** The atom end where a fully coloured bond fades into that atom's own colour, if it does. */
+function endFade(ctx: Ctx, bond: Bond): { atom: number; color: string } | null {
+  if (!ctx.o.endGradient || bond.color || bond.kind === 'dative' || bond.kind === 'dotted') return null;
+  const a = ctx.mol.atom(bond.a);
+  const b = ctx.mol.atom(bond.b);
+  const c = bondColor(ctx, a, bond, b);
+  if (c !== bondColor(ctx, b, bond, a)) return null;
+  const ka = color(ctx, a);
+  const kb = color(ctx, b);
+  if (ka === kb) return null;
+  if (ka === c) return { atom: b.id, color: kb };
+  if (kb === c) return { atom: a.id, color: ka };
+  return null;
+}
+
+function drawBondLines(ctx: Ctx, bond: Bond, fade?: { atom: number; color: string }): void {
   const { mol, o } = ctx;
   const s = o.style;
   const a = mol.atom(bond.a);
@@ -1362,8 +1402,8 @@ function drawBond(ctx: Ctx, bond: Bond): void {
   const bb = ctx.boxes.get(b.id) ?? null;
   const pa = clipAt(pa0, pb0, ba);
   const pb = clipAt(pb0, pa0, bb);
-  const ca = bondColor(ctx, a, bond, b);
-  const cb = bondColor(ctx, b, bond, a);
+  const ca = fade?.atom === a.id ? fade.color : bondColor(ctx, a, bond, b);
+  const cb = fade?.atom === b.id ? fade.color : bondColor(ctx, b, bond, a);
   const len = Math.hypot(pb0.x - pa0.x, pb0.y - pa0.y) || 1;
   const ux = (pb0.x - pa0.x) / len;
   const uy = (pb0.y - pa0.y) / len;

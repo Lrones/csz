@@ -305,6 +305,8 @@ const bondColoringSel = $<HTMLSelectElement>('#bond-coloring');
 bondColoringSel.addEventListener('change', () => editor.updateSettings({ bondColoring: bondColoringSel.value as BondColoring }));
 const gradient = $<HTMLInputElement>('#bond-gradient');
 gradient.addEventListener('change', () => editor.updateSettings({ bondGradient: gradient.checked }));
+const endGradient = $<HTMLInputElement>('#end-gradient');
+endGradient.addEventListener('change', () => editor.updateSettings({ endGradient: endGradient.checked }));
 const dative = $<HTMLInputElement>('#dative-arrows');
 dative.addEventListener('change', () => editor.updateSettings({ dativeArrows: dative.checked }));
 const aroCircles = $<HTMLInputElement>('#aromatic-circles');
@@ -373,8 +375,9 @@ function syncSettingsUi(): void {
   fillColorSelect();
   dative.checked = editor.settings.dativeArrows;
   gradient.checked = !!editor.settings.bondGradient;
+  endGradient.checked = !!editor.settings.endGradient;
   bondColoringSel.value = editor.settings.bondColoring ?? 'no';
-  bondColoringSel.disabled = gradient.disabled = editor.settings.colors !== 'jmol';
+  bondColoringSel.disabled = gradient.disabled = endGradient.disabled = editor.settings.colors !== 'jmol';
   cip.checked = editor.settings.showCip;
   aroCircles.checked = editor.settings.aromaticCircles !== false;
   hapticSel.value = editor.settings.hapticStyle ?? (editor.settings.aromaticCircles === false ? 'ionic' : 'circle');
@@ -1425,7 +1428,7 @@ function drawingSvg(mol: Molecule = editor.mol): string {
   // Letters as outlines in the built-in fonts: the file looks the same in every program.
   const svg = outlineText(renderSvgDocument(
     mol,
-    { style: editor.style, colors: editor.settings.colors, dativeArrows: editor.settings.dativeArrows, aromaticCircles: editor.settings.aromaticCircles, hapticStyle: editor.settings.hapticStyle, bondGradient: editor.settings.bondGradient, bondColoring: editor.settings.bondColoring, lonePairs: editor.settings.lonePairs },
+    { style: editor.style, colors: editor.settings.colors, dativeArrows: editor.settings.dativeArrows, aromaticCircles: editor.settings.aromaticCircles, hapticStyle: editor.settings.hapticStyle, bondGradient: editor.settings.bondGradient, endGradient: editor.settings.endGradient, bondColoring: editor.settings.bondColoring, lonePairs: editor.settings.lonePairs },
     cszMetadata(json),
     (editor.settings.exportScale ?? 100) / 100,
   ));

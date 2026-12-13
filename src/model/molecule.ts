@@ -18,7 +18,24 @@ export type BondKind = 'covalent' | 'dative' | 'dashed' | 'dotted';
  */
 export type BondColoring = 'no' | 'half' | 'full';
 
-export interface Atom {
+/**
+ * Objects grouped with Ctrl+G are selected and moved together (Leon 2026-12-13): every member
+ * carries the group's id. Groups do not nest; a new group replaces the old ones of its members.
+ */
+export interface Grouped {
+  group?: number;
+}
+
+/**
+ * Stacking order of texts, arrows, shapes and curved arrows (Bring to front / Send to back):
+ * below 0 under the structures, 0 and above on top; unset = the default of the kind (shapes
+ * −1, the rest 1). Equal orders keep the default sequence.
+ */
+export interface Stacked extends Grouped {
+  order?: number;
+}
+
+export interface Atom extends Grouped {
   id: number;
   el: string;
   x: number;
@@ -180,7 +197,7 @@ export interface Bracket {
  * A free text box (notes, conditions, formula and molar mass...). (x, y) is the top left corner
  * in model units; lines are separated by "\n". Text may use the label markup _x, ^x, _{..}, ^{..}.
  */
-export interface TextBox {
+export interface TextBox extends Stacked {
   id: number;
   x: number;
   y: number;
@@ -300,7 +317,7 @@ export interface ArrowPoint {
  * middle. Text may use the label markup (_x, ^x, *italic*, **bold**, \alpha).
  * 'failed' is crossed out (x), 'blocked' struck through twice (//).
  */
-export interface Arrow {
+export interface Arrow extends Stacked {
   id: number;
   kind: ArrowKind;
   x1: number;
@@ -379,7 +396,7 @@ export const TOOL_SHAPES: readonly ShapeKind[] = ['rect', 'ellipse', 'line'];
 export const legacyRadius = (sh: { x1: number; y1: number; x2: number; y2: number }): number =>
   Math.min(Math.abs(sh.x2 - sh.x1), Math.abs(sh.y2 - sh.y1), 1.2) * 0.25;
 
-export interface Shape {
+export interface Shape extends Stacked {
   id: number;
   kind: ShapeKind;
   x1: number;
@@ -413,7 +430,7 @@ export type CurveEnd = { atom: number } | { bond: number } | { x: number; y: num
  * signed bulge as a fraction of the distance between the ends (positive = left of the
  * direction from start to end, on screen); unset = automatic, away from the atoms.
  */
-export interface CurvedArrow {
+export interface CurvedArrow extends Stacked {
   id: number;
   kind: 'pair' | 'single';
   from: CurveEnd;
@@ -516,9 +533,17 @@ export class Molecule {
    */
   merge(other: Molecule, dx = 0, dy = 0): number[] {
     const map = new Map<number, number>();
+    // Groups of the inserted part get new ids (they must not join groups of this drawing).
+    const groups = new Map<number, number>();
+    const regroup = <T extends Grouped>(o: T): T => {
+      if (o.group === undefined) return o;
+      if (!groups.has(o.group)) groups.set(o.group, this.newId());
+      o.group = groups.get(o.group);
+      return o;
+    };
     for (const a of other.atoms.values()) {
       const id = this.newId();
-      this.atoms.set(id, { ...a, id, x: a.x + dx, y: a.y + dy });
+      this.atoms.set(id, regroup({ ...a, id, x: a.x + dx, y: a.y + dy }));
       map.set(a.id, id);
     }
     const bondMap = new Map<number, number>();
@@ -545,7 +570,7 @@ export class Molecule {
         if (ids.length) box.describes = ids;
         else delete box.describes;
       }
-      this.texts.set(id, box);
+      this.texts.set(id, regroup(box));
     }
     for (const f of other.ringFills.values()) {
       const id = this.newId();
@@ -553,11 +578,11 @@ export class Molecule {
     }
     for (const a of other.arrows.values()) {
       const id = this.newId();
-      this.arrows.set(id, { ...copyArrow(a), id, x1: a.x1 + dx, x2: a.x2 + dx, y1: a.y1 + dy, y2: a.y2 + dy, ...(a.via ? { via: a.via.map((v) => ({ ...v, x: v.x + dx, y: v.y + dy })) } : {}) });
+      this.arrows.set(id, regroup({ ...copyArrow(a), id, x1: a.x1 + dx, x2: a.x2 + dx, y1: a.y1 + dy, y2: a.y2 + dy, ...(a.via ? { via: a.via.map((v) => ({ ...v, x: v.x + dx, y: v.y + dy })) } : {}) }));
     }
     for (const sh of other.shapes.values()) {
       const id = this.newId();
-      this.shapes.set(id, { ...sh, id, x1: sh.x1 + dx, x2: sh.x2 + dx, y1: sh.y1 + dy, y2: sh.y2 + dy });
+      this.shapes.set(id, regroup({ ...sh, id, x1: sh.x1 + dx, x2: sh.x2 + dx, y1: sh.y1 + dy, y2: sh.y2 + dy }));
     }
     const end = (e: CurveEnd): CurveEnd | null =>
       'atom' in e ? (map.has(e.atom) ? { atom: map.get(e.atom)! } : null) : 'bond' in e ? (bondMap.has(e.bond) ? { bond: bondMap.get(e.bond)! } : null) : { x: e.x + dx, y: e.y + dy };
@@ -565,7 +590,7 @@ export class Molecule {
       const [from, to] = [end(c.from), end(c.to)];
       if (!from || !to) continue;
       const id = this.newId();
-      this.curves.set(id, { ...c, id, from, to });
+      this.curves.set(id, regroup({ ...c, id, from, to }));
     }
     return [...map.values()];
   }
@@ -766,6 +791,8 @@ export class Molecule {
   syncNextId(): void {
     let max = 0;
     for (const map of [this.atoms, this.bonds, this.haptics, this.brackets, this.texts, this.ringFills, this.arrows, this.curves, this.shapes]) for (const k of map.keys()) max = Math.max(max, k);
+    // Group ids are drawn from the same counter.
+    for (const map of [this.atoms, this.texts, this.arrows, this.curves, this.shapes] as Map<number, Grouped>[]) for (const o of map.values()) if (o.group !== undefined) max = Math.max(max, o.group);
     this.nextId = max + 1;
   }
 

@@ -172,6 +172,23 @@ h3 {
   pointer-events: none;
 }
 
+/* Empty drawing: a quiet hint in the middle (not in exports). */
+.empty-hint {
+  position: absolute;
+  left: 50%;
+  top: 45%;
+  transform: translate(-50%, -50%);
+  max-width: min(420px, 80%);
+  text-align: center;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.5;
+  pointer-events: none;
+}
+.empty-hint[hidden] {
+  display: none;
+}
+
 .props {
   display: grid;
   grid-template-columns: auto 1fr;
@@ -1888,6 +1905,17 @@ details.menu .menu-form .search-hits button {
   display: flex;
   align-items: center;
 }
+.arrange-panel #scale-pc {
+  width: 4.2em;
+  font: inherit;
+  padding: 2px 4px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.arrange-panel .row > span.unit {
+  min-width: 0;
+  margin-right: 4px;
+}
 
 /* A new version of the installed app is ready (PWA). */
 .update-bar {
@@ -1912,7 +1940,31 @@ details.menu .menu-form .search-hits button {
    get buttons of at least 40 px. */
 @media (max-width: 1024px) and (min-width: 761px) {
   .topbar {
-    gap: 8px 10px;
+    gap: 8px 6px;
+    padding-left: 8px;
+    padding-right: 8px;
+  }
+  /* Tablet portrait: the whole top bar, zoom included, stays on one line. */
+  .topbar .tag {
+    display: none;
+  }
+  .topbar .group {
+    gap: 4px;
+  }
+  .topbar > button,
+  .topbar > details > summary {
+    padding-left: 7px;
+    padding-right: 7px;
+  }
+  .zoom-ctl #zoom-level {
+    min-width: 50px;
+    padding: 4px 3px;
+  }
+  .zoom-ctl #zoom-fit .fit-text {
+    display: none;
+  }
+  .zoom-ctl #zoom-fit .fit-icon {
+    display: inline;
   }
   main {
     position: relative;
@@ -2038,8 +2090,42 @@ details.menu .menu-form .search-hits button {
   min-width: 62px;
   font-variant-numeric: tabular-nums;
 }
+.zoom-ctl #zoom-fit .fit-icon {
+  display: none;
+}
 .zoom-ctl .icon-btn {
   min-width: 30px;
   font-size: 16px;
   line-height: 1;
+}
+
+/* The scale handle at the corner of the selection. */
+#canvas.over-scale {
+  cursor: nwse-resize;
+}
+
+/* "Snap to grid": symbol above a two-line name, as tall as the other tool buttons. */
+.toolbar .snap-tool {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  padding: 3px 2px;
+  line-height: 1.05;
+  font-size: 11.5px;
+}
+.toolbar .snap-tool .tool-icon {
+  flex: none;
+}
+.toolbar section:first-child .grid button.snap-tool {
+  flex-direction: column;
+  white-space: normal;
+  font-size: 11.5px;
+  gap: 1px;
+}
+.toolbar .snap-tool span {
+  white-space: normal;
+  max-width: 100%;
+  text-align: center;
 }

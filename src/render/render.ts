@@ -3,7 +3,8 @@ import { chargeKind, implicitHydrogens, isOverValent, lonePairCount } from '../m
 import { ABBREVIATIONS, abbreviation, isParsed } from '../model/abbreviations';
 import { markupSegs, textSegs, type Seg } from '../model/label-parser';
 import { elementColor, isElementSymbol, isMetal, shownSymbol } from '../model/elements';
-import type { Atom, Bond, BondColoring, Bracket, Molecule, Point, TextBox } from '../model/molecule';
+import type { Arrow, Atom, Bond, BondColoring, Bracket, CurvedArrow, Molecule, Point, Shape, TextBox } from '../model/molecule';
+import { stackedLayers } from '../model/stacking';
 import { capHeight, measureText, textHull } from './fonts';
 import { arrowExtent, arrowSvg } from './arrows';
 import { curveExtent, curveSvg } from './curves';
@@ -2233,8 +2234,12 @@ export function renderBody(mol: Molecule, o: RenderOptions): string {
   ctx.ext = new Map();
   for (const a of mol.atoms.values()) if (boxes.get(a.id)) drawLabel(ctx, a);
   const labels = ctx.out.splice(0);
-  // Shapes of the figure (frames, highlights, lines) under everything else.
-  for (const sh of mol.shapes.values()) ctx.out.push(shapeSvg(sh, o.style));
+  // Shapes of the figure (frames, highlights, lines) under everything else, and whatever was
+  // sent to the back; texts, arrows and curved arrows (and shapes brought to the front) on top.
+  const layers = stackedLayers(mol, (kind, x) =>
+    kind === 'shape' ? shapeSvg(x as Shape, o.style) : kind === 'text' ? textBoxSvg(x as TextBox, o.style) : kind === 'arrow' ? arrowSvg(x as Arrow, o.style) : curveSvg(mol, x as CurvedArrow, o.style),
+  );
+  ctx.out.push(...layers.under);
   // Ring fills at the very bottom, under highlights and bonds. A fill whose ring was broken
   // (a bond removed) is not drawn.
   for (const f of mol.ringFills.values()) {
@@ -2292,9 +2297,7 @@ export function renderBody(mol: Molecule, o: RenderOptions): string {
   }
   drawAnnotations(ctx);
   for (const br of mol.brackets.values()) drawBracket(ctx, br);
-  for (const t of mol.texts.values()) ctx.out.push(textBoxSvg(t, o.style));
-  for (const a of mol.arrows.values()) ctx.out.push(arrowSvg(a, o.style));
-  for (const c of mol.curves.values()) ctx.out.push(curveSvg(mol, c, o.style));
+  ctx.out.push(...layers.over);
   // Signs the fonts lack (⊕ ⊖, arrows) are drawn as outlines, the same as in an exported SVG.
   return outlineText(ctx.out.join('\n'), HAS_DRAWN_SIGN);
 }

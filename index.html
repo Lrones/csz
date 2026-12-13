@@ -43,7 +43,7 @@
               <button type="submit">Insert</button>
             </form>
           </div>
-          <div class="menu-form">
+          <div class="menu-form" id="online-search">
             <span class="menu-form-title">Online structure search</span>
             <form id="cas-form">
               <input id="cas-input" type="text" placeholder="Name, CAS no., SMILES, InChI, InChIKey" spellcheck="false" autocomplete="off" aria-label="Search term" />
@@ -91,6 +91,11 @@
           <span class="set-ctl set-checks">
             <label title="Show faintly where a ring, template or bond goes before you click (mouse)"><input type="checkbox" id="ghost-preview" checked /> Preview before placing</label>
             <label title="Once a pen is used on a tablet, the pen draws and one finger moves the drawing (two fingers zoom). Off: fingers draw too."><input type="checkbox" id="pen-fingers-pan" checked /> Pen draws, fingers move</label>
+            <label title="Keep a backup of the drawing in this browser (never uploaded); it comes back on the next start after a closed tab or a crash"><input type="checkbox" id="autosave" checked /> Back up in this browser</label>
+          </span>
+          <span class="set-label">Privacy</span>
+          <span class="set-ctl set-checks">
+            <label title="Switches the online structure search off completely: the app then makes no connection to any server (for company approvals)"><input type="checkbox" id="strict-offline" /> Strictly offline</label>
           </span>
           <span class="set-label" title="CAS Common Chemistry API token for the online structure search (File menu)">CAS token</span>
           <span class="set-ctl set-token">
@@ -103,7 +108,7 @@
           </span>
         </div>
       </details>
-<button type="button" id="arrange-toggle" title="Arrange: align, space evenly, mirror and line up the selected objects (or everything) in a movable window">Arrange</button>
+<button type="button" id="arrange-toggle" title="Arrange: line up, align, space, group, order, scale and mirror the selection (or everything)">Arrange</button>
       <button type="button" id="props-toggle" title="Structure properties: formula, masses, SMILES, InChI (click to copy); label with the ticked properties and mass spectrum">Properties</button>
       <div class="group">
         <button data-cmd="undo" class="icon-btn" title="Undo (Ctrl+Z)" aria-label="Undo" disabled><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg></button>
@@ -116,7 +121,7 @@
         <button type="button" id="zoom-out" class="icon-btn" title="Zoom out (mouse wheel)" aria-label="Zoom out">−</button>
         <button type="button" id="zoom-level" title="Zoom level · click: back to 100 %" aria-label="Zoom level, click for 100 %">100 %</button>
         <button type="button" id="zoom-in" class="icon-btn" title="Zoom in (mouse wheel). Zoomed in, the pointer reaches less far and Shift + wheel turns in finer steps." aria-label="Zoom in">+</button>
-        <button type="button" id="zoom-fit" title="Fit the whole drawing into the view" aria-label="Fit to view">Fit</button>
+        <button type="button" id="zoom-fit" title="Fit the whole drawing into the view" aria-label="Fit to view"><span class="fit-text">Fit</span><span class="fit-icon" aria-hidden="true">⤢</span></button>
       </div>
       <div class="group narrow-only" id="narrow-toggles">
         <button data-drawer="tools" title="Show or hide the tools">Tools</button>
@@ -132,19 +137,19 @@
             <button data-tool="draw" class="active" title="Draw: click, drag or sketch freehand">✎ Draw</button>
             <button data-ring="saturated" data-n="6" id="ring-tool" aria-haspopup="true">Ring</button>
             <button data-tool="select" id="select-tool" aria-haspopup="true" title="Select with a rectangle or a freehand lasso (the pop-up switches); drag the selection to move it, Del deletes it"></button>
-            <button data-tool="bracket" id="bracket-tool" aria-haspopup="true" title="Brackets: drag a rectangle, or tap a structure to enclose it. The pop-up picks square [ ], round ( ) or curly { }; right-click a bracket for its kind, charge or n."></button>
+            <button data-tool="bracket" id="bracket-tool" aria-haspopup="true" title="Brackets: drag a rectangle or tap a structure. The pop-up picks [ ], ( ) or { }; right-click a bracket for charge or n."></button>
             <button data-tool="text" title="Text box: click where the text should start and type; click a text box to edit it, drag to move it. Markup: _2 subscript, ^+ superscript, _{12} ^{2+}"><span class="text-tool-icon">T</span> Text</button>
-            <button data-tool="align" title="Align bonds with the angle grid: click a bond to turn it to the nearest grid angle, Shift+click turns the whole structure with it (only the selected part when the bond is selected). Mouse wheel over a bond: next grid angle (Shift: whole structure or selected part)"><svg class="tool-icon" viewBox="0 0 16 14" width="15" height="13" aria-hidden="true"><path d="M2 12 L14 2" /><path d="M2 12 H14 M2 12 V1" stroke-dasharray="1.6 1.6" /></svg> Align</button>
+            <button data-tool="align" class="snap-tool" title="Snap to grid: click a bond to turn it onto the angle grid; Shift+click turns the whole structure (or the selected part). Wheel over a bond: next grid angle"><svg class="tool-icon" viewBox="0 0 16 14" width="15" height="13" aria-hidden="true"><path d="M2 12 L14 2" /><path d="M2 12 H14 M2 12 V1" stroke-dasharray="1.6 1.6" /></svg><span>Snap to<br />grid</span></button>
           </div>
         </section>
         <section>
           <h3>Scheme</h3>
-          <div class="grid" id="arrow-buttons" title="Scheme arrows: drag to draw (snaps to the angle grid, Shift: free), click for a standard arrow. Click an arrow to write conditions above and below; drag its ends to change it."></div>
+          <div class="grid" id="arrow-buttons" title="Scheme arrows and shapes: drag to draw, click for a standard arrow; double-click an arrow for its conditions."></div>
         </section>
         <section class="actions">
           <h3>Actions</h3>
           <div class="grid" id="action-buttons" title="One-off commands: they act once on the selection (or everything) and leave the current tool as it is">
-            <button data-cmd="collapse" title="Label: turn the selected substituent into a text label at its attachment point (CO2Et, NO2, CH2CH2OH...), or expand the selected label (or the one under the pointer) back into skeletal formula">⇄ Label</button>
+            <button data-cmd="collapse" title="Label: turn the selected substituent into a label (CO2Et, NO2…), or expand a selected label back into skeletal formula">⇄ Label</button>
             <button data-cmd="clean" title="Clean structure: standard bond lengths and angles for the selection, or everything when nothing is selected (Shift+C)">✧ Clean</button>
           </div>
         </section>
@@ -212,6 +217,7 @@
 
       <div class="canvas-wrap">
         <svg id="canvas" xmlns="http://www.w3.org/2000/svg"></svg>
+        <div id="empty-hint" class="empty-hint" hidden><b>Draw</b>, sketch freehand or paste a structure (SMILES, Molfile, ChemDraw) with <kbd>Ctrl</kbd>+<kbd>V</kbd></div>
         <div id="status" class="status"></div>
         <div id="props-panel" class="ms-panel props-panel" role="dialog" aria-label="Structure properties" hidden>
           <div class="ms-head props-head">

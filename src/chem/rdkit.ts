@@ -184,6 +184,32 @@ function freshLayout(rd: { set_new_coords(useCoordGen?: boolean): boolean; get_v
   return bondSpread(plain) < bad - 0.3 ? plain : coordgen;
 }
 
+/**
+ * A Molfile (V2000 or V3000) with its own coordinates, e.g. pasted from another program.
+ * V3000 is read directly; V2000 goes through RDKit. Returns null when it cannot be read.
+ */
+export async function molblockToMolecule(text: string): Promise<Molecule | null> {
+  if (/\bV3000\b/.test(text)) {
+    try {
+      const m = fromMolfileV3000(text);
+      if (m.atoms.size) return m;
+    } catch {
+      /* try RDKit */
+    }
+  }
+  const R = await loadRDKit();
+  const rd = R.get_mol(text);
+  if (!rd) return null;
+  try {
+    const mol = fromMolfileV3000(rd.get_v3Kmolblock());
+    // A Molfile without coordinates (all at 0,0) gets a fresh layout.
+    const flat = [...mol.atoms.values()].every((a) => Math.abs(a.x) < 1e-6 && Math.abs(a.y) < 1e-6);
+    return flat && mol.atoms.size > 1 ? freshLayout(rd) : mol;
+  } finally {
+    rd.delete();
+  }
+}
+
 /** Parses SMILES and lays it out with RDKit's CoordGen. Returns null on a parse error. */
 export async function smilesToMolecule(smiles: string): Promise<Molecule | null> {
   const R = await loadRDKit();

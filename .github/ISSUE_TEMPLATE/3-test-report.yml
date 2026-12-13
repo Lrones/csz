@@ -1,0 +1,70 @@
+name: Test report
+description: Your results for the test tasks in the notes for testers
+title: "[Test report] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        The tasks are in the [notes for testers](https://github.com/Lrones/csz/blob/main/docs/beta-testing.md#test-tasks-about-30-minutes).
+        You can also send this report by email instead. **GitHub issues are public: do not attach confidential structures.**
+  - type: input
+    id: version
+    attributes:
+      label: CSZ version
+      description: Shown next to the CSZ logo
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Browser and device
+    validations:
+      required: true
+  - type: input
+    id: chemdraw
+    attributes:
+      label: ChemDraw version
+      description: Only if you did task 13 or the ChemDraw check
+  - type: textarea
+    id: tasks
+    attributes:
+      label: Tasks
+      description: For each task you tried, write worked, worked but… or stuck, and what happened.
+      value: |
+        1. First drawing:
+        2. Elements and charges by keyboard:
+        3. Atom menu:
+        4. Stereochemistry:
+        5. SMILES and search:
+        6. Freehand:
+        7. Reaction scheme:
+        8. Organometallics:
+        9. Style and export:
+        10. Properties:
+        11. Save and reopen:
+        12. Tablet:
+        13. ChemDraw:
+    validations:
+      required: true
+  - type: textarea
+    id: annoying
+    attributes:
+      label: The three most annoying things
+  - type: textarea
+    id: missing
+    attributes:
+      label: Missing for real work
+  - type: dropdown
+    id: switch
+    attributes:
+      label: Would you use CSZ instead of your current program?
+      options:
+        - 1 (never)
+        - "2"
+        - "3"
+        - "4"
+        - 5 (right away)
+  - type: textarea
+    id: why
+    attributes:
+      label: Why?

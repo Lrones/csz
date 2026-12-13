@@ -1,0 +1,48 @@
+name: Bug report
+description: Something in the CSZ beta does not work or looks wrong
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you! **GitHub issues are public: do not attach confidential structures.**
+  - type: input
+    id: version
+    attributes:
+      label: CSZ version
+      description: Shown next to the CSZ logo, e.g. v0.1.0-beta.6
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Browser and device
+      placeholder: e.g. Chrome 131 on Windows 11, Safari on iPad with pencil
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: What I did
+      placeholder: "1. ...\n2. ..."
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What I expected
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened
+      description: A screenshot helps a lot (paste or drag it here).
+    validations:
+      required: true
+  - type: textarea
+    id: structure
+    attributes:
+      label: Structure
+      description: SMILES, or an attached `.csz` file, only if it is not confidential.
+      render: text

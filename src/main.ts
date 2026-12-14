@@ -1218,6 +1218,8 @@ $('#cas-form').addEventListener('submit', async (e) => {
 
 // ---------------------------------------------------------------- files (all local)
 
+// Browsers may add their own extension for well-known types (application/json → .json), so file types
+// without a registered MIME type (.csz) are saved as application/octet-stream.
 function download(name: string, content: string | Uint8Array, type: string): void {
   const url = URL.createObjectURL(new Blob([content as BlobPart], { type }));
   const a = document.createElement('a');
@@ -1427,7 +1429,7 @@ const commands: Record<string, () => void> = {
   collapse: () => void editor.toggleLabel(),
   new: () => editor.setMolecule(new Molecule()),
   open: () => fileInput.click(),
-  save: () => download('structure.csz', editor.serialize(), 'application/json'),
+  save: () => download('structure.csz', editor.serialize(), 'application/octet-stream'),
   'export-svg': () => download('structure.svg', drawingSvg(), 'image/svg+xml'),
   'export-cdxml': () => void exportCdxml(),
   'export-cdx': () => void exportCdx(),

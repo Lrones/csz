@@ -1,0 +1,28 @@
+name: Wish
+description: A feature or a change you would like to see
+labels: [enhancement]
+body:
+  - type: textarea
+    id: wish
+    attributes:
+      label: What I would like
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why it helps
+      description: What you are trying to do, and how you do it today (in CSZ or another program).
+  - type: dropdown
+    id: importance
+    attributes:
+      label: How important is it for you?
+      options:
+        - I cannot use CSZ for real work without it
+        - It would save me a lot of time
+        - Nice to have
+  - type: input
+    id: version
+    attributes:
+      label: CSZ version
+      description: Shown next to the CSZ logo

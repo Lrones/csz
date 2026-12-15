@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Notes for testers (test tasks, privacy, known limitations)
+    url: https://github.com/Lrones/csz/blob/main/docs/beta-testing.md
+    about: Read this first. You can also send feedback by email to the person who invited you instead of opening a public issue.

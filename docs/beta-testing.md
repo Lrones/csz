@@ -19,6 +19,40 @@ Quick tour:
 - **MS** shows the simulated high-resolution mass spectrum of the selection.
 - Save as `.csz`; export SVG or PNG (both reopen for editing), PDF, EPS, CDXML, CDX (ChemDraw binary) or Molfile.
 
+## Test tasks (about 30 minutes)
+
+Please work through as many tasks as you like, in any order. Try each one first **without** reading the help: where
+you get stuck is the most useful thing you can tell us. For each task, note **worked**, **worked, but…** or
+**stuck**, and a sentence on what happened. Use your own chemistry where a task leaves room; only use structures
+that are not confidential if you send them along.
+
+1. **First drawing.** Without any help, draw ethyl acetate. Then draw a molecule from your own work. Where did you
+   hesitate?
+2. **Elements and charges by keyboard.** Hover an atom and type `O`, `N`, `C` `l`, `B` `r`; add a charge with `+` or
+   `-`. Does the label sit where you expect?
+3. **Atom menu.** Right-click (tablet: long press) an atom: give it a ¹³C label, a partial charge and a lone pair.
+4. **Stereochemistry.** Draw (S)-ibuprofen with a wedge. Switch on Settings → R/S, E/Z. Is the descriptor right?
+   Do the same for an E/Z double bond.
+5. **SMILES and search.** File → Insert SMILES: `CN1C=NC2=C1C(=O)N(C(=O)N2C)C` (caffeine). Then use File → Online structure
+   search with a name or CAS number (only the text you type is sent, see Privacy). Press **Clean**. Is the layout tidy?
+6. **Freehand.** Sketch a six-membered ring and a zigzag chain with the mouse or a pen. Is it recognised?
+7. **Reaction scheme.** Draw two structures, put a reaction arrow between them with conditions above and below,
+   and add a curved electron arrow from a lone pair to a bond. Line the scheme up with **Arrange**.
+8. **Organometallics.** Draw a metal complex you know (e.g. from **Templates**, or a SMILES such as
+   `N->[Pt](Cl)(Cl)<-N`). Are the bonds, ligands and charges shown the way you would publish them?
+9. **Style and export.** Pick a journal style in Settings, export **SVG**, **PNG** and **PDF**, and look at the files
+   in another program. Open the PNG again in CSZ (File → Open): can you still edit it?
+10. **Properties.** Open **Properties**: are formula, mass and exact mass right? Look at the mass spectrum (**MS**).
+11. **Save and reopen.** Save as `.csz`, reload the page, open the file again. Is everything still there?
+12. **Tablet** (if you have one): tap an atom to pick an element, long press for the menu, draw with the pen.
+13. **ChemDraw** (if you have it): export **CDXML** and **CDX** and open them in ChemDraw, and open one of your
+    ChemDraw files in CSZ. For a thorough check, follow the [ChemDraw check](chemdraw-check.md).
+
+At the end, three short questions help a lot:
+- What were the three most annoying things?
+- What is missing that you would need to use CSZ for real work?
+- Would you use CSZ instead of your current program (1 = never, 5 = right away), and why?
+
 ## Privacy
 
 Everything runs in your browser. Your drawings are never uploaded. The only network access is the optional
@@ -28,18 +62,35 @@ blocks every other connection.
 
 ## Known limitations of this beta
 
-- Not yet available: name → structure. CDXML and CDX files have not been checked in ChemDraw itself yet.
+- Not yet available: name → structure, pasting from other programs through the system clipboard, automatic saving.
+  CDXML and CDX files have not been checked in ChemDraw itself yet (task 13 helps).
 - The layout is made for PC and tablet; phones only get a basic layout.
 - Files saved with a beta may need to be opened again in a later version if the `.csz` format changes; keep your
   important structures also as Molfile.
 
 ## Giving feedback
 
-Please report bugs and wishes as a [GitHub issue](https://github.com/Lrones/csz/issues/new/choose)
-(or, if you have no GitHub account, to the person who sent you the beta). Helpful to include:
+Two ways, whichever is easier for you:
 
-- the version shown next to the CSZ logo (e.g. `v0.1.0-beta.1`), your browser and device;
-- what you did, what you expected and what happened;
-- if possible the structure as `.csz` or SMILES and a screenshot.
+- **By email** to the person who invited you: reply to the invitation, copy the form below and fill it in. Files
+  (`.csz`, screenshots) can go along as attachments, and nothing becomes public.
+- **As a GitHub issue:** [choose a form](https://github.com/Lrones/csz/issues/new/choose) for a bug, a wish or your
+  whole test report. **GitHub issues are public: do not attach confidential structures.**
 
-**Do not attach confidential structures to public issues.** GitHub issues are public.
+```text
+CSZ version (next to the CSZ logo):
+Browser and device:
+ChemDraw version (only for task 13):
+
+Task | worked / worked, but… / stuck | what happened
+1    |                              |
+2    |                              |
+...
+
+Three most annoying things:
+Missing for real work:
+Would use CSZ instead of my current program (1–5), why:
+```
+
+For a single bug, please include what you did, what you expected and what happened, and if possible the structure
+as `.csz` or SMILES and a screenshot.

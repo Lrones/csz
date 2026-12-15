@@ -1661,7 +1661,8 @@ function copyToSystem(cut: boolean, data?: DataTransfer | null): boolean {
       try {
         const items = await make();
         await navigator.clipboard.write([new ClipboardItem(items as Record<string, Blob | Promise<Blob>>)]);
-        statusEl.textContent = `${done}: picture (${Object.keys(items).includes('image/svg+xml') ? 'SVG + ' : ''}PNG, ${dpi === 96 ? 'true size' : '300 dpi'}) · paste into Word, PowerPoint, ChemDraw or another CSZ window`;
+        const noVector = copyVector() && !Object.keys(items).includes('image/svg+xml') ? ' · this browser copies no SVG (vector): use Edge or Chrome, or File → Export → SVG' : '';
+        statusEl.textContent = `${done}: picture (${Object.keys(items).includes('image/svg+xml') ? 'SVG + ' : ''}PNG, ${dpi === 96 ? 'true size' : '300 dpi'}) · paste into Word, PowerPoint, ChemDraw or another CSZ window${noVector}`;
         return;
       } catch (err) {
         error = `${(err as Error).name}: ${(err as Error).message}`;

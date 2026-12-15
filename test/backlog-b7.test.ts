@@ -2,12 +2,13 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { placeLinkedRing, placeRingToAtom, ringRadius } from '../src/editor/place';
 import { applyBondTool } from '../src/editor/sketch';
 import { Molecule, dist } from '../src/model/molecule';
-import { colorsWholeLabel, labelHydrogens, renderBody, setLabelColorDefault, setLabelHydrogens } from '../src/render/render';
+import { colorsWholeLabel, hasLabel, labelHydrogens, renderBody, setLabelColorDefault } from '../src/render/render';
+import { formula, newAtomHCount, setAutoHydrogens } from '../src/model/chemistry';
 import { STYLES } from '../src/render/style';
 import { parseCdxml, toCdxml } from '../src/io/cdxml';
 import { parseCsz, serializeCsz } from '../src/io/csz';
 import { parseMetalStereo, stereoShape } from '../src/chem/metal-stereo';
-import { smilesToMolecule } from '../src/chem/rdkit';
+import { analyse, smilesToMolecule } from '../src/chem/rdkit';
 import { transPair } from '../src/model/coordination';
 
 const style = STYLES[0];
@@ -74,28 +75,30 @@ describe('bold double and triple bonds', () => {
   });
 });
 
-describe('global hydrogen and label colour settings', () => {
+describe('automatic H and label colour settings', () => {
   afterEach(() => {
-    setLabelHydrogens({ carbon: true, hetero: true });
+    setAutoHydrogens({ carbon: true, hetero: true });
     setLabelColorDefault(true);
   });
 
-  it('hide the written H of carbon or heteroatom labels; a set H count stays', () => {
+  it('auto H off: new atoms get H count 0, are drawn with their label and count no H', async () => {
+    setAutoHydrogens({ carbon: false, hetero: true });
+    expect(newAtomHCount('C')).toBe(0);
+    expect(newAtomHCount('O')).toBeUndefined();
+    expect(newAtomHCount('Fe')).toBeUndefined();
+    setAutoHydrogens({ carbon: true, hetero: false });
+    expect(newAtomHCount('C')).toBeUndefined();
+    expect(newAtomHCount('N')).toBe(0);
     const m = new Molecule();
-    const c = m.addAtom('C', 0, 0, );
-    const o = m.addAtom('O', 1, 0);
-    m.addBond(c.id, o.id);
-    const n = m.addAtom('N', 3, 0);
-    n.hCount = 2;
-    expect(labelHydrogens(m, c, style)).toBe(3);
-    expect(labelHydrogens(m, o, style)).toBe(1);
-    setLabelHydrogens({ carbon: false, hetero: true });
+    const c = m.addAtom('C', 0, 0, { hCount: 0 });
+    const d = m.addAtom('C', 1, 0);
+    m.addBond(c.id, d.id);
+    expect(hasLabel(m, c)).toBe(true);
     expect(labelHydrogens(m, c, style)).toBe(0);
-    expect(labelHydrogens(m, o, style)).toBe(1);
-    setLabelHydrogens({ carbon: true, hetero: false });
-    expect(labelHydrogens(m, o, style)).toBe(0);
-    expect(labelHydrogens(m, n, style)).toBe(2);
-  });
+    expect(formula(m).formula).toBe('C2H3');
+    const a = await analyse(m);
+    expect(a!.smiles).toBe('[C]C');
+  }, 60000);
 
   it('label colours: all elements by default, an atom can choose the head atom (kept in .csz)', () => {
     const m = new Molecule();

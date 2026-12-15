@@ -4,7 +4,7 @@ import { applyCollapse, expandLabel, planCollapse } from '../chem/collapse';
 import { analyse, cleanStructure, isRDKitLoaded, loadRDKit } from '../chem/rdkit';
 import { parseCsz, serializeCsz } from '../io/csz';
 import { alignBond, snapToBondGrid, swingOnBondGrid } from './nudge';
-import { chargeKind, formula, formulaMarkup, implicitHydrogens, valenceMessage, valenceProblems } from '../model/chemistry';
+import { chargeKind, formula, formulaMarkup, implicitHydrogens, newAtomHCount, valenceMessage, valenceProblems } from '../model/chemistry';
 import { bondsIn as chargeFormBondsIn, drawnForm, groupBonds, modelForm, setForm, type ChargeForm } from '../model/charge-form';
 import { ABBREVIATIONS, abbreviation, attachmentElement, findAbbreviation } from '../model/abbreviations';
 import { defaultHighlight, elementColor, genericFromTyped, isElementSymbol, isMetal, setCustomElementColors, shownSymbol } from '../model/elements';
@@ -360,6 +360,8 @@ export class Editor {
   /** Draw tool: the last click on a bond (for its double click) and the atom selected by a click (for the next one). */
   private lastDrawTap: { time: number; x: number; y: number; bond: number } | null = null;
   private drawAnchor: number | null = null;
+  /** First atom id of the gesture or key press under way: atoms from it on are newly drawn. */
+  private drawFrom: number | null = null;
   /** The ring tool's hint for a linking drag was shown in this gesture. */
   private linkHinted = false;
   /** Mouse position over the drawing (model units), for keyboard paste. */
@@ -396,8 +398,8 @@ export class Editor {
     svg.parentElement!.appendChild(this.wheelEl);
     svg.addEventListener('pointerdown', (e) => this.onPointerDown(e));
     svg.addEventListener('pointermove', (e) => this.onPointerMove(e));
-    svg.addEventListener('pointerup', (e) => this.onPointerUp(e));
-    svg.addEventListener('pointercancel', (e) => this.onPointerUp(e));
+    svg.addEventListener('pointerup', (e) => this.pointerUp(e));
+    svg.addEventListener('pointercancel', (e) => this.pointerUp(e));
     svg.addEventListener('pointerleave', () => {
       this.pointer = null;
       this.setHover(null);
@@ -706,6 +708,11 @@ export class Editor {
    * (no automatic relief of crowding there; that runs for Clean, SMILES and templates).
    */
   commit(): void {
+    if (this.drawFrom !== null) {
+      // Atoms drawn by this gesture or key: no automatic H where Settings → Auto H is off.
+      for (const a of this.mol.atoms.values()) if (a.id >= this.drawFrom && a.hCount === undefined && !a.abbr) a.hCount = newAtomHCount(a.el);
+      this.drawFrom = null;
+    }
     renumber(this.mol, this.style); // compound numbers stay consecutive in reading order
     const snap = serializeCsz(this.mol);
     if (snap !== this.history[this.historyIndex]) {
@@ -1626,8 +1633,18 @@ export class Editor {
     return 'η bond · Del delete, right-click for more';
   }
 
+  /** A pointer gesture ends: atoms it drew get the automatic H rule (Settings → Auto H) at its commit. */
+  private pointerUp(e: PointerEvent): void {
+    try {
+      this.onPointerUp(e);
+    } finally {
+      this.drawFrom = null;
+    }
+  }
+
   private onPointerDown(e: PointerEvent): void {
     if (e.button === 2) return;
+    this.drawFrom = this.mol.peekId();
     if (!this.menu.hidden) {
       // A press on the drawing while a context menu is open only closes the menu.
       this.closeMenu();
@@ -3995,7 +4012,8 @@ export class Editor {
     a.collapsed = undefined;
     a.expandedFrom = undefined;
     a.showLabel = undefined;
-    a.hCount = undefined;
+    // Automatic H, or none where Settings → Auto H is off for this kind of atom.
+    a.hCount = newAtomHCount(el);
     if (a.isotope) a.isotope = undefined;
   }
 
@@ -4252,6 +4270,7 @@ export class Editor {
       this.keyTarget = h.id;
     } else {
       // Empty space: create the atom under the cursor and keep it as the hover target.
+      this.drawFrom = this.mol.peekId();
       const a = this.mol.addAtom('C', this.cursor.x, this.cursor.y);
       this.setLabel(a.id, res.label, res.abbr);
       used(false);

@@ -516,6 +516,11 @@ export class Molecule {
     return this.nextId++;
   }
 
+  /** The id the next new object will get (nothing is reserved). */
+  peekId(): number {
+    return this.nextId;
+  }
+
   addAtom(el: string, x: number, y: number, extra: Partial<Atom> = {}): Atom {
     const atom: Atom = { id: this.newId(), el, x, y, charge: 0, ...extra };
     this.atoms.set(atom.id, atom);

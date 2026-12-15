@@ -88,24 +88,6 @@ function textWidth(s: string, size: number, italic = false, bold = false): numbe
 let cur: DrawingStyle = STYLES[0];
 const subOf = (fs: number) => fs * (cur.subScale ?? 0.7);
 
-/**
- * Settings → Hydrogens (Leon 2026-12-14), for the whole app: whether labels of carbon and of
- * heteroatoms write their automatic hydrogens (CH₃, OH) or only the symbol (C, O). Hidden
- * hydrogens still count chemically (formula, mass, SMILES); an H count set on an atom is
- * always written.
- */
-export interface LabelHydrogens {
-  carbon: boolean;
-  hetero: boolean;
-}
-let labelH: LabelHydrogens = { carbon: true, hetero: true };
-export function setLabelHydrogens(h: LabelHydrogens): void {
-  labelH = { ...h };
-}
-export function labelHydrogenSetting(): LabelHydrogens {
-  return { ...labelH };
-}
-
 /** Settings → Label colours (Leon 2026-12-15): group labels with several elements in element colours: every element (default) or the head atom only. */
 let labelColorAll = true;
 export function setLabelColorDefault(all: boolean): void {
@@ -116,12 +98,10 @@ export function colorsWholeLabel(atom: Atom): boolean {
   return atom.colorLabel ?? labelColorAll;
 }
 
-/** Hydrogens written in an atom's label: none where the style or the settings hide them. */
+/** Hydrogens written in an atom's label: none on heteroatoms when the style hides them. */
 export function labelHydrogens(mol: Molecule, atom: Atom, style: DrawingStyle = cur): number {
   if (isMetal(atom.el)) return 0;
-  if (atom.hCount === undefined) {
-    if (atom.el === 'C' ? !labelH.carbon : !labelH.hetero || style.hetH === false) return 0;
-  }
+  if (atom.el !== 'C' && style.hetH === false && atom.hCount === undefined) return 0;
   return implicitHydrogens(mol, atom);
 }
 

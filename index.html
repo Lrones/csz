@@ -89,10 +89,10 @@
             <label title="Aromatic rings (benzene, pyridine...) with a circle instead of alternating double bonds"><input type="checkbox" id="aromatic-circles" /> Aromatic circles</label>
             <label title="CIP descriptors at stereocentres and stereogenic double bonds"><input type="checkbox" id="show-cip" /> R/S, E/Z</label>
           </span>
-          <span class="set-label" title="Whether labels write their automatic hydrogens. Hidden hydrogens still count in formula, masses and SMILES; an H count set in an atom's menu is always written.">Hydrogens</span>
-          <span class="set-ctl set-checks" title="Whether labels write their automatic hydrogens. Hidden hydrogens still count in formula, masses and SMILES; an H count set in an atom's menu is always written.">
-            <label><input type="checkbox" id="h-carbon" checked /> On carbon labels (CH₃)</label>
-            <label><input type="checkbox" id="h-hetero" checked /> On heteroatoms (OH, NH₂)</label>
+          <span class="set-label" title="Whether new atoms are saturated with hydrogen automatically. Off: a new atom gets no hydrogen (H count 0) and shows its label, e.g. C or O; formula, masses and SMILES count no H for it. Atoms already drawn keep their hydrogens; an atom's menu sets its H count.">Auto H</span>
+          <span class="set-ctl set-checks" title="Whether new atoms are saturated with hydrogen automatically. Off: a new atom gets no hydrogen (H count 0) and shows its label, e.g. C or O; formula, masses and SMILES count no H for it. Atoms already drawn keep their hydrogens; an atom's menu sets its H count.">
+            <label><input type="checkbox" id="h-carbon" checked /> New carbon atoms</label>
+            <label><input type="checkbox" id="h-hetero" checked /> New heteroatoms</label>
           </span>
           <span class="set-label" title="With element colours: group labels with several elements (CO₂Et, CH₂Cl) in colour. An atom's menu can choose otherwise.">Label colours</span>
           <span class="set-ctl"><select id="label-colors" aria-label="Label colours" title="With element colours: group labels with several elements (CO₂Et, CH₂Cl) in colour. An atom's menu can choose otherwise."><option value="all">all elements</option><option value="head">head atom only</option></select></span>

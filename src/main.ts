@@ -1596,23 +1596,11 @@ const CSZ_TYPE = 'application/x-csz';
  */
 const LAST_COPY_KEY = 'csz.lastCopy.v1';
 const pngSize = (b: Uint8Array) => (b.length > 24 ? `${(b[16] << 24) | (b[17] << 16) | (b[18] << 8) | b[19]}x${(b[20] << 24) | (b[21] << 16) | (b[22] << 8) | b[23]}` : '');
-/**
- * The browser re-encodes a copied PNG without its resolution, so Office takes it as 96 dpi:
- * at true size the picture is made at 96 dpi; otherwise at 300 dpi (sharp, about 3× too large).
- */
-const COPY_SIZE_KEY = 'csz.copyTrueSize.v1';
-/** Also an SVG (vector) on the clipboard: Word and PowerPoint take it (Leon 2026-12-15, Edge and Firefox). */
+/** Also an SVG (vector) on the clipboard: Word and PowerPoint take it (Leon 2026-12-15, Edge; Firefox copies no SVG). */
 const COPY_SVG_KEY = 'csz.copySvg.v1';
 const copyVector = () => {
   try {
     return localStorage.getItem(COPY_SVG_KEY) !== '0';
-  } catch {
-    return true;
-  }
-};
-const copyTrueSize = () => {
-  try {
-    return localStorage.getItem(COPY_SIZE_KEY) !== '0';
   } catch {
     return true;
   }
@@ -1640,7 +1628,9 @@ function copyToSystem(cut: boolean, data?: DataTransfer | null): boolean {
       return;
     }
     const supports = (t: string) => (typeof ClipboardItem.supports === 'function' ? ClipboardItem.supports(t) : t === 'image/png');
-    const dpi = copyTrueSize() ? 96 : 300;
+    // 300 dpi (Leon 2026-12-15: 96 dpi is too blurred). A browser that drops the resolution
+    // from the PNG makes Office paste it about three times too large; the SVG has the true size.
+    const dpi = 300;
     const png = svgToPng(svg, dpi, csz, true).then((b) => {
       try {
         localStorage.setItem(LAST_COPY_KEY, JSON.stringify({ size: pngSize(b), csz }));
@@ -1662,7 +1652,7 @@ function copyToSystem(cut: boolean, data?: DataTransfer | null): boolean {
         const items = await make();
         await navigator.clipboard.write([new ClipboardItem(items as Record<string, Blob | Promise<Blob>>)]);
         const noVector = copyVector() && !Object.keys(items).includes('image/svg+xml') ? ' · this browser copies no SVG (vector): use Edge or Chrome, or File → Export → SVG' : '';
-        statusEl.textContent = `${done}: picture (${Object.keys(items).includes('image/svg+xml') ? 'SVG + ' : ''}PNG, ${dpi === 96 ? 'true size' : '300 dpi'}) · paste into Word, PowerPoint, ChemDraw or another CSZ window${noVector}`;
+        statusEl.textContent = `${done}: picture (${Object.keys(items).includes('image/svg+xml') ? 'SVG + ' : ''}PNG, ${dpi} dpi) · paste into Word, PowerPoint, ChemDraw or another CSZ window${noVector}`;
         return;
       } catch (err) {
         error = `${(err as Error).name}: ${(err as Error).message}`;
@@ -1969,15 +1959,6 @@ window.addEventListener('beforeunload', (e) => {
   if (drawingEmpty() || editor.serialize() === fileState) return;
   e.preventDefault();
   e.returnValue = '';
-});
-const copySizeBox = $<HTMLInputElement>('#copy-true-size');
-copySizeBox.checked = copyTrueSize();
-copySizeBox.addEventListener('change', () => {
-  try {
-    localStorage.setItem(COPY_SIZE_KEY, copySizeBox.checked ? '1' : '0');
-  } catch {
-    /* not remembered */
-  }
 });
 const copySvgBox = $<HTMLInputElement>('#copy-svg');
 copySvgBox.checked = copyVector();

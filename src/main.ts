@@ -1583,9 +1583,12 @@ function copyToSystem(cut: boolean, data?: DataTransfer | null): boolean {
     if (supports(CSZ_WEB_TYPE)) attempts.push({ 'image/png': png, [CSZ_WEB_TYPE]: Promise.resolve(new Blob([csz], { type: CSZ_TYPE })) });
     attempts.push({ 'image/png': png });
     let error = '';
-    for (const items of attempts) {
+    // Last try with the finished picture: some browsers (Firefox) take no promised content.
+    const ready = async () => ({ 'image/png': await png });
+    for (const make of [...attempts.map((a) => async () => a), ready]) {
       try {
-        await navigator.clipboard.write([new ClipboardItem(items)]);
+        const items = await make();
+        await navigator.clipboard.write([new ClipboardItem(items as Record<string, Blob | Promise<Blob>>)]);
         statusEl.textContent = `${done}: picture (PNG, 300 dpi) · paste into Word, PowerPoint, ChemDraw or another CSZ window`;
         return;
       } catch (err) {

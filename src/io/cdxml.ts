@@ -1,5 +1,6 @@
 import { abbreviation, attachmentElement, findAbbreviation } from '../model/abbreviations';
 import { implicitHydrogens } from '../model/chemistry';
+import { defaultOrder, stackedLayers } from '../model/stacking';
 import { element, genericFromTyped, GENERIC_GROUPS, isElementSymbol, shownSymbol } from '../model/elements';
 import { markupSegs, textSegs, type Seg } from '../model/label-parser';
 import {
@@ -17,6 +18,9 @@ import {
   type HeadStyle,
   type Point,
   type Shape,
+  type Grouped,
+  type Stacked,
+  type TextBox,
 } from '../model/molecule';
 import { arrowBeziers, arrowMetrics, conditionBoxes, shaftSpacing, type Cubic } from '../render/arrows';
 import { bendThrough, bezierAt, curveGeometry } from '../render/curves';
@@ -380,6 +384,31 @@ export function toCdxml(mol: Molecule, o: CdxmlOptions): string {
   return `<?xml version="1.0" encoding="UTF-8" ?>\n<!DOCTYPE CDXML SYSTEM "http://www.cambridgesoft.com/xml/cdxml.dtd" >\n${writeXml(toCdxmlTree(mol, o))}\n`;
 }
 
+/**
+ * Gathers the elements of each group into one <group> object, at the place of its first member.
+ * ChemDraw stacks by Z, so the order on the page stays as written.
+ */
+function groupPage(w: Writer, page: XmlElement[], grouped: Map<XmlElement, number>): void {
+  const groups = new Map<number, XmlElement>();
+  const out: XmlElement[] = [];
+  for (const el of page) {
+    const g = grouped.get(el);
+    if (g === undefined) {
+      out.push(el);
+      continue;
+    }
+    let ge = groups.get(g);
+    if (!ge) {
+      ge = xml('group', { id: w.id(), Z: el.attrs.Z }, []);
+      groups.set(g, ge);
+      out.push(ge);
+    }
+    ge.children.push(el);
+  }
+  // A group of a single element is written as that element.
+  page.splice(0, page.length, ...out.map((el) => (el.name === 'group' && el.children.length === 1 ? el.children[0] : el)));
+}
+
 /** The CDXML document as an element tree (also the object tree of a binary CDX file, see cdx.ts). */
 export function toCdxmlTree(mol: Molecule, o: CdxmlOptions): XmlElement {
   const st = o.style;
@@ -392,9 +421,82 @@ export function toCdxmlTree(mol: Molecule, o: CdxmlOptions): XmlElement {
   let zc = 0;
   const z = () => ++zc;
   const page: XmlElement[] = [];
+  // Objects grouped in CSZ go into one <group> each (see groupPage); `grouped` notes the group of
+  // every element on the page.
+  const grouped = new Map<XmlElement, number>();
+  const tag = (g: number | undefined, from: number): void => {
+    if (g === undefined) return;
+    for (let i = from; i < page.length; i++) grouped.set(page[i], g);
+  };
 
-  // Behind everything: shapes with a fill, then ring fills.
-  for (const sh of mol.shapes.values()) page.push(shapeElement(w, sh, z()));
+  // Text boxes and compound numbers.
+  const emitText = (t: TextBox): void => {
+    if (t.kind === 'number') {
+      page.push(tElement(w, w.pt({ x: t.x * w.k, y: t.y * w.k + fs * 0.95 }), [{ text: t.text, face: FACE.bold }], { Z: z(), Justification: 'Center' }));
+      return;
+    }
+    page.push(tElement(w, w.pt({ x: t.x * w.k, y: t.y * w.k + fs * 0.95 }), textRuns(t.text), { Z: z(), LineHeight: fmt(fs * 1.25) }));
+  };
+
+  // Scheme arrows and their conditions (a reaction step each, so ChemDraw keeps the text with the arrow).
+  const steps: XmlElement[] = [];
+  const emitArrow = (a: Arrow): void => {
+    const els = arrowElements(w, a, z);
+    page.push(...els);
+    const above: number[] = [];
+    const below: number[] = [];
+    for (const box of conditionBoxes(a, st)) {
+      const x = box.anchor === 'start' ? box.x1 : box.anchor === 'end' ? box.x2 : (box.x1 + box.x2) / 2;
+      const t = tElement(w, w.pt({ x, y: box.y1 + fs * 0.95 }), textRuns(box.lines.join('\n')), {
+        Z: z(),
+        Justification: box.anchor === 'start' ? 'Left' : box.anchor === 'end' ? 'Right' : 'Center',
+        LineHeight: fmt(fs * 1.25),
+      });
+      page.push(t);
+      (box.side === 'above' ? above : below).push(Number(t.attrs.id));
+    }
+    steps.push(
+      xml('step', {
+        id: w.id(),
+        ReactionStepArrows: els.map((e) => e.attrs.id).join(' '),
+        ReactionStepObjectsAboveArrow: above.join(' ') || undefined,
+        ReactionStepObjectsBelowArrow: below.join(' ') || undefined,
+      }),
+    );
+  };
+
+  // Curved electron arrows.
+  const emitCurve = (c: CurvedArrow): void => {
+    const g = curveGeometry(mol, c, st);
+    if (!g) return;
+    page.push(
+      xml('curve', {
+        id: w.id(),
+        Z: z(),
+        BoundingBox: w.box([g.p0, g.c1, g.c2, g.p3]),
+        ArrowheadHead: c.kind === 'pair' ? 'Full' : g.side > 0 ? 'HalfLeft' : 'HalfRight',
+        ArrowheadType: 'Solid',
+        ...HEAD_ATTRS,
+        HeadSize: Math.round(1000 * 0.85),
+        color: w.color(c.color),
+        CurvePoints: curvePoints(w, [g]),
+      }),
+    );
+  };
+
+  // In stacking order (Bring to front / Send to back): the objects under the structures, ring
+  // fills, the structures, brackets, then the objects over them. Z follows the document order.
+  const layers = stackedLayers(mol, (kind, o) => ({ kind, o }));
+  const emit = ({ kind, o }: { kind: 'text' | 'arrow' | 'shape' | 'curve'; o: Stacked }): void => {
+    const from = page.length;
+    if (kind === 'shape') page.push(shapeElement(w, o as Shape, z()));
+    else if (kind === 'text') emitText(o as TextBox);
+    else if (kind === 'arrow') emitArrow(o as Arrow);
+    else emitCurve(o as CurvedArrow);
+    tag(o.group, from);
+  };
+  layers.under.forEach(emit);
+
   for (const f of mol.ringFills.values()) {
     const poly = ringFillPolygon(mol, f);
     const cubics: Cubic[] = poly.map((p, i) => {
@@ -464,6 +566,9 @@ export function toCdxmlTree(mol: Molecule, o: CdxmlOptions): XmlElement {
       kids.push(xml('b', bondAttrs(mol, b, bid, nodeId, w, z())));
     }
     page.push(xml('fragment', { id: w.id(), Z: z() }, kids));
+    // A structure belongs to a group when all its atoms do.
+    const g = mol.atom(comp[0]).group;
+    if (g !== undefined && comp.every((x) => mol.atom(x).group === g)) tag(g, page.length - 1);
   }
 
   // Brackets with their charge or repeat count.
@@ -482,59 +587,8 @@ export function toCdxmlTree(mol: Molecule, o: CdxmlOptions): XmlElement {
     if (b.sub) page.push(tElement(w, w.pt({ x: b.x2 * w.k + st.lineWidth * 2, y: b.y2 * w.k + small * 0.45 }), segRuns(markupSegs(b.sub))));
   }
 
-  // Text boxes and compound numbers.
-  for (const t of mol.texts.values()) {
-    if (t.kind === 'number') {
-      page.push(tElement(w, w.pt({ x: t.x * w.k, y: t.y * w.k + fs * 0.95 }), [{ text: t.text, face: FACE.bold }], { Justification: 'Center' }));
-      continue;
-    }
-    page.push(tElement(w, w.pt({ x: t.x * w.k, y: t.y * w.k + fs * 0.95 }), textRuns(t.text), { LineHeight: fmt(fs * 1.25) }));
-  }
-
-  // Scheme arrows and their conditions (a reaction step each, so ChemDraw keeps the text with the arrow).
-  const steps: XmlElement[] = [];
-  for (const a of mol.arrows.values()) {
-    const els = arrowElements(w, a, z);
-    page.push(...els);
-    const above: number[] = [];
-    const below: number[] = [];
-    for (const box of conditionBoxes(a, st)) {
-      const x = box.anchor === 'start' ? box.x1 : box.anchor === 'end' ? box.x2 : (box.x1 + box.x2) / 2;
-      const t = tElement(w, w.pt({ x, y: box.y1 + fs * 0.95 }), textRuns(box.lines.join('\n')), {
-        Justification: box.anchor === 'start' ? 'Left' : box.anchor === 'end' ? 'Right' : 'Center',
-        LineHeight: fmt(fs * 1.25),
-      });
-      page.push(t);
-      (box.side === 'above' ? above : below).push(Number(t.attrs.id));
-    }
-    steps.push(
-      xml('step', {
-        id: w.id(),
-        ReactionStepArrows: els.map((e) => e.attrs.id).join(' '),
-        ReactionStepObjectsAboveArrow: above.join(' ') || undefined,
-        ReactionStepObjectsBelowArrow: below.join(' ') || undefined,
-      }),
-    );
-  }
-
-  // Curved electron arrows.
-  for (const c of mol.curves.values()) {
-    const g = curveGeometry(mol, c, st);
-    if (!g) continue;
-    page.push(
-      xml('curve', {
-        id: w.id(),
-        Z: z(),
-        BoundingBox: w.box([g.p0, g.c1, g.c2, g.p3]),
-        ArrowheadHead: c.kind === 'pair' ? 'Full' : g.side > 0 ? 'HalfLeft' : 'HalfRight',
-        ArrowheadType: 'Solid',
-        ...HEAD_ATTRS,
-        HeadSize: Math.round(1000 * 0.85),
-        color: w.color(c.color),
-        CurvePoints: curvePoints(w, [g]),
-      }),
-    );
-  }
+  layers.over.forEach(emit);
+  groupPage(w, page, grouped);
   if (steps.length) page.push(xml('scheme', { id: w.id() }, steps));
 
   const colortable = xml('colortable', {}, [
@@ -1106,16 +1160,59 @@ export function parseCdxmlTree(root: XmlElement, style: DrawingStyle | null = nu
     delete (a as Atom & { _h?: number })._h;
     if (h !== undefined && implicitHydrogens(ctx.mol, a) !== h) a.hCount = h;
   }
-  const walk = (els: XmlElement[]) => {
+  // Groups (outermost <group> only: CSZ groups do not nest) and the stacking order (Z, else the
+  // document order) of texts, arrows, shapes and curves relative to the structures.
+  const members = new Map<XmlElement, (Grouped & { id: number })[]>();
+  const stack: { o: Stacked & { id: number }; kind: 'text' | 'arrow' | 'shape' | 'curve'; z: number }[] = [];
+  let seq = 0;
+  const zOf = (el: XmlElement) => {
+    seq++;
+    const v = Number(el.attrs.Z);
+    return Number.isFinite(v) && el.attrs.Z !== undefined ? v : seq;
+  };
+  const fragZ: number[] = [];
+  const newOf = <T,>(map: Map<number, T>, before: Set<number>): T[] => [...map.entries()].filter(([k]) => !before.has(k)).map(([, v]) => v);
+  const walk = (els: XmlElement[], g: XmlElement | null) => {
     for (const el of els) {
-      if (el.name === 'group') walk(el.children);
-      else if (el.name === 't') readText(ctx, el);
+      if (el.name === 'group') {
+        walk(el.children, g ?? el);
+        continue;
+      }
+      const z = zOf(el);
+      if (el.name === 'fragment') {
+        fragZ.push(z);
+        if (g) {
+          const list = members.get(g) ?? [];
+          for (const n of el.children) {
+            const id = n.name === 'n' ? ctx.atoms.get(n.attrs.id) : undefined;
+            if (id !== undefined) list.push(ctx.mol.atom(id));
+          }
+          members.set(g, list);
+        }
+        continue;
+      }
+      if (el.name !== 't' && el.name !== 'arrow' && el.name !== 'graphic' && el.name !== 'curve') continue;
+      const before = {
+        text: new Set(ctx.mol.texts.keys()),
+        arrow: new Set(ctx.mol.arrows.keys()),
+        shape: new Set(ctx.mol.shapes.keys()),
+        curve: new Set(ctx.mol.curves.keys()),
+      };
+      if (el.name === 't') readText(ctx, el);
       else if (el.name === 'arrow') readArrow(ctx, el);
       else if (el.name === 'graphic') readGraphic(ctx, el);
-      else if (el.name === 'curve') readCurve(ctx, el);
+      else readCurve(ctx, el);
+      const made = [
+        ...newOf(ctx.mol.texts, before.text).map((o) => ({ o: o as Stacked & { id: number }, kind: 'text' as const })),
+        ...newOf(ctx.mol.arrows, before.arrow).map((o) => ({ o: o as Stacked & { id: number }, kind: 'arrow' as const })),
+        ...newOf(ctx.mol.shapes, before.shape).map((o) => ({ o: o as Stacked & { id: number }, kind: 'shape' as const })),
+        ...newOf(ctx.mol.curves, before.curve).map((o) => ({ o: o as Stacked & { id: number }, kind: 'curve' as const })),
+      ];
+      for (const m of made) stack.push({ ...m, z });
+      if (g && made.length) members.set(g, [...(members.get(g) ?? []), ...made.map((m) => m.o)]);
     }
   };
-  walk(top);
+  walk(top, null);
   // Reaction steps: the texts above and below an arrow become its conditions.
   for (const step of findAll({ name: '', attrs: {}, children: top, text: '' }, 'step')) {
     const arrowId = nums(step.attrs.ReactionStepArrows).map(String).find((x) => ctx.arrows.has(x));
@@ -1131,7 +1228,36 @@ export function parseCdxmlTree(root: XmlElement, style: DrawingStyle | null = nu
   attachBracketText(ctx);
   anchorNumbers(ctx.mol);
   ctx.mol.syncNextId();
+  for (const list of members.values()) {
+    // Objects read into others (condition texts of an arrow) are gone; a group needs two members.
+    const live = list.filter((o) => ctx.mol.atoms.get(o.id) === o || ctx.mol.texts.get(o.id) === o || ctx.mol.arrows.get(o.id) === o || ctx.mol.shapes.get(o.id) === o || ctx.mol.curves.get(o.id) === o);
+    if (live.length < 2) continue;
+    const id = ctx.mol.newId();
+    for (const o of live) o.group = id;
+  }
+  setStacking(stack.filter((x) => ctx.mol.texts.get(x.o.id) === x.o || ctx.mol.arrows.get(x.o.id) === x.o || ctx.mol.shapes.get(x.o.id) === x.o || ctx.mol.curves.get(x.o.id) === x.o), fragZ);
   return ctx.mol;
+}
+
+/**
+ * Stacking order from Z: objects below the lowest structure go under the structures, the rest
+ * over them, in Z order. Nothing is set when the file's order is the default one (shapes under,
+ * the rest over, in reading order).
+ */
+function setStacking(stack: { o: Stacked; kind: 'text' | 'arrow' | 'shape' | 'curve'; z: number }[], fragZ: number[]): void {
+  if (!stack.length) return;
+  const zf = fragZ.length ? Math.min(...fragZ) : Infinity;
+  const sorted = stack.map((x, i) => ({ ...x, i })).sort((p, q) => p.z - q.z || p.i - q.i);
+  const under = sorted.filter((x) => x.z < zf);
+  const over = sorted.filter((x) => x.z >= zf);
+  const wanted = [...under, ...over].map((x) => x.o);
+  const byDefault = stack
+    .map((x, i) => ({ ...x, i, d: defaultOrder(x.kind) }))
+    .sort((p, q) => p.d - q.d || p.i - q.i);
+  const fits = (x: (typeof byDefault)[number]) => (x.d < 0) === under.some((u) => u.o === x.o);
+  if (byDefault.every((x, k) => x.o === wanted[k] && fits(x))) return;
+  under.forEach((x, k) => (x.o.order = k - under.length));
+  over.forEach((x, k) => (x.o.order = k + 1));
 }
 
 /** Fragments directly on the page or inside groups (not the inner fragments of group nodes). */

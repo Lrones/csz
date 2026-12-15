@@ -24,6 +24,7 @@
               <button data-cmd="export-cdxml" role="menuitem" title="ChemDraw XML: structures, arrows, curved arrows, text, shapes and colours">CDXML <span class="menu-note">ChemDraw</span></button>
               <button data-cmd="export-cdx" role="menuitem" title="ChemDraw binary file: the same content as CDXML, for programs that only read .cdx">CDX <span class="menu-note">ChemDraw binary</span></button>
               <button data-cmd="export-mol" role="menuitem" title="MDL Molfile V3000 (structures only)">MOL <span class="menu-note">Molfile V3000</span></button>
+              <button data-cmd="qc" role="menuitem" title="3D coordinates (force-field pre-optimised) and input files for Gaussian and ORCA, also XYZ and 3D Molfile; computed in this browser">3D, Gaussian, ORCA… <span class="menu-note">XYZ, .gjf, .inp</span></button>
               <hr />
               <button data-cmd="export-pdf" role="menuitem" title="Vector PDF, one page the size of the drawing (text as outlines in the built-in fonts)">PDF <span class="menu-note">vector</span></button>
               <button data-cmd="export-eps" role="menuitem" title="Encapsulated PostScript for journals and older programs (vector, text as outlines)">EPS <span class="menu-note">vector</span></button>
@@ -246,6 +247,7 @@
           <p id="p-note" class="note"></p>
           <div class="props-actions">
             <button type="button" data-cmd="hrms" title="Simulate the high-resolution mass spectrum of the selected atoms (a fragment keeps its hydrogens as drawn) or the whole drawing: isotope pattern, fine structure, adducts, resolving power. Computed locally."><svg class="tool-icon" viewBox="0 0 16 14" width="15" height="13" aria-hidden="true"><path d="M1 13H15M3.5 13V4M6 13V9.5M8.5 13V1.5M11 13V8M13.5 13V11.5"/></svg> MS spectrum</button>
+            <button type="button" data-cmd="qc" title="3D structure of the selection (or the whole drawing) with a 3D view, and input files for Gaussian and ORCA. Computed locally.">3D / QC</button>
             <button type="button" data-cmd="formula" class="props-label" title="Insert a text label with the ticked properties below the selected structure (or below the whole drawing when nothing is selected); pressed again, it updates that label">Label</button>
           </div>
         </div>

@@ -4,6 +4,13 @@ Firefox, Safari; PC or tablet). It is one self-contained file, works offline and
 Please read the [notes for testers](https://github.com/Lrones/csz/blob/main/docs/beta-testing.md) for a quick
 tour, known limitations and how to give feedback.
 
+New in the next beta (milestone M5, 3D and input for Gaussian and ORCA):
+- File → Export → 3D, Gaussian, ORCA… (also "3D / QC" in Properties): 3D coordinates of the selection or the drawing, pre-optimised with a force field, in a 3D view (drag turns, wheel zooms)
+- Organic molecules: conformers from OpenChemLib, relaxed with MMFF94s, the lowest kept; R/S and E/Z stay as drawn
+- Metal complexes, η ligands (ferrocene), dative bonds, boron and other elements without MMFF94 parameters: UFF, with the polyhedron at each metal taken from the drawing (square planar, octahedral, cis/trans as drawn)
+- Input files for ORCA (.inp) and Gaussian (.gjf): job (optimisation, frequencies, single point), method, basis set, dispersion, solvent (SMD, CPCM), charge and multiplicity from the drawing (editable), cores and memory; the file can be edited before saving. Also XYZ and a 3D Molfile
+- Everything is computed in the browser; nothing leaves the device
+
 New in beta 7 (quality before milestone M5):
 - Copy and paste with other programs: Ctrl+C puts the selection (or everything) on the clipboard as a vector picture (SVG, Edge and Chrome; Word and PowerPoint paste it at its true size) and as a sharp PNG (300 dpi, transparent), cut tight round the drawing; Firefox copies the PNG only. File → Export → SMILES / InChI copy the identifiers as text
 - Ctrl+V reads SMILES, Molfiles (V2000/V3000), CDXML and CSZ from other programs; a picture copied from CSZ becomes the drawing again

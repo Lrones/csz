@@ -61,13 +61,36 @@ function pwa(): Plugin {
   };
 }
 
+/**
+ * OpenChemLib points at its resources.json with new URL(…, import.meta.url) for an optional
+ * fetch, which would copy the 1.3 MB file a second time; CSZ registers the tables itself
+ * (chem/geometry3d.ts), so that reference is dropped.
+ */
+function oclNoResourceUrl(): Plugin {
+  return {
+    name: 'csz-ocl-no-resource-url',
+    enforce: 'pre',
+    transform(code, id) {
+      if (!/openchemlib[\\/]dist[\\/]openchemlib\.js$/.test(id)) return null;
+      return code.replace('new URL("resources.json",import.meta.url)', '"resources.json"');
+    },
+  };
+}
+
+/** Absolute file path of a file next to this config (Windows: without the leading slash). */
+function filePath(relative: string): string {
+  return decodeURIComponent(new URL(relative, import.meta.url).pathname).replace(/^\/([A-Za-z]:)/, '$1');
+}
+
 export default defineConfig(({ mode }) => {
   const single = mode === 'single';
   return {
     base: './',
     define: { __APP_VERSION__: JSON.stringify(pkg.version), __PWA__: JSON.stringify(!single) },
     publicDir: single ? false : 'public',
-    plugins: [csp(single), ...(single ? [viteSingleFile({ removeViteModuleLoader: true })] : [pwa()])],
+    // OpenChemLib's data tables (torsion statistics, MMFF94 parameters); the package does not export the file.
+    resolve: { alias: { '@ocl-resources': filePath('./node_modules/openchemlib/dist/resources.json') } },
+    plugins: [oclNoResourceUrl(), csp(single), ...(single ? [viteSingleFile({ removeViteModuleLoader: true })] : [pwa()])],
     build: {
       outDir: single ? 'dist-single' : 'dist',
       target: 'es2022',

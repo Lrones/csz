@@ -110,7 +110,9 @@ describe('element colours inside labels', () => {
       g.colorLabel = colorLabel;
       return renderBody(m, { style: STYLES[0], colors: 'jmol', dativeArrows: true });
     };
-    expect(svg()).not.toMatch(/<tspan[^>]*fill="#[^0][^"]*">O</);
+    // Head atom only (chosen in the atom menu); unset follows Settings (all elements by default).
+    expect(svg(false)).not.toMatch(/<tspan[^>]*fill="#[^0][^"]*">O</);
+    expect(svg()).toMatch(/<tspan[^>]*fill="#[^"]+">O</);
     const coloured = svg(true);
     expect(coloured).toMatch(/<tspan[^>]*fill="#[^"]+">O</);
     expect(coloured).not.toMatch(/fill="#[^0][^"]*">Et</);

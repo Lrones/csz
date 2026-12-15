@@ -189,7 +189,16 @@ export function metallacyclopropanesToEta2(mol: Molecule): void {
  * stays square planar for any metal. Not for structures from SMILES, whose first layout says
  * nothing about the geometry.
  */
-export function layoutCoordinationCentres(mol: Molecule, only?: ReadonlySet<number>, keepDrawn = false): Set<number> {
+/**
+ * Stereo of a centre given in SMILES (@SP, @OH): donor atoms that must be trans, and three
+ * mutually cis donors with the sign of their handedness (x right, y up, z towards the viewer).
+ */
+export interface CentreStereo {
+  trans: [number, number][];
+  chiral?: { ids: [number, number, number]; sign: 1 | -1 };
+}
+
+export function layoutCoordinationCentres(mol: Molecule, only?: ReadonlySet<number>, keepDrawn = false, stereo?: ReadonlyMap<number, CentreStereo>): Set<number> {
   const done = new Set<number>();
   /** Atoms whose place is fixed by a centre laid out before (bridging ligands, the next metal). */
   const pinned = new Set<number>();
@@ -197,7 +206,7 @@ export function layoutCoordinationCentres(mol: Molecule, only?: ReadonlySet<numb
     .filter((a) => isCentre(a.el) && (!only || only.has(a.id)))
     .sort((p, q) => arms(mol, q.id).length - arms(mol, p.id).length || p.id - q.id);
   for (const metal of metals) {
-    if (layoutCentre(mol, metal.id, pinned, keepDrawn)) {
+    if (layoutCentre(mol, metal.id, pinned, keepDrawn, stereo?.get(metal.id))) {
       done.add(metal.id);
       pinned.add(metal.id);
       for (const arm of arms(mol, metal.id)) for (const id of arm.atoms) pinned.add(id);
@@ -216,6 +225,44 @@ function drawnSquarePlanar(mol: Molecule, list: Arm[], current: number[]): boole
 
 /** Cost of a layout in which equal ligands are not mirror images of each other (≈ 50° turn of one ligand). */
 const SYMMETRY_PENALTY = 0.8;
+/** Cost of a cis arrangement when the trans isomer is the more symmetric one (SMILES without stereo). */
+const TRANS_PENALTY = 30;
+
+/**
+ * The two ligands that should be trans for the most symmetric isomer: four or more equal
+ * ligands and either two different single ones (M(CO)4XY) or one equal pair (ML4X2).
+ */
+export function transPair(keys: string[]): [number, number] | null {
+  if (keys.length !== 4 && keys.length !== 6) return null;
+  const count = new Map<string, number[]>();
+  keys.forEach((k, i) => count.set(k, [...(count.get(k) ?? []), i]));
+  const groups = [...count.values()].sort((a, b) => b.length - a.length);
+  if (groups[0].length !== keys.length - 2) return null;
+  const rest = groups.slice(1).flat();
+  return rest.length === 2 ? [rest[0], rest[1]] : null;
+}
+
+/** Cost of breaking stereo written in the SMILES: more than any layout preference. */
+const STEREO_PENALTY = 1000;
+
+/** Sign of the triple product of three sites in space (x right, y up, z towards the viewer). */
+function handedness(three: Site[]): 1 | -1 | 0 {
+  const v = three.map((st) => {
+    const [c, sn] = [Math.cos(rad(st.deg)), -Math.sin(rad(st.deg))];
+    const z = st.stereo === 'wedge' ? 0.7 : st.stereo === 'hash' ? -0.7 : 0;
+    const f = z ? 0.7 : 1;
+    return [c * f, sn * f, z];
+  });
+  const [a, b, c] = v;
+  const det = a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0]) + a[2] * (b[0] * c[1] - b[1] * c[0]);
+  return Math.abs(det) < 1e-6 ? 0 : det > 0 ? 1 : -1;
+}
+
+/** Whether two sites of a template lie opposite each other in space (trans). */
+export function isTrans(a: Site, b: Site): boolean {
+  if (Math.abs(Math.abs(wrap(rad(a.deg - b.deg))) - Math.PI) > 0.05) return false;
+  return (a.stereo === 'none' && b.stereo === 'none') || (a.stereo === 'wedge' && b.stereo === 'hash') || (a.stereo === 'hash' && b.stereo === 'wedge');
+}
 
 /** What makes two ligands equal for the symmetry rule: donor atoms, bond to the metal, fragment. */
 function ligandKey(mol: Molecule, arm: Arm, metal: number): string {
@@ -244,7 +291,7 @@ function arms(mol: Molecule, metal: number): Arm[] {
   return out;
 }
 
-function layoutCentre(mol: Molecule, metalId: number, pinned: Set<number>, keepDrawn = false): boolean {
+function layoutCentre(mol: Molecule, metalId: number, pinned: Set<number>, keepDrawn = false, given?: CentreStereo): boolean {
   const metal = mol.atom(metalId);
   const list = arms(mol, metalId);
   // A single ligand (organolithium, a placeholder) has nothing to arrange; the rest of the
@@ -281,6 +328,13 @@ function layoutCentre(mol: Molecule, metalId: number, pinned: Set<number>, keepD
   // drawn isomer (cis/trans) is never changed for it.
   const keys = list.map((arm) => ligandKey(mol, arm, metalId));
   const symmetric = new Set(keys).size < keys.length;
+  // From SMILES without stereo (not Clean): the most symmetric isomer (Leon 2026-12-13). Two
+  // special ligands among equal ones go trans (M(CO)4XY: X trans to Y; ML4X2: trans-X2).
+  // Stereo written in the SMILES (@SP, @OH) wins: its trans pairs and handedness are kept.
+  const armOf = (id: number) => list.findIndex((arm) => arm.bond !== undefined && arm.atoms[0] === id);
+  const givenTrans = (given?.trans ?? []).map(([x, y]) => [armOf(x), armOf(y)] as const).filter(([x, y]) => x >= 0 && y >= 0);
+  const givenChiral = given?.chiral ? { arms: given.chiral.ids.map(armOf), sign: given.chiral.sign } : null;
+  const pair = keepDrawn || givenTrans.length ? null : transPair(keys);
 
   // Best variant, rotation, mirror and assignment of ligands to sites.
   let best: { cost: number; sites: Site[]; perm: number[] } | null = null;
@@ -327,6 +381,9 @@ function layoutCentre(mol: Molecule, metalId: number, pinned: Set<number>, keepD
             // Mirror lines through the metal: horizontal, vertical and the two diagonals.
             if (![0, 45, 90, 135].some((ax) => mirrored((d) => 2 * ax - d, false) || mirrored((d) => 2 * ax - d, true))) cost += SYMMETRY_PENALTY;
           }
+          if (pair && (!best || cost < best.cost) && !isTrans(sites[perm[pair[0]]], sites[perm[pair[1]]])) cost += TRANS_PENALTY;
+          for (const [x, y] of givenTrans) if (!isTrans(sites[perm[x]], sites[perm[y]])) cost += STEREO_PENALTY;
+          if (givenChiral && givenChiral.arms.every((x) => x >= 0) && handedness(givenChiral.arms.map((x) => sites[perm[x]])) !== givenChiral.sign) cost += STEREO_PENALTY;
           if (!best || cost < best.cost) best = { cost, sites, perm };
         }
       }

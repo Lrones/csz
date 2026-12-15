@@ -122,16 +122,13 @@ describe('group labels turned round the head atom', () => {
   });
 
   it('keeps the same clearance between units at every angle', async () => {
-    const { placedGroupUnits } = await import('../src/render/render');
+    const { placedGroupUnits, hullsGap } = await import('../src/render/render');
     const gaps: number[] = [];
     for (const deg of [0, 30, 60, 90, 150, -120]) {
       const { m, g } = ester(deg, 'line');
       const u = placedGroupUnits(m, g, style)!;
-      for (let i = 1; i < u.length; i++) {
-        const dx = Math.max(0, u[i].x1 - u[i - 1].x2, u[i - 1].x1 - u[i].x2);
-        const dy = Math.max(0, u[i].y1 - u[i - 1].y2, u[i - 1].y1 - u[i].y2);
-        gaps.push(Math.hypot(dx, dy));
-      }
+      // Measured between the nearest letter outlines (Leon 2026-12-15), not between boxes.
+      for (let i = 1; i < u.length; i++) gaps.push(hullsGap(u[i - 1].hulls!, u[i].hulls!));
     }
     for (const gp of gaps) expect(gp).toBeCloseTo(gaps[0], 2);
   });

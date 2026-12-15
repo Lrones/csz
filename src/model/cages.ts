@@ -13,9 +13,15 @@ interface CageTemplate {
   name: string;
   /** Atom positions (y down) in book pixels; scaled to bond length 1. */
   atoms: [number, number][];
-  /** Bonds between template atoms; true = hidden edge (drawn dashed, behind). */
-  bonds: [number, number, boolean?][];
+  /** Bonds between template atoms; true = hidden edge (drawn dashed, behind); 'front' = on top where it crosses. */
+  bonds: [number, number, (boolean | 'front')?][];
+  /** Elements the template expects at some positions (N of morphinan): mappings that put them elsewhere lose. */
+  els?: Record<number, string>;
 }
+
+const H3 = Math.sqrt(3) / 2;
+/** Points in bond lengths, to template pixels (90 per bond length). */
+const px = (pts: [number, number][]): [number, number][] => pts.map(([x, y]) => [x * 90, y * 90]);
 
 /** Blue Book P-31.1.4.2.4 / P-23.7 drawings (atom order = locant order 1, 2, ...). */
 const TEMPLATES: CageTemplate[] = [
@@ -36,6 +42,26 @@ const TEMPLATES: CageTemplate[] = [
     bonds: [
       [7, 0], [0, 1], [1, 2], [2, 7], [7, 6], [6, 5], [5, 0], [5, 4], [4, 1], [6, 3, true], [3, 2, true], [3, 4, true],
     ],
+  },
+  {
+    // Morphinan (Blue Book P-101.2.6, PDF p. 60): rings A, B, C as a hydrophenanthrene with
+    // vertical side bonds, the ethano-amine bridge C15–C16–N17 from C13 to C9 across ring B, in
+    // front where it crosses C9–C10 (that bond gets the gap). Index = locant − 1.
+    name: 'morphinan',
+    atoms: px([
+      [H3, -0.5], [0, -1], [-H3, -0.5], [-H3, 0.5], // 1–4
+      [-H3, 2.5], [-H3, 3.5], [0, 4], [H3, 3.5], // 5–8
+      [2 * H3, 2], [2 * H3, 1], [H3, 0.5], [0, 1], // 9–12 (C11 = 10, C12 = 11)
+      [0, 2], [H3, 2.5], // 13, 14
+      [1.0, 1.45], [2.63, 1.5], [2.63, 2.5], // 15, 16, N17
+    ]),
+    bonds: [
+      [0, 1], [1, 2], [2, 3], [3, 11], [11, 10], [10, 0], // ring A
+      [10, 9], [9, 8], [8, 13], [13, 12], [12, 11], // ring B
+      [12, 4], [4, 5], [5, 6], [6, 7], [7, 13], // ring C
+      [12, 14], [14, 15, 'front'], [15, 16], [16, 8], // bridge
+    ],
+    els: { 16: 'N' },
   },
 ];
 
@@ -125,15 +151,16 @@ function templateCage(mol: Molecule, sys: { atoms: number[]; bonds: Set<string> 
     // Substituents and heteroatoms preferably at the front: atoms on hidden edges count against.
     // (weighted by the number of hidden edges at the atom: the vertex at the back counts most).
     const hidden = t.atoms.map(() => 0);
-    for (const [a, b, back] of t.bonds) if (back) [hidden[a], hidden[b]] = [hidden[a] + 1, hidden[b] + 1];
-    const score = (m: number[]) => m.reduce((s, id, i) => s + hidden[i] * (outside(mol, id, set) * 2 + (mol.atom(id).el !== 'C' ? 1 : 0)), 0);
+    for (const [a, b, back] of t.bonds) if (back === true) [hidden[a], hidden[b]] = [hidden[a] + 1, hidden[b] + 1];
+    const wrongEl = (m: number[]) => Object.entries(t.els ?? {}).filter(([i, el]) => mol.atom(m[Number(i)]).el !== el).length * 1000;
+    const score = (m: number[]) => wrongEl(m) + m.reduce((s, id, i) => s + hidden[i] * (outside(mol, id, set) * 2 + (mol.atom(id).el !== 'C' ? 1 : 0)), 0);
     const best = maps.reduce((p, q) => (score(q) < score(p) ? q : p));
     const pts = scaled(t.atoms);
     const old = mol.centroid(sys.atoms);
     best.forEach((id, i) => Object.assign(mol.atom(id), { x: old.x + pts[i].x, y: old.y + pts[i].y }));
     for (const [a, b, back] of t.bonds) {
       const bond = mol.bondBetween(best[a], best[b])!;
-      bond.depth = back ? 'back' : undefined;
+      bond.depth = back === 'front' ? 'front' : back ? 'back' : undefined;
     }
     return old;
   }

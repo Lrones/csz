@@ -5,10 +5,11 @@
 import type { MainModule as RDKitModule } from '@rdkit/rdkit';
 import { Molecule } from '../model/molecule';
 import { fromMolfileV3000, toMolfileV3000 } from '../io/molfile';
+import { parseMetalStereo, stereoShape } from './metal-stereo';
 import { abbreviation, isParsed } from '../model/abbreviations';
 import { isMetal, isPlaceholder, shownSymbol } from '../model/elements';
-import { clearMassNumbers, components, straightenCumulated, lineUpParts, relieveCrowding, resolveOverlaps, rigidTransform, rotateAtoms, separateParts, straightenAngle } from '../model/layout';
-import { isCentre, layoutCoordinationCentres, metallacyclopropanesToEta2 } from '../model/coordination';
+import { clearMassNumbers, components, straightenCumulated, lineUpParts, placeCounterions, relieveCrowding, resolveOverlaps, rigidTransform, rotateAtoms, separateParts, straightenAngle } from '../model/layout';
+import { isCentre, layoutCoordinationCentres, metallacyclopropanesToEta2, type CentreStereo } from '../model/coordination';
 import { layoutCages } from '../model/cages';
 
 let modulePromise: Promise<RDKitModule> | null = null;
@@ -220,7 +221,7 @@ export async function smilesToMolecule(smiles: string): Promise<Molecule | null>
     layoutCages(mol);
     metallacyclopropanesToEta2(mol);
     straightenCumulated(mol);
-    const laidOut = layoutCoordinationCentres(mol);
+    const laidOut = layoutCoordinationCentres(mol, undefined, false, centreStereo(mol, smiles));
     clearMassNumbers(mol);
     straightenCumulated(mol);
     // Nearly vertical or horizontal bonds become exactly so (centres laid out on their template
@@ -238,10 +239,29 @@ export async function smilesToMolecule(smiles: string): Promise<Molecule | null>
     // set side by side in the order written.
     const parts = components(mol, mol.atoms.keys()).sort((a, b) => Math.min(...a) - Math.min(...b));
     lineUpParts(mol, parts);
+    placeCounterions(mol, parts);
     return mol;
   } finally {
     rd.delete();
   }
+}
+
+/** @SP / @OH stereo of the SMILES, by atom id (atoms come in SMILES order, ids in that order). */
+function centreStereo(mol: Molecule, smiles: string): Map<number, CentreStereo> | undefined {
+  const marks = parseMetalStereo(smiles);
+  if (!marks.length) return undefined;
+  const ids = [...mol.atoms.keys()];
+  const out = new Map<number, CentreStereo>();
+  for (const st of marks) {
+    const shape = stereoShape(st);
+    const metal = ids[st.atom];
+    if (!shape || metal === undefined) continue;
+    const id = (k: number) => (st.neighbours[k] >= 0 ? ids[st.neighbours[k]] : -1);
+    const trans = shape.trans.map(([x, y]) => [id(x), id(y)] as [number, number]).filter(([x, y]) => x >= 0 && y >= 0);
+    const three = shape.chiral?.three.map(id) as [number, number, number] | undefined;
+    out.set(metal, { trans, ...(shape.chiral && three && three.every((x) => x >= 0) ? { chiral: { ids: three, sign: shape.chiral.sign } } : {}) });
+  }
+  return out;
 }
 
 /**

@@ -89,6 +89,13 @@
             <label title="Aromatic rings (benzene, pyridine...) with a circle instead of alternating double bonds"><input type="checkbox" id="aromatic-circles" /> Aromatic circles</label>
             <label title="CIP descriptors at stereocentres and stereogenic double bonds"><input type="checkbox" id="show-cip" /> R/S, E/Z</label>
           </span>
+          <span class="set-label" title="Whether labels write their automatic hydrogens. Hidden hydrogens still count in formula, masses and SMILES; an H count set in an atom's menu is always written.">Hydrogens</span>
+          <span class="set-ctl set-checks" title="Whether labels write their automatic hydrogens. Hidden hydrogens still count in formula, masses and SMILES; an H count set in an atom's menu is always written.">
+            <label><input type="checkbox" id="h-carbon" checked /> On carbon labels (CH₃)</label>
+            <label><input type="checkbox" id="h-hetero" checked /> On heteroatoms (OH, NH₂)</label>
+          </span>
+          <span class="set-label" title="With element colours: group labels with several elements (CO₂Et, CH₂Cl) in colour. An atom's menu can choose otherwise.">Label colours</span>
+          <span class="set-ctl"><select id="label-colors" aria-label="Label colours" title="With element colours: group labels with several elements (CO₂Et, CH₂Cl) in colour. An atom's menu can choose otherwise."><option value="all">all elements</option><option value="head">head atom only</option></select></span>
           <span class="set-label">Drawing</span>
           <span class="set-ctl set-checks">
             <label title="Show faintly where a ring, template or bond goes before you click (mouse)"><input type="checkbox" id="ghost-preview" checked /> Preview before placing</label>
@@ -137,7 +144,7 @@
         <section>
           <h3>Tool</h3>
           <div class="grid">
-            <button data-tool="draw" class="active" title="Draw: click, drag or sketch freehand">✎ Draw</button>
+            <button data-tool="draw" class="active" title="Draw: drag from an atom (or sketch freehand) to draw; click an atom to select it, then another atom to bond them">✎ Draw</button>
             <button data-ring="saturated" data-n="6" id="ring-tool" aria-haspopup="true">Ring</button>
             <button data-tool="select" id="select-tool" aria-haspopup="true" title="Select with a rectangle or a freehand lasso (the pop-up switches); drag the selection to move it, Del deletes it"></button>
             <button data-tool="bracket" id="bracket-tool" aria-haspopup="true" title="Brackets: drag a rectangle or tap a structure. The pop-up picks [ ], ( ) or { }; right-click a bracket for charge or n."></button>
@@ -269,7 +276,8 @@
             <li><b>Straight drag</b>: about 1 bond long = one bond, about 2 = straight line (180°), 3 or more = zigzag chain of that length. The badge shows how many atoms you will add. <b>Sketch</b> a zigzag = chain (120°), a closed shape = ring.</li>
             <li>Sketch over a bond = higher order; a small circle inside a ring = aromatic.</li>
             <li>Line from a metal into a ring = η bond (e.g. ferrocene). Right-click the η bond to show the ring flat or in perspective.</li>
-            <li><b>Click</b> atom = new bond, click bond = cycle order. A faint preview shows where a ring, bond or template goes; <kbd>Shift</kbd>+wheel or <kbd>Tab</kbd> turns it, dragging aims it.</li>
+            <li><b>Click</b> an atom or bond = select it; then click another atom = bond between the two, click the atom again = new bond. <b>Double-click</b> a bond (or hover + <kbd>1</kbd>–<kbd>3</kbd>) = change its order. Click an empty spot = new bond. <kbd>Esc</kbd> deselects.</li>
+            <li><b>Ring</b>: click an atom or bond = ring on it; drag from an atom = ring bonded to it; drag from an empty spot onto an atom = ring there, bonded to that atom. A faint preview shows where a ring, bond or template goes; <kbd>Shift</kbd>+wheel or <kbd>Tab</kbd> turns it, a short drag aims it.</li>
             <li><b>Tablet</b>: tap an atom to choose its element, long press = right-click, the pen draws (a resting hand is ignored), two fingers move and zoom.</li>
             <li><b>Hover + key</b> sets the element: N, O, S… Two quick keys for two letters: C l = Cl, B r = Br, F e = Fe, P t = Pt.</li>
             <li>Hover atom: <kbd>+</kbd>/<kbd>-</kbd> charge. Hover bond: <kbd>1</kbd>–<kbd>3</kbd> order, <kbd>W</kbd> wedge, <kbd>H</kbd> hash, <kbd>Y</kbd> wavy, <kbd>B</kbd> bold, <kbd>D</kbd> dative (again = flip), <kbd>-</kbd> dashed, <kbd>.</kbd> dotted.</li>

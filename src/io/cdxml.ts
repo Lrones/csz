@@ -20,7 +20,7 @@ import {
 } from '../model/molecule';
 import { arrowBeziers, arrowMetrics, conditionBoxes, shaftSpacing, type Cubic } from '../render/arrows';
 import { bendThrough, bezierAt, curveGeometry } from '../render/curves';
-import { cumulatedCarbon, doubleBondPlacement, groupLabel, hSide } from '../render/render';
+import { cumulatedCarbon, doubleBondPlacement, groupLabel, hSide, labelHydrogens } from '../render/render';
 import type { DrawingStyle } from '../render/style';
 import { findAll, parseXml, writeXml, xml, type XmlElement } from './xml';
 
@@ -155,7 +155,8 @@ function atomLabel(mol: Molecule, a: Atom, style: DrawingStyle): { runs: Run[]; 
     }
     return { runs: segRuns(markupSegs(shownSymbol(a.abbr ?? a.el))), right: false };
   }
-  const h = implicitHydrogens(mol, a);
+  // The hydrogens written in the label, as on screen (Settings → Hydrogens, style); NumHydrogens keeps the chemical count.
+  const h = labelHydrogens(mol, a, style);
   const hRuns: Run[] = h ? [{ text: 'H', face: FACE.formula }, ...(h > 1 ? [{ text: String(h), face: FACE.sub }] : [])] : [];
   const el: Run = { text: a.el, face: FACE.formula };
   const iso: Run[] = a.isotope ? [{ text: String(a.isotope), face: FACE.sup }] : [];
@@ -582,6 +583,8 @@ function bondAttrs(mol: Molecule, b: Bond, id: number, nodeId: Map<number, numbe
   if (b.kind === 'covalent') {
     const disp = { none: undefined, wedge: 'WedgeBegin', hash: 'WedgedHashBegin', wavy: 'Wavy', bold: 'Bold' }[b.stereo];
     if (disp) attrs.Display = disp;
+    // A bold double or triple bond: ChemDraw's second line is bold too.
+    if (b.stereo === 'bold' && b.order > 1) attrs.Display2 = 'Bold';
   }
   if (b.order === 2 && b.kind === 'covalent') {
     const p = b.position ?? doubleBondPlacement(mol, b);

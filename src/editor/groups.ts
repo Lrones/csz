@@ -120,6 +120,43 @@ export function restack(mol: Molecule, sel: ObjectSelection, dir: 1 | -1): numbe
   return picked.length;
 }
 
+/**
+ * One level forward (+1) or back (−1): each selected object swaps places with the next object
+ * above (below) it that is not selected. The structures form one fixed level between the objects
+ * under them (order < 0) and over them; selected atoms alone move that level. Orders are then
+ * renumbered (−n…−1 under, 1…m over the structures). Returns the number of objects moved.
+ */
+export function restackStep(mol: Molecule, sel: ObjectSelection, dir: 1 | -1): number {
+  const chosen = new Set<Stacked>();
+  for (const id of sel.texts) if (mol.texts.has(id)) chosen.add(mol.texts.get(id)!);
+  for (const id of sel.arrows) if (mol.arrows.has(id)) chosen.add(mol.arrows.get(id)!);
+  for (const id of sel.shapes) if (mol.shapes.has(id)) chosen.add(mol.shapes.get(id)!);
+  for (const id of sel.curves ?? []) if (mol.curves.has(id)) chosen.add(mol.curves.get(id)!);
+  const structures = !chosen.size && sel.atoms.some((id) => mol.atoms.has(id));
+  if (!chosen.size && !structures) return 0;
+  type Item = { o: Stacked | null; order: number; i: number };
+  const items: Item[] = stackables(mol).map((x, i) => ({ o: x.o, order: x.order, i }));
+  // The structures: a fixed level just under order 0.
+  items.push({ o: null, order: -0.5, i: -1 });
+  items.sort((p, q) => p.order - q.order || p.i - q.i);
+  const picked = (x: Item) => (x.o === null ? structures : chosen.has(x.o));
+  let moved = 0;
+  const idx = items.map((_, k) => k);
+  const order = dir > 0 ? idx.reverse() : idx;
+  for (const k of order) {
+    if (!picked(items[k])) continue;
+    const j = k + dir;
+    if (j < 0 || j >= items.length || picked(items[j])) continue;
+    [items[k], items[j]] = [items[j], items[k]];
+    moved++;
+  }
+  if (!moved) return 0;
+  const at = items.findIndex((x) => x.o === null);
+  items.forEach((x, k) => {
+    if (x.o) x.o.order = k - at;
+  });
+  return moved;
+}
 
 /** The groups of a drawing in order of creation, with the number of objects (a structure counts once). */
 export function listGroups(mol: Molecule): { id: number; objects: number }[] {

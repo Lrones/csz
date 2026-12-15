@@ -88,6 +88,7 @@ const editor = new Editor($('#canvas') as unknown as SVGSVGElement, $('#context-
   onArrowKind: () => markArrowKind(),
   onCurveKind: () => markArrowKind(),
   onPlacing: (key) => markPlacing(key),
+  onSelectTool: () => useSelectTool(),
   onZoom: (z) => {
     const el = document.getElementById('zoom-level');
     if (el) el.textContent = `${Math.round(z * 100)} %`;
@@ -460,6 +461,13 @@ const SELECT_NAMES: Record<SelectKind, string> = { select: 'Select', lasso: 'Las
 const BRACKET_GLYPHS: Record<BracketKind, string> = { square: '[ ]', round: '( )', curly: '{ }' };
 const BRACKET_TITLES: Record<BracketKind, string> = { square: 'Square brackets [ ]: ions, complexes', round: 'Round brackets ( ): repeating unit', curly: 'Curly brackets { }: grouping' };
 let selectKind: SelectKind = 'select';
+/** Switches to the Select tool (rectangle or lasso, as last chosen) unless one is active. */
+function useSelectTool(): void {
+  if (editor.tool === 'select' || editor.tool === 'lasso') return;
+  editor.tool = selectKind;
+  activate('[data-tool]', selectBtn);
+  markArrowKind();
+}
 const selectBtn = $<HTMLButtonElement>('#select-tool');
 const bracketBtn = $<HTMLButtonElement>('#bracket-tool');
 function markToolKinds(): void {
@@ -505,8 +513,10 @@ alignPop.innerHTML = `
   </div>
   <div class="row group-list-row" hidden><span>Groups</span><div class="group-list"></div></div>
   <div class="row"><span>Order</span>
-    <button data-restack="1" title="Bring the selection to the front, over everything else (Ctrl+])">To front</button>
-    <button data-restack="-1" title="Send the selection to the back, under everything else (Ctrl+[)">To back</button>
+    <button data-restack="1" title="Bring the selection to the front, over everything else (Shift+Page up)">To front</button>
+    <button data-restack-step="1" title="One level forward (Page up)">Forward</button>
+    <button data-restack-step="-1" title="One level back (Page down)">Backward</button>
+    <button data-restack="-1" title="Send the selection to the back, under everything else (Shift+Page down)">To back</button>
   </div>
   <div class="row"><span>Scale</span>
     <input type="number" id="scale-pc" min="10" max="1000" step="5" value="100" aria-label="Scale in per cent" title="New size in % of the current one" /><span class="unit">%</span>
@@ -552,11 +562,7 @@ function refreshGroupList(): void {
       b.textContent = `${i + 1}`;
       b.title = `Select group ${i + 1} (${g.objects} object${g.objects === 1 ? '' : 's'})`;
       b.addEventListener('click', () => {
-        if (editor.tool !== 'select' && editor.tool !== 'lasso') {
-          editor.tool = 'select';
-          activate('[data-tool]', selectBtn);
-          markArrowKind();
-        }
+        useSelectTool();
         editor.selectGroup(g.id);
       });
       // Pointer over the button: the group's objects are marked lightly in the drawing.
@@ -568,6 +574,7 @@ function refreshGroupList(): void {
 }
 alignPop.querySelector('[data-ungroup]')!.addEventListener('click', () => editor.ungroup());
 alignPop.querySelectorAll<HTMLButtonElement>('[data-restack]').forEach((b) => b.addEventListener('click', () => editor.restack(Number(b.dataset.restack) as 1 | -1)));
+alignPop.querySelectorAll<HTMLButtonElement>('[data-restack-step]').forEach((b) => b.addEventListener('click', () => editor.restackStep(Number(b.dataset.restackStep) as 1 | -1)));
 const scaleInput = alignPop.querySelector<HTMLInputElement>('#scale-pc')!;
 const applyScale = () => {
   const pc = Number(scaleInput.value);

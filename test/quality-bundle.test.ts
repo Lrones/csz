@@ -3,7 +3,7 @@ import { appleKeys, clipboardHtml, cszFromHtml, isApple, pastedKind, smilesWord 
 import { Autosave, backupAge, type Backup, type BackupStore } from '../src/io/autosave';
 import { parseCsz, serializeCsz } from '../src/io/csz';
 import { resetScale, scaleObjects, selectionBox } from '../src/editor/align';
-import { dropGroup, expandToGroups, groupSelection, listGroups, restack, selectGroup, ungroupSelection, type SelectionSets } from '../src/editor/groups';
+import { dropGroup, expandToGroups, groupSelection, listGroups, restack, restackStep, selectGroup, ungroupSelection, type SelectionSets } from '../src/editor/groups';
 import { stackedLayers } from '../src/model/stacking';
 import { Molecule } from '../src/model/molecule';
 import { renderBody, textBoxExtent } from '../src/render/render';
@@ -226,6 +226,27 @@ describe('journal size with a selection', () => {
     expect(m.atom(c.id).x).toBe(4); // not selected: stays
     expect(len(m, no.id)).toBe(2);
     expect(len(m, bc.id)).not.toBeCloseTo(1, 3);
+  });
+});
+
+describe('one level forward and back', () => {
+  it('moves past one object at a time; the structures are one fixed level', () => {
+    const m = new Molecule();
+    const a = m.addAtom('C', 0, 0);
+    const t1 = m.addText(0, 0, 'a'); // over (1)
+    const t2 = m.addText(1, 0, 'b'); // over (1), after t1
+    const sh = m.addShape('rect', 0, 0, 1, 1); // under (−1)
+    const one = (texts: number[], shapes: number[] = []) => ({ atoms: [], texts, arrows: [], shapes });
+    const seq = () =>
+      stackedLayers(m, (k, o) => `${k}${(o as { id: number }).id}`);
+    expect(restackStep(m, one([], [sh.id]), 1)).toBe(1); // shape passes the structures
+    expect(seq().under).toEqual([]);
+    expect(seq().over[0]).toBe(`shape${sh.id}`);
+    expect(restackStep(m, one([], [sh.id]), 1)).toBe(1); // then passes t1
+    expect(seq().over).toEqual([`text${t1.id}`, `shape${sh.id}`, `text${t2.id}`]);
+    expect(restackStep(m, one([t2.id]), 1)).toBe(0); // already in front
+    expect(restackStep(m, { atoms: [a.id], texts: [], arrows: [], shapes: [] }, 1)).toBe(1); // structures pass t1
+    expect(seq().under).toEqual([`text${t1.id}`]);
   });
 });
 

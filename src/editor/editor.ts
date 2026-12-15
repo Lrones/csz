@@ -61,7 +61,7 @@ import { addNumbers, renumber, structuresOf } from './numbers';
 import { SHAPE_NAMES, cornerRadius, radiusFromHandle, radiusHandle, shapePartAt, shapeSvg } from '../render/shapes';
 import { arrangeScheme } from './arrange';
 import { applyArrowStyle, arrowPanelHtml, bindArrowPanel, styleOf, type ArrowStyle } from './arrow-panel';
-import { dropGroup, expandToGroups, groupSelection, listGroups, restack, selectedGroups, selectGroup, ungroupSelection, type SelectionSets } from './groups';
+import { dropGroup, expandToGroups, groupSelection, listGroups, restack, restackStep, selectedGroups, selectGroup, ungroupSelection, type SelectionSets } from './groups';
 import { alignObjects, distributeObjects, mirrorObjects, objectBoxes, resetScale, scaleObjects, selectionBox, SCALE_MAX, SCALE_MIN, type AlignMode, type ObjectSelection } from './align';
 import { bendThrough, bezierAt, curveGeometry, curveIconSvg, curvePartAt, curveSvg } from '../render/curves';
 import { makeDraggable } from './draggable';
@@ -200,6 +200,8 @@ export interface EditorCallbacks {
   onZoom?: (zoom: number) => void;
   /** A template started or stopped being placed (key of the template, or null). */
   onPlacing?: (key: string | null) => void;
+  /** Esc with nothing left to cancel: back to the default tool (Select). */
+  onSelectTool?: () => void;
   /** A finger or pen tapped an atom with the draw tool (no hover + key there): offer the elements. */
   onAtomTap?: (id: number, clientX: number, clientY: number) => void;
   /** The kind of new arrows changed (picked in an arrow's menu). */
@@ -210,6 +212,10 @@ export interface EditorCallbacks {
 
 const PX_PER_BOND = 44;
 /** Undo steps kept; older ones are dropped. */
+/** Stacking buttons in the menu of a text, arrow, shape or curved arrow. */
+const ORDER_ROW =
+  '<div class="row order-row"><span>Order</span><button data-order="2" title="To the front (Shift+Page up)">To front</button><button data-order="1" title="One level forward (Page up)">Forward</button><button data-order="-1" title="One level back (Page down)">Backward</button><button data-order="-2" title="To the back (Shift+Page down)">To back</button></div>';
+
 export const HISTORY_LIMIT = 200;
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -2672,6 +2678,7 @@ export class Editor {
       <div class="row text-format"><button data-wrap="_" title="Subscript (selection or next character): _{..}">x<sub>2</sub></button><button data-wrap="^" title="Superscript: ^{..}">x<sup>2</sup></button><button data-wrap="*" title="Italic: *..*"><i>I</i></button><button data-wrap="**" title="Bold: **..**"><b>B</b></button></div>
       <div class="greek-pad">${TEXT_PAD.map((c) => `<button data-ins="${c}" title="Insert ${c}">${c}</button>`).join('')}</div>
       <textarea data-f="text" rows="3" cols="28" placeholder="Text · _2 subscript, ^+ superscript, *italic*, \\alpha → α" title="Free text. Markup: _x or _{..} subscript, ^x or ^{..} superscript, *..* italic, \\alpha \\Delta \\deg … for Greek letters and signs. Ctrl+Enter or Esc: done">${esc(t.text)}</textarea>
+      ${isNew ? '' : ORDER_ROW}
       <div class="row"><button data-done>Done</button>${isNew ? '' : '<button data-del>Delete text</button>'}</div>`;
     const area = this.menu.querySelector('textarea')!;
     // Insert a character or wrap the selection in markup, keeping the caret in the text.
@@ -2705,6 +2712,7 @@ export class Editor {
       }
     });
     this.menu.querySelector('[data-done]')!.addEventListener('click', () => this.closeMenu());
+    this.bindOrderRow('text', id);
     this.menu.querySelector('[data-del]')?.addEventListener('click', () => {
       t.text = '';
       this.closeMenu();
@@ -2916,6 +2924,7 @@ export class Editor {
       <div class="row arrow-kinds"><span>Line</span>${LINES.map(([k, t, ic]) => `<button data-line="${k}" class="${lineStyle === k ? 'active' : ''}" title="${t}">${ic}</button>`).join('')}<button data-bold class="${sh.bold ? 'active' : ''}" title="Wide line (bold width of the style)">${lineIcon('', 3.2)}</button></div>
       ${colors.html}
       ${sh.kind === 'line' ? '' : `<div class="row"><span>Fill</span>${FILLS.map(([c, n]) => `<button data-fill="${c ?? ''}" class="swatch${(sh.fill ?? '') === (c ?? '') ? ' active' : ''}" title="${n}" style="background:${c ?? '#fff'}">${c ? '&nbsp;' : '∅'}</button>`).join('')}</div>`}
+      ${ORDER_ROW}
       <div class="row"><button data-del>Delete shape</button></div>`;
     const done = () => {
       this.commit();
@@ -2951,6 +2960,7 @@ export class Editor {
         done();
       }),
     );
+    this.bindOrderRow('shape', id);
     this.menu.querySelector('[data-del]')!.addEventListener('click', () => {
       this.closeMenu();
       this.deleteItem({ type: 'shape', id, part: 'body' });
@@ -2999,6 +3009,7 @@ export class Editor {
       <div class="row"><span>Curved arrow</span>${btn('pair', curveIconSvg('pair') + ' Pair', 'Full head: an electron pair moves')}${btn('single', curveIconSvg('single') + ' One e⁻', 'Half head (fishhook): one electron moves')}</div>
       <div class="row"><span>Curve</span><button data-flip title="Bulge to the other side">Other side</button><button data-auto class="${c.bend === undefined ? 'active' : ''}" title="Bulge automatically to the side with more room">Automatic</button></div>
       ${colors.html}
+      ${ORDER_ROW}
       <div class="row"><button data-del>Delete arrow</button></div>`;
     colors.bind();
     this.menu.querySelectorAll<HTMLButtonElement>('[data-kind]').forEach((b) =>
@@ -3020,6 +3031,7 @@ export class Editor {
       this.commit();
       this.closeMenu();
     });
+    this.bindOrderRow('curve', id);
     this.menu.querySelector('[data-del]')!.addEventListener('click', () => {
       this.closeMenu();
       this.deleteItem({ type: 'curve', id, part: 'body' });
@@ -3056,6 +3068,7 @@ export class Editor {
       <div class="row"><span>${lower}</span></div>
       <textarea data-f="below" rows="2" cols="30" placeholder="Solvent, temperature, time, yield · e.g. THF, 60 \\deg C, 12 h" title="Conditions ${lower.toLowerCase()} the arrow">${esc(ar.below ?? '')}</textarea>
       ${colors.html}
+      ${ORDER_ROW}
       <div class="row"><button data-done>Done</button><button data-del>Delete arrow</button></div>`;
     colors.bind();
     const areas = [...this.menu.querySelectorAll<HTMLTextAreaElement>('textarea')];
@@ -3141,6 +3154,7 @@ export class Editor {
       this.menu.querySelector('[data-straight]')!.parentElement!.remove();
     });
     this.menu.querySelector('[data-done]')!.addEventListener('click', () => this.closeMenu());
+    this.bindOrderRow('arrow', id);
     this.menu.querySelector('[data-del]')!.addEventListener('click', () => {
       this.onMenuClose = null;
       this.closeMenu();
@@ -3492,6 +3506,34 @@ export class Editor {
     }
     this.commit();
     this.cb.onStatus?.(`${n} group${n === 1 ? '' : 's'} dissolved`);
+  }
+
+  /** Order buttons of an object's menu: the object (with its selection) moves in the stack. */
+  private bindOrderRow(kind: 'text' | 'shape' | 'curve' | 'arrow', id: number): void {
+    const set = { text: this.textSelection, shape: this.shapeSelection, curve: this.curveSelection, arrow: this.arrowSelection }[kind];
+    this.menu.querySelectorAll<HTMLButtonElement>('[data-order]').forEach((b) =>
+      b.addEventListener('click', () => {
+        if (!set.has(id)) {
+          this.clearSelections();
+          set.add(id);
+        }
+        const v = Number(b.dataset.order);
+        if (Math.abs(v) === 2) this.restack(v > 0 ? 1 : -1);
+        else this.restackStep(v as 1 | -1);
+        this.renderOverlay();
+      }),
+    );
+  }
+
+  /** One level forward (+1) or back (−1) for the selected objects (or the structures). */
+  restackStep(dir: 1 | -1): void {
+    const n = restackStep(this.mol, this.objectSelection(), dir);
+    if (!n) {
+      this.cb.onStatus?.(this.anySelected() ? `Already ${dir > 0 ? 'in front' : 'at the back'}` : `${dir > 0 ? 'Forward' : 'Backward'}: select a text, arrow, shape or structure first`);
+      return;
+    }
+    this.commit();
+    this.cb.onStatus?.(dir > 0 ? 'One level forward · Ctrl+Z undoes it' : 'One level back · Ctrl+Z undoes it');
   }
 
   /** Bring to front (+1) or send to back (−1) the selected objects. */
@@ -3962,11 +4004,25 @@ export class Editor {
       return;
     }
     if (e.key === 'Escape') {
-      this.closeMenu();
-      this.resetPlacing();
+      // One step back per press (Leon 2026-12-15): an open menu, placing (ghost), an opened
+      // group, a selection; then the default tool, Select.
       this.keys.reset();
-      this.openGroup = null;
-      this.clearSelection();
+      if (!this.menu.hidden) return this.closeMenu();
+      if (this.placing || this.ghost) return this.resetPlacing();
+      if (this.openGroup !== null) {
+        this.openGroup = null;
+        return this.clearSelection();
+      }
+      if (this.anySelected()) return this.clearSelection();
+      if (this.tool !== 'select' && this.tool !== 'lasso') this.cb.onSelectTool?.();
+      return;
+    }
+    if ((e.key === 'PageUp' || e.key === 'PageDown') && !e.ctrlKey && !e.metaKey && !e.altKey && this.anySelected()) {
+      // Page up/down: one level forward/back; with Shift to the very front/back.
+      e.preventDefault();
+      const dir = e.key === 'PageUp' ? 1 : -1;
+      if (e.shiftKey) this.restack(dir);
+      else this.restackStep(dir);
       return;
     }
     if (e.key.startsWith('Arrow') && (this.anySelected())) {

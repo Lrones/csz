@@ -1590,6 +1590,13 @@ async function exportCdx(): Promise<void> {
  */
 const CSZ_TYPE = 'application/x-csz';
 /**
+ * The last picture copied from CSZ (its pixel size) with its drawing data, kept on this device:
+ * the browser drops the data in the PNG, and reading the clipboard's own CSZ format would ask
+ * for permission at every paste, so a pasted PNG of that size brings back the drawing.
+ */
+const LAST_COPY_KEY = 'csz.lastCopy.v1';
+const pngSize = (b: Uint8Array) => (b.length > 24 ? `${(b[16] << 24) | (b[17] << 16) | (b[18] << 8) | b[19]}x${(b[20] << 24) | (b[21] << 16) | (b[22] << 8) | b[23]}` : '');
+/**
  * The browser re-encodes a copied PNG without its resolution, so Office takes it as 96 dpi:
  * at true size the picture is made at 96 dpi; otherwise at 300 dpi (sharp, about 3× too large).
  */
@@ -1634,7 +1641,14 @@ function copyToSystem(cut: boolean, data?: DataTransfer | null): boolean {
     }
     const supports = (t: string) => (typeof ClipboardItem.supports === 'function' ? ClipboardItem.supports(t) : t === 'image/png');
     const dpi = copyTrueSize() ? 96 : 300;
-    const png = svgToPng(svg, dpi, csz, true).then((b) => new Blob([b as BlobPart], { type: 'image/png' }));
+    const png = svgToPng(svg, dpi, csz, true).then((b) => {
+      try {
+        localStorage.setItem(LAST_COPY_KEY, JSON.stringify({ size: pngSize(b), csz }));
+      } catch {
+        /* too large to keep: a paste in CSZ then gets the picture only */
+      }
+      return new Blob([b as BlobPart], { type: 'image/png' });
+    });
     const attempts: Record<string, Promise<Blob>>[] = [];
     const vector: Record<string, Promise<Blob>> = copyVector() && supports('image/svg+xml') ? { 'image/svg+xml': Promise.resolve(new Blob([svg], { type: 'image/svg+xml' })) } : {};
     if (supports(CSZ_WEB_TYPE)) attempts.push({ 'image/png': png, ...vector, [CSZ_WEB_TYPE]: Promise.resolve(new Blob([csz], { type: CSZ_TYPE })) });
@@ -1679,17 +1693,6 @@ async function copyIdentifier(kind: 'smiles' | 'inchi'): Promise<void> {
   statusEl.textContent = (await copyText(text)) ? `${kind === 'smiles' ? 'SMILES' : 'InChI and InChIKey'} copied.` : 'Could not copy: the browser refused the clipboard.';
 }
 
-/** The CSZ data another CSZ window put on the clipboard (custom web format), where readable. */
-async function clipboardCsz(): Promise<string | null> {
-  try {
-    if (!navigator.clipboard?.read) return null;
-    for (const it of await navigator.clipboard.read()) if (it.types.includes(CSZ_WEB_TYPE)) return await (await it.getType(CSZ_WEB_TYPE)).text();
-  } catch {
-    // No permission to read: the picture (or the app's own clipboard) is used.
-  }
-  return null;
-}
-
 /** Inserts what the system clipboard holds; true when it was a structure. */
 async function pasteFrom(text: string, html: string, files: File[], csz = ''): Promise<boolean> {
   const at = editor.pointerPosition ?? undefined;
@@ -1700,11 +1703,16 @@ async function pasteFrom(text: string, html: string, files: File[], csz = ''): P
   if (embedded) return fromCsz(embedded);
   for (const f of files) {
     if (f.type === 'image/png') {
-      const data = readPngData(new Uint8Array(await f.arrayBuffer()));
+      const bytes = new Uint8Array(await f.arrayBuffer());
+      const data = readPngData(bytes);
       if (data) return fromCsz(data);
-      // A picture from CSZ (the browser drops the data in it): the drawing data next to it.
-      const web = await clipboardCsz();
-      if (web) return fromCsz(web);
+      // The picture last copied from CSZ (the browser dropped the data in it).
+      try {
+        const last = JSON.parse(localStorage.getItem(LAST_COPY_KEY) ?? 'null') as { size: string; csz: string } | null;
+        if (last && last.size === pngSize(bytes)) return fromCsz(last.csz);
+      } catch {
+        /* nothing kept */
+      }
     } else if (/\.(csz|cdxml|cdx|mol|sdf|svg)$/i.test(f.name)) {
       await openFile(f);
       return true;

@@ -1555,6 +1555,18 @@ async function exportCdx(): Promise<void> {
  * Nothing leaves the device: the clipboard is local.
  */
 const CSZ_TYPE = 'application/x-csz';
+/**
+ * The browser re-encodes a copied PNG without its resolution, so Office takes it as 96 dpi:
+ * at true size the picture is made at 96 dpi; otherwise at 300 dpi (sharp, about 3× too large).
+ */
+const COPY_SIZE_KEY = 'csz.copyTrueSize.v1';
+const copyTrueSize = () => {
+  try {
+    return localStorage.getItem(COPY_SIZE_KEY) !== '0';
+  } catch {
+    return true;
+  }
+};
 const CSZ_WEB_TYPE = `web ${CSZ_TYPE}`;
 
 /** Writes the selection (or everything) to the clipboards; `data` is the copy event's, if any. */
@@ -1578,7 +1590,8 @@ function copyToSystem(cut: boolean, data?: DataTransfer | null): boolean {
       return;
     }
     const supports = (t: string) => (typeof ClipboardItem.supports === 'function' ? ClipboardItem.supports(t) : t === 'image/png');
-    const png = svgToPng(svg, 300, csz).then((b) => new Blob([b as BlobPart], { type: 'image/png' }));
+    const dpi = copyTrueSize() ? 96 : 300;
+    const png = svgToPng(svg, dpi, csz).then((b) => new Blob([b as BlobPart], { type: 'image/png' }));
     const attempts: Record<string, Promise<Blob>>[] = [];
     if (supports(CSZ_WEB_TYPE)) attempts.push({ 'image/png': png, [CSZ_WEB_TYPE]: Promise.resolve(new Blob([csz], { type: CSZ_TYPE })) });
     attempts.push({ 'image/png': png });
@@ -1589,7 +1602,7 @@ function copyToSystem(cut: boolean, data?: DataTransfer | null): boolean {
       try {
         const items = await make();
         await navigator.clipboard.write([new ClipboardItem(items as Record<string, Blob | Promise<Blob>>)]);
-        statusEl.textContent = `${done}: picture (PNG, 300 dpi) · paste into Word, PowerPoint, ChemDraw or another CSZ window`;
+        statusEl.textContent = `${done}: picture (PNG, ${dpi === 96 ? 'true size' : '300 dpi'}) · paste into Word, PowerPoint, ChemDraw or another CSZ window`;
         return;
       } catch (err) {
         error = `${(err as Error).name}: ${(err as Error).message}`;
@@ -1902,6 +1915,15 @@ window.addEventListener('beforeunload', (e) => {
   if (drawingEmpty() || editor.serialize() === fileState) return;
   e.preventDefault();
   e.returnValue = '';
+});
+const copySizeBox = $<HTMLInputElement>('#copy-true-size');
+copySizeBox.checked = copyTrueSize();
+copySizeBox.addEventListener('change', () => {
+  try {
+    localStorage.setItem(COPY_SIZE_KEY, copySizeBox.checked ? '1' : '0');
+  } catch {
+    /* not remembered */
+  }
 });
 const autosaveBox = $<HTMLInputElement>('#autosave');
 autosaveBox.checked = backups.enabled;

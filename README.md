@@ -9,7 +9,7 @@
 
 Focus: organic, organometallic and coordination chemistry; single molecules and reaction schemes with mechanism arrows.
 
-> **Status:** public beta (`0.1.0-beta`). Chemistry core = RDKit.js; see [docs/prototype-m0.md](docs/prototype-m0.md).
+> **Status:** public beta (`0.1.0-beta`). What is new in each beta: [docs/release-notes.md](docs/release-notes.md). Chemistry core = RDKit.js (choice explained in [docs/prototype-m0.md](docs/prototype-m0.md)).
 
 ## Try the beta
 

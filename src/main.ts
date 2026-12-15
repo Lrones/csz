@@ -21,7 +21,8 @@ import { defaultElementColor, elementColor, shownSymbol } from './model/elements
 import { ACTIVE_SCHEME_KEY, adoptScheme, cleanScheme, exportScheme, importScheme, loadSchemes, saveSchemes, uniqueName, type ColorScheme } from './io/color-schemes';
 import { BRACKET_KINDS, Molecule, type BondColoring, type BracketKind } from './model/molecule';
 import { cszMetadata, extractCszFromSvg } from './io/svg-embed';
-import { renderSvgDocument } from './render/render';
+import { renderSvgDocument, setLabelColorDefault } from './render/render';
+import { setAutoHydrogens } from './model/chemistry';
 import { arrowIconSvg } from './render/arrows';
 import { arrowKindsHtml, bindArrowPanel } from './editor/arrow-panel';
 import type { AlignMode } from './editor/align';
@@ -325,6 +326,32 @@ function prefCheckbox(sel: string, key: string, apply: (on: boolean) => void): v
     apply(box.checked);
     try {
       storage?.setItem(key, box.checked ? '1' : '0');
+    } catch {
+      /* not remembered */
+    }
+  });
+}
+// Automatic H saturation of new atoms and the default label colouring: for the whole app, remembered in this browser.
+const hydrogenPref = { carbon: true, hetero: true };
+prefCheckbox('#h-carbon', 'csz.autoHCarbon.v1', (on) => {
+  hydrogenPref.carbon = on;
+  setAutoHydrogens(hydrogenPref);
+});
+prefCheckbox('#h-hetero', 'csz.autoHHetero.v1', (on) => {
+  hydrogenPref.hetero = on;
+  setAutoHydrogens(hydrogenPref);
+});
+{
+  const sel = $<HTMLSelectElement>('#label-colors');
+  const LABEL_COLORS_KEY = 'csz.labelColors.v1';
+  sel.value = storage?.getItem(LABEL_COLORS_KEY) === 'head' ? 'head' : 'all';
+  setLabelColorDefault(sel.value === 'all');
+  editor.render();
+  sel.addEventListener('change', () => {
+    setLabelColorDefault(sel.value === 'all');
+    editor.render();
+    try {
+      storage?.setItem(LABEL_COLORS_KEY, sel.value);
     } catch {
       /* not remembered */
     }

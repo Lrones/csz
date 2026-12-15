@@ -73,7 +73,8 @@ function atomOut(a: Atom): Atom {
     if (typeof v === 'number' && Number.isFinite(v)) out[k] = Math.round(v * 10) / 10;
   }
   if (a.colorH) out.colorH = true;
-  if (a.colorLabel && a.abbr !== undefined) out.colorLabel = true;
+  // true: all elements, false: only the head atom, unset: the global default (Settings).
+  if (typeof a.colorLabel === 'boolean' && a.abbr !== undefined) out.colorLabel = a.colorLabel;
   if (a.abbr !== undefined && typeof a.labelAngle === 'number' && Number.isFinite(a.labelAngle)) {
     out.labelAngle = Math.round(a.labelAngle * 10) / 10;
     if (a.labelMode === 'line') out.labelMode = 'line';

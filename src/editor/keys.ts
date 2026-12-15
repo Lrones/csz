@@ -15,8 +15,8 @@ interface Entry {
   abbr: boolean;
 }
 
-/** Abbreviations that win over an element with the same letters (acetyl, not actinium). */
-const PREFER_ABBR = new Set(['ac', 'pr']);
+/** Abbreviations that win over an element with the same letters (acetyl, not actinium; nitrosyl NO, not nobelium). */
+const PREFER_ABBR = new Set(['ac', 'pr', 'no']);
 
 const DICT = new Map<string, Entry>();
 // Superheavy elements (Z >= 104) are left out so that quick typing never lands on Cn, Nh, Fl...

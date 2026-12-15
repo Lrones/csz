@@ -4,7 +4,7 @@ import { applyCollapse, expandLabel, planCollapse } from '../chem/collapse';
 import { analyse, cleanStructure, isRDKitLoaded, loadRDKit } from '../chem/rdkit';
 import { parseCsz, serializeCsz } from '../io/csz';
 import { alignBond, snapToBondGrid, swingOnBondGrid } from './nudge';
-import { chargeKind, formula, formulaMarkup, implicitHydrogens, valenceMessage, valenceProblems } from '../model/chemistry';
+import { chargeKind, formula, formulaMarkup, implicitHydrogens, newAtomHCount, valenceMessage, valenceProblems } from '../model/chemistry';
 import { bondsIn as chargeFormBondsIn, drawnForm, groupBonds, modelForm, setForm, type ChargeForm } from '../model/charge-form';
 import { ABBREVIATIONS, abbreviation, attachmentElement, findAbbreviation } from '../model/abbreviations';
 import { defaultHighlight, elementColor, genericFromTyped, isElementSymbol, isMetal, setCustomElementColors, shownSymbol } from '../model/elements';
@@ -54,6 +54,7 @@ function coloringButtons(current: BondColoring, col: string, el: string): string
   return items.map(([k, icon, t]) => `<button data-col="${k}" class="icon-only${k === current ? ' active' : ''}" title="${esc(t)}" aria-label="${esc(t)}">${icon}</button>`).join('');
 }
 import { PART_ANGLE, hydrogenPosition, labelPartPositions, type LabelPart } from '../render/render';
+import { colorsWholeLabel } from '../render/render';
 import { aromaticRings, bounds, cumulatedCarbon, bracketSvg, doubleBondPlacement, hasLabel, labelExtents, partialPosition, renderBody, ringCircleOverride, textBoxExtent } from '../render/render';
 import { normalizeStyle, styleById, type DrawingStyle } from '../render/style';
 import { addArrowPoint, arrowControls, freezeArrowControls, arrowExtent, arrowLine, arrowName, arrowPartAt, bendHandle, arrowPointAt, arrowShapeSvg, fitArrowToText, removeArrowPoint } from '../render/arrows';
@@ -65,7 +66,10 @@ import { dropGroup, expandToGroups, groupSelection, listGroups, restack, restack
 import { alignObjects, distributeObjects, mirrorObjects, objectBoxes, resetScale, scaleObjects, selectionBox, SCALE_MAX, SCALE_MIN, type AlignMode, type ObjectSelection } from './align';
 import { bendThrough, bezierAt, curveGeometry, curveIconSvg, curvePartAt, curveSvg } from '../render/curves';
 import { makeDraggable } from './draggable';
-import { attachStep, placeBond, placePart, placeRing, type Aim, type PlaceHit } from './place';
+import { LINK_DRAG, attachStep, placeBond, placeLinkedRing, placePart, placeRing, placeRingToAtom, ringRadius, type Aim, type PlaceHit } from './place';
+
+/** Ring tool drag that bonds the new ring to an atom: from the atom pressed, or onto the atom released on. */
+type RingLink = { kind: 'from'; atom: number; to: Point } | { kind: 'to'; atom: number; center: Point };
 import { eraseAlong, eraseAt, removeBondTidy } from './erase';
 import { ElementKeys } from './keys';
 import {
@@ -114,7 +118,7 @@ type Hover =
 type Gesture =
   | { mode: 'stroke'; points: Point[]; times: number[]; frozen?: FrozenChain }
   /** A ring or template is placed: the press shows it, a drag aims it, the release sets it. */
-  | { mode: 'place'; start: Point; hit: PlaceHit; aim: Aim; shift: boolean }
+  | { mode: 'place'; start: Point; hit: PlaceHit; aim: Aim; shift: boolean; link?: RingLink }
   | { mode: 'erase'; last: Point; changed: boolean }
   | { mode: 'drag'; atoms: number[]; brackets?: number[]; texts?: number[]; arrows?: number[]; shapes?: number[]; curves?: number[]; editText?: number; editArrow?: number; start: Point; last: Point; moved: boolean; origin?: Point }
   | { mode: 'bracket'; start: Point; end: Point }
@@ -353,6 +357,12 @@ export class Editor {
   private onMenuClose: (() => void) | null = null;
   /** Last press with the select/lasso tool, to recognise a double click or double tap. */
   private lastSelectTap: { time: number; x: number; y: number; count: number } | null = null;
+  /** Draw tool: the atom selected by a click (for the next one). */
+  private drawAnchor: number | null = null;
+  /** First atom id of the gesture or key press under way: atoms from it on are newly drawn. */
+  private drawFrom: number | null = null;
+  /** The ring tool's hint for a linking drag was shown in this gesture. */
+  private linkHinted = false;
   /** Mouse position over the drawing (model units), for keyboard paste. */
   private pointer: Point | null = null;
   private preview: { mol: Molecule; bonds: number[] } | null = null;
@@ -387,8 +397,8 @@ export class Editor {
     svg.parentElement!.appendChild(this.wheelEl);
     svg.addEventListener('pointerdown', (e) => this.onPointerDown(e));
     svg.addEventListener('pointermove', (e) => this.onPointerMove(e));
-    svg.addEventListener('pointerup', (e) => this.onPointerUp(e));
-    svg.addEventListener('pointercancel', (e) => this.onPointerUp(e));
+    svg.addEventListener('pointerup', (e) => this.pointerUp(e));
+    svg.addEventListener('pointercancel', (e) => this.pointerUp(e));
     svg.addEventListener('pointerleave', () => {
       this.pointer = null;
       this.setHover(null);
@@ -697,6 +707,11 @@ export class Editor {
    * (no automatic relief of crowding there; that runs for Clean, SMILES and templates).
    */
   commit(): void {
+    if (this.drawFrom !== null) {
+      // Atoms drawn by this gesture or key: no automatic H where Settings → Auto H is off.
+      for (const a of this.mol.atoms.values()) if (a.id >= this.drawFrom && a.hCount === undefined && !a.abbr) a.hCount = newAtomHCount(a.el);
+      this.drawFrom = null;
+    }
     renumber(this.mol, this.style); // compound numbers stay consecutive in reading order
     const snap = serializeCsz(this.mol);
     if (snap !== this.history[this.historyIndex]) {
@@ -1617,8 +1632,18 @@ export class Editor {
     return 'η bond · Del delete, right-click for more';
   }
 
+  /** A pointer gesture ends: atoms it drew get the automatic H rule (Settings → Auto H) at its commit. */
+  private pointerUp(e: PointerEvent): void {
+    try {
+      this.onPointerUp(e);
+    } finally {
+      this.drawFrom = null;
+    }
+  }
+
   private onPointerDown(e: PointerEvent): void {
     if (e.button === 2) return;
+    this.drawFrom = this.mol.peekId();
     if (!this.menu.hidden) {
       // A press on the drawing while a context menu is open only closes the menu.
       this.closeMenu();
@@ -2053,7 +2078,12 @@ export class Editor {
     if (g.mode === 'place') {
       // Dragging aims the ring or template: towards the pointer, on the 30° grid.
       g.aim = dist(p, g.start) > 0.35 * this.fine() ? { towards: p, grid: attachStep(this.zoom) } : this.currentAim();
-      this.updateGhost({ at: g.start, hit: g.hit, aim: g.aim, shift: g.shift });
+      g.link = this.ringLink(g, p);
+      this.updateGhost({ at: g.start, hit: g.hit, aim: g.aim, shift: g.shift, link: g.link });
+      if (g.link && !this.linkHinted) {
+        this.linkHinted = true;
+        this.cb.onStatus?.(g.link.kind === 'from' ? 'Release: a ring bonded to the atom · drag back closer to aim a ring on the atom itself' : 'Release on the atom: a ring here, bonded to it');
+      }
       return;
     }
     if (g.mode === 'fillScale') {
@@ -2453,7 +2483,12 @@ export class Editor {
     }
     if (g.mode === 'place') {
       this.ghost = null;
-      this.click(g.start, g.shift, g.aim);
+      this.linkHinted = false;
+      const link = g.link;
+      if (link && !this.placing && this.template.kind === 'ring') {
+        this.applyRingLink(this.mol, link, g.shift);
+        this.commit();
+      } else this.click(g.start, g.shift, g.aim);
       this.renderOverlay();
       this.setHover(this.hitTest(p));
       if (e.pointerType === 'mouse') this.updateGhost();
@@ -2462,11 +2497,14 @@ export class Editor {
     const pts = g.points;
     const length = pts.reduce((s, q, i) => (i ? s + dist(pts[i - 1], q) : 0), 0);
     const tapped = length < 0.3 ? this.hitTest(pts[0]) : null;
-    if (length < 0.3 && e.pointerType !== 'mouse' && tapped?.type === 'atom' && this.tool === 'draw' && this.template.kind === 'bond' && this.cb.onAtomTap) {
-      // Fingers and pens have no hover + key: a tap on an atom offers the elements.
-      this.cb.onAtomTap(tapped.id, e.clientX, e.clientY);
+    if (length < 0.3 && this.tool === 'draw' && this.template.kind === 'bond' && !this.placing && this.drawTap(tapped, e)) {
+      // Handled: a click on an atom or bond selects it, a second click connects or edits.
     } else if (length < 0.3) this.click(pts[0], e.shiftKey && !this.shiftTurned);
     else if (this.tool === 'draw') {
+      if (this.drawAnchor !== null) {
+        this.drawAnchor = null;
+        this.clearSelections();
+      }
       applyStroke(this.mol, pts, this.bondTool, g.frozen);
       this.commit();
     }
@@ -3713,11 +3751,13 @@ export class Editor {
   }
 
   /** What a click would add, made on a copy of the drawing (for the ghost and for skipping taken places). */
-  private simulate(p: Point, hit: PlaceHit, aim: Aim, shift: boolean): { mol: Molecule; firstNew: number; newAtoms: number } | null {
+  private simulate(p: Point, hit: PlaceHit, aim: Aim, shift: boolean, link?: RingLink): { mol: Molecule; firstNew: number; newAtoms: number } | null {
     const copy = this.mol.clone();
     const firstNew = copy.newId();
     const t = this.template;
-    if (this.placing) placePart(copy, this.placing.part, p, aim);
+    if (link && !this.placing && t.kind === 'ring') {
+      if (!this.applyRingLink(copy, link, shift)) return null;
+    } else if (this.placing) placePart(copy, this.placing.part, p, aim);
     else if (t.kind === 'ring') placeRing(copy, t.n, t.aromatic !== shift, hit, p, aim);
     else if (t.kind === 'bond' && hit?.type === 'atom') placeBond(copy, hit.id, p, this.bondTool, aim);
     else return null;
@@ -3731,13 +3771,13 @@ export class Editor {
    * The ghost: what a click at the pointer (or the placing gesture) would add, made on a copy of
    * the drawing. Shown for rings, templates and bonds from an atom (not for elements).
    */
-  private updateGhost(place?: { at: Point; hit: PlaceHit; aim: Aim; shift: boolean }): void {
+  private updateGhost(place?: { at: Point; hit: PlaceHit; aim: Aim; shift: boolean; link?: RingLink }): void {
     const had = !!this.ghost;
     this.ghost = null;
     const p = place?.at ?? this.pointer;
     const show = this.ghostPreview || !!place;
     if (show && p && this.tool === 'draw' && (place || this.aimable(this.hover))) {
-      const sim = this.simulate(p, place ? place.hit : this.placeHit(this.hover), place?.aim ?? this.currentAim(), place?.shift ?? false);
+      const sim = this.simulate(p, place ? place.hit : this.placeHit(this.hover), place?.aim ?? this.currentAim(), place?.shift ?? false, place?.link);
       if (sim) this.ghost = { mol: sim.mol, firstNew: sim.firstNew };
     }
     if (had || this.ghost) this.renderOverlay();
@@ -3827,7 +3867,13 @@ export class Editor {
     } else if (h?.type === 'bond') {
       const b = this.mol.bonds.get(h.id)!;
       const stereoTool = this.bondTool === 'single' || this.bondTool === 'wedge' || this.bondTool === 'hash';
-      if ((b.stereo === 'bold' || b.stereo === 'wavy') && this.bondTool === 'single') {
+      if (this.bondTool === 'bold' && b.kind === 'covalent') {
+        // Bold tool (Leon 2026-12-15): a normal bond turns bold with its order (single, double,
+        // triple); on a bold bond it cycles the order like the normal tool, staying bold.
+        if (b.stereo === 'bold') b.order = ((b.order % 3) + 1) as BondOrder;
+        b.stereo = 'bold';
+        b.position = undefined;
+      } else if ((b.stereo === 'bold' || b.stereo === 'wavy') && this.bondTool === 'single') {
         // The normal bond tool turns a bold or wavy bond back into a normal one (order kept).
         b.stereo = 'none';
       } else if (b.stereo !== 'none' && stereoTool) {
@@ -3849,6 +3895,101 @@ export class Editor {
     this.commit();
   }
 
+  /**
+   * Draw tool, a click without movement (Leon 2026-12-14): on an atom it selects it. A click on
+   * another atom while one atom is selected bonds the two directly; a second click on the selected
+   * atom adds a bond in its best free direction (the old click). A click on a bond changes it with
+   * the current bond tool, as before (Leon 2026-12-15). On a touch screen the element bubble
+   * appears for a selected atom. Returns false when the click is for the old behaviour (an empty
+   * spot: a new bond).
+   */
+  private drawTap(h: Hover, e: PointerEvent): boolean {
+    const anchor = this.drawAnchor;
+    this.drawAnchor = null;
+    if (h?.type !== 'atom' && h?.type !== 'bond') {
+      if (this.anySelected()) this.clearSelections();
+      return false;
+    }
+    if (h.type === 'bond') {
+      // A click on a bond changes it with the current bond tool, as before (Leon 2026-12-15:
+      // with every bond tool a single click, no double click).
+      const b = this.mol.bonds.get(h.id)!;
+      if (this.anySelected()) this.clearSelections();
+      this.click({ x: (this.mol.atom(b.a).x + this.mol.atom(b.b).x) / 2, y: (this.mol.atom(b.a).y + this.mol.atom(b.b).y) / 2 });
+      return true;
+    }
+    const id = h.id;
+    const only = this.selection.size === 1 && anchor !== null && this.selection.has(anchor) ? anchor : null;
+    if (only !== null && only !== id && this.mol.atoms.has(only)) {
+      // Second atom: a direct bond between the two (an existing bond is only selected).
+      const existing = this.mol.bondBetween(only, id);
+      this.clearSelections();
+      if (existing) {
+        this.selectBond(existing);
+        this.renderOverlay();
+        this.emitChange();
+        this.cb.onStatus?.('These atoms are bonded already · bond selected');
+        return true;
+      }
+      applyBondTool(this.mol.addBond(only, id), this.bondTool);
+      this.commit();
+      this.cb.onStatus?.('Bond drawn between the two atoms');
+      return true;
+    }
+    if (only === id) {
+      // The selected atom again: a bond in its best free direction (as a click did before).
+      this.clearSelections();
+      placeBond(this.mol, id, this.mol.atom(id), this.bondTool, this.currentAim());
+      this.commit();
+      return true;
+    }
+    this.clearSelections();
+    this.selection.add(id);
+    this.drawAnchor = id;
+    this.renderOverlay();
+    this.emitChange();
+    this.cb.onStatus?.('Atom selected · click another atom to bond them, click it again to add a bond · type an element · Esc deselects');
+    if (e.pointerType !== 'mouse') this.cb.onAtomTap?.(id, e.clientX, e.clientY);
+    return true;
+  }
+
+  private selectBond(b: Bond): void {
+    this.clearSelections();
+    this.selection.add(b.a);
+    this.selection.add(b.b);
+    this.renderOverlay();
+    this.emitChange();
+  }
+
+  /**
+   * Ring tool, while dragging (Leon 2026-12-15): from an atom further than LINK_DRAG bond
+   * lengths, the ring is bonded to the atom (instead of aimed on it); from an empty spot onto an
+   * atom, the ring stays at the press and is bonded to that atom. Short drags still aim the ring
+   * as before (M4 on tablets: the press shows the ghost, a drag aims, the release sets it).
+   */
+  private ringLink(g: { start: Point; hit: PlaceHit }, p: Point): RingLink | undefined {
+    if (this.placing || this.template.kind !== 'ring') return undefined;
+    if (g.hit?.type === 'atom') {
+      const a = this.mol.atom(g.hit.id);
+      return dist(a, p) > LINK_DRAG ? { kind: 'from', atom: a.id, to: p } : undefined;
+    }
+    if (g.hit) return undefined;
+    const h = this.hitTest(p);
+    if (h?.type !== 'atom' || dist(g.start, this.mol.atom(h.id)) < ringRadius(this.template.n) + 0.5) return undefined;
+    return { kind: 'to', atom: h.id, center: g.start };
+  }
+
+  private applyRingLink(mol: Molecule, link: RingLink, shift: boolean): boolean {
+    const t = this.template;
+    if (t.kind !== 'ring' || !mol.atoms.has(link.atom)) return false;
+    const unsat = t.aromatic !== shift;
+    if (link.kind === 'from') {
+      placeLinkedRing(mol, t.n, unsat, link.atom, link.to, attachStep(this.zoom));
+      return true;
+    }
+    return !!placeRingToAtom(mol, t.n, unsat, link.center, link.atom);
+  }
+
   /** Applies a bond type; applying the same stereo/dative type again flips its direction. */
   private applyBondKey(id: number, tool: BondTool): void {
     const b = this.mol.bonds.get(id)!;
@@ -3866,7 +4007,8 @@ export class Editor {
     a.collapsed = undefined;
     a.expandedFrom = undefined;
     a.showLabel = undefined;
-    a.hCount = undefined;
+    // Automatic H, or none where Settings → Auto H is off for this kind of atom.
+    a.hCount = newAtomHCount(el);
     if (a.isotope) a.isotope = undefined;
   }
 
@@ -4055,13 +4197,19 @@ export class Editor {
       const b = this.mol.bonds.get(h.id)!;
       const k = e.key.toLowerCase();
       if (k === '1' || k === '2' || k === '3') {
+        // A bold bond stays bold (bold double and triple bonds); other stereo marks go.
+        const bold = b.stereo === 'bold' && b.kind === 'covalent';
         b.order = Number(k) as BondOrder;
         b.position = undefined;
         b.kind = 'covalent';
-        b.stereo = 'none';
+        b.stereo = bold ? 'bold' : 'none';
       } else if (k === 'w') this.applyBondKey(h.id, 'wedge');
       else if (k === 'h') this.applyBondKey(h.id, 'hash');
-      else if (k === 'b') applyBondTool(b, 'bold');
+      else if (k === 'b') {
+        // B toggles bold; the order is kept (bold double and triple bonds).
+        if (b.stereo === 'bold') b.stereo = 'none';
+        else applyBondTool(b, 'bold');
+      }
       else if (k === 'y') applyBondTool(b, 'wavy');
       else if (k === 'd') this.applyBondKey(h.id, 'dative');
       else if (k === '-') applyBondTool(b, 'dashed');
@@ -4117,6 +4265,7 @@ export class Editor {
       this.keyTarget = h.id;
     } else {
       // Empty space: create the atom under the cursor and keep it as the hover target.
+      this.drawFrom = this.mol.peekId();
       const a = this.mol.addAtom('C', this.cursor.x, this.cursor.y);
       this.setLabel(a.id, res.label, res.abbr);
       used(false);
@@ -4377,7 +4526,7 @@ export class Editor {
       ${hasLabel(this.mol, a) ? this.highlightRow(a) : ''}
       ${this.colorRow(a)}
       ${this.settings.colors === 'jmol' && !isBlack(elementColor(a.el, 'jmol')) ? `<div class="row"><span>Colored bond</span>${coloringButtons(a.colorBonds ?? this.settings.bondColoring ?? 'no', elementColor(a.el, 'jmol'), esc(a.el))}</div>` : ''}
-      ${a.abbr && this.settings.colors === 'jmol' ? `<div class="row"><span>Label colours</span><button data-collab="" class="${a.colorLabel ? '' : 'active'}" title="Only the attachment atom in its element colour">head atom</button><button data-collab="1" class="${a.colorLabel ? 'active' : ''}" title="Every element in the label in its colour (O in CO2Et, Cl in CH2Cl)">all elements</button></div>` : ''}
+      ${a.abbr && this.settings.colors === 'jmol' ? `<div class="row"><span>Label colours</span><button data-collab="" class="${colorsWholeLabel(a) ? '' : 'active'}" title="Only the attachment atom in its element colour">head atom</button><button data-collab="1" class="${colorsWholeLabel(a) ? 'active' : ''}" title="Every element in the label in its colour (O in CO2Et, Cl in CH2Cl)">all elements</button></div>` : ''}
       ${a.abbr && labelPartPositions(this.mol, a, this.style).length ? `<div class="row"><span>Label layout</span>${(
         [
           ['', 'as written', 'Left to right, or reversed when the bond comes from the right'],
@@ -4422,7 +4571,7 @@ export class Editor {
     };
     this.menu.querySelectorAll<HTMLButtonElement>('[data-collab]').forEach((btn) =>
       btn.addEventListener('click', () => {
-        a.colorLabel = btn.dataset.collab ? true : undefined;
+        a.colorLabel = !!btn.dataset.collab;
         this.commit();
         this.atomMenu(id);
       }),

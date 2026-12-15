@@ -28,6 +28,15 @@ export function toMolfileV3000(mol: Molecule, title = ''): string {
     if (a.isotope) line += ` MASS=${a.isotope}`;
     // RAD: 2 = doublet (one unpaired electron), 3 = triplet (two).
     if (a.radical) line += ` RAD=${a.radical === 1 ? 2 : 3}`;
+    // A set H count (0 for atoms drawn without automatic H): VAL fixes the valence, so that
+    // other programs (RDKit: SMILES, InChI) add no more hydrogens. VAL = bond orders + H; −1 = 0.
+    if (a.hCount !== undefined && !a.abbr && isElementSymbol(a.el)) {
+      const bonds = mol.bondsOf(a.id);
+      if (bonds.every((b) => b.kind === 'covalent' || b.kind === 'dashed' || b.kind === 'dotted') && !mol.hapticsOf(a.id).length) {
+        const v = bonds.reduce((n, b) => n + (b.kind === 'covalent' ? b.order : 0), 0) + a.hCount;
+        line += ` VAL=${v || -1}`;
+      }
+    }
     atomLines.push(line);
   }
   let bondNo = 0;

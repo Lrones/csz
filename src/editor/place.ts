@@ -148,3 +148,39 @@ export function placePart(mol: Molecule, part: Molecule, p: Point, aim: Aim = {}
   }
   return copy.atoms.size ? mol.merge(copy, p.x - c.x, p.y - c.y) : [];
 }
+
+/** Drag length (bond lengths) from an atom beyond which the ring tool links a new ring by a bond instead of aiming a spiro ring. */
+export const LINK_DRAG = 1.2;
+
+/**
+ * Ring tool, pressed on an atom and dragged away (Leon 2026-12-15): a new ring joined to the
+ * atom by one bond, in the direction of the drag (on the grid), with standard bond lengths.
+ * Returns the ring atoms.
+ */
+export function placeLinkedRing(mol: Molecule, n: number, unsaturated: boolean, fromId: number, towards: Point, grid?: number): Atom[] {
+  const a = mol.atom(fromId);
+  const ang = aimAngle(a, towards, grid);
+  const [c, s] = [Math.cos(ang), Math.sin(ang)];
+  const v = mol.addAtom('C', a.x + c, a.y + s);
+  mol.addBond(a.id, v.id);
+  return placeRing(mol, n, unsaturated, { type: 'atom', id: v.id }, v, { towards: { x: v.x + 2 * c, y: v.y + 2 * s } });
+}
+
+/** Centre-to-atom distance below which the ring tool does not bond a free ring to an atom (it would touch it). */
+export function ringRadius(n: number): number {
+  return 1 / (2 * Math.sin(Math.PI / n));
+}
+
+/**
+ * Ring tool, pressed on an empty spot and dragged onto an atom (Leon 2026-12-15): a free ring
+ * centred at the press, one vertex turned towards the atom and bonded to it directly. Returns
+ * the ring atoms, or null when the atom is too close for a bond.
+ */
+export function placeRingToAtom(mol: Molecule, n: number, unsaturated: boolean, center: Point, targetId: number): Atom[] | null {
+  const t = mol.atom(targetId);
+  if (dist(center, t) < ringRadius(n) + 0.5) return null;
+  const ang = Math.atan2(t.y - center.y, t.x - center.x);
+  const atoms = placeRing(mol, n, unsaturated, null, center, { angle: ang + Math.PI / 2 });
+  if (atoms[0].id !== t.id && !mol.bondBetween(atoms[0].id, t.id)) mol.addBond(atoms[0].id, t.id);
+  return atoms;
+}

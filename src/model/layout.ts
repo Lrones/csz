@@ -1,4 +1,4 @@
-import type { Molecule } from './molecule';
+import type { Atom, Molecule, Point } from './molecule';
 import { PLACEHOLDERS, isMetal } from './elements';
 
 /** Connected parts of `ids` (bonds and η bonds between them count as connections). */
@@ -544,4 +544,63 @@ export function relieveCrowding(mol: Molecule, ids: Iterable<number>, pinned: Re
     }
   }
   return moved;
+}
+
+/**
+ * Small counterions next to the ion they balance (B14, Leon 2026-12-13): a part of at most four
+ * atoms with a net charge goes beside the atom of opposite charge in another part, in the
+ * widest free direction of that atom, at a short distance and clear of all other atoms. Parts
+ * without such a partner keep their place (lined up).
+ */
+export function placeCounterions(mol: Molecule, parts: number[][]): void {
+  const charge = (part: number[]) => part.reduce((s, id) => s + mol.atom(id).charge, 0);
+  const taken = new Set<number>();
+  for (const ion of parts) {
+    const q = charge(ion);
+    if (ion.length > 4 || !q) continue;
+    const own = new Set(ion);
+    // The partner: an atom of opposite charge in a larger part, not yet given a counterion.
+    let partner: Atom | undefined;
+    for (const other of parts) {
+      if (other === ion || other.length <= ion.length) continue;
+      partner = other.map((id) => mol.atom(id)).find((a) => Math.sign(a.charge) === -Math.sign(q) && !taken.has(a.id));
+      if (partner) break;
+    }
+    if (!partner) continue;
+    taken.add(partner.id);
+    const p = partner;
+    const dirs = mol.neighbors(p.id).map((n) => Math.atan2(n.y - p.y, n.x - p.x)).sort((a, b) => a - b);
+    let free = -Math.PI / 4;
+    if (dirs.length) {
+      let best = -1;
+      for (let i = 0; i < dirs.length; i++) {
+        const a = dirs[i];
+        const b = i + 1 < dirs.length ? dirs[i + 1] : dirs[0] + 2 * Math.PI;
+        if (b - a > best) [best, free] = [b - a, (a + b) / 2];
+      }
+    }
+    const c = mol.centroid(ion);
+    const radius = ion.reduce((m, id) => Math.max(m, Math.hypot(mol.atom(id).x - c.x, mol.atom(id).y - c.y)), 0);
+    const others = [...mol.atoms.values()].filter((a) => !own.has(a.id));
+    const clear = (x: number, y: number) => others.every((a) => Math.hypot(a.x - x, a.y - y) >= 1.15 + radius);
+    // The free direction first, then turned a little to either side, then a little further out.
+    let spot: Point | null = null;
+    for (const r of [1.7, 2.1, 2.6]) {
+      for (const t of [0, 0.35, -0.35, 0.7, -0.7, 1.05, -1.05]) {
+        const x = p.x + Math.cos(free + t) * (r + radius);
+        const y = p.y + Math.sin(free + t) * (r + radius);
+        if (clear(x, y)) {
+          spot = { x, y };
+          break;
+        }
+      }
+      if (spot) break;
+    }
+    if (!spot) continue;
+    for (const id of ion) {
+      const a = mol.atom(id);
+      a.x += spot.x - c.x;
+      a.y += spot.y - c.y;
+    }
+  }
 }

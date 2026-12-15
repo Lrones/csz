@@ -127,6 +127,11 @@ export function combineDativeWedge(bond: Bond, tool: BondTool): boolean {
 }
 
 export function applyBondTool(bond: Bond, tool: BondTool): void {
+  if (tool === 'bold' && bond.kind === 'covalent' && bond.order > 1) {
+    // A double or triple bond turns bold and keeps its order (Leon 2026-12-15).
+    bond.stereo = 'bold';
+    return;
+  }
   bond.kind = tool === 'dative' || tool === 'dashed' || tool === 'dotted' ? tool : 'covalent';
   bond.stereo = tool === 'wedge' || tool === 'hash' || tool === 'wavy' || tool === 'bold' ? tool : 'none';
   bond.order = (tool === 'double' ? 2 : tool === 'triple' ? 3 : 1) as BondOrder;

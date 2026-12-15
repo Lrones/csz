@@ -66,6 +66,8 @@ export interface LabelBox {
   gap?: number;
   /** Charge and mass number beside the symbol (pt, relative to the atom): bonds end outside them too. */
   extras?: { x1: number; y1: number; x2: number; y2: number }[];
+  /** Letter outlines of label units set round the head (pt, relative to the atom): bonds keep `gap` from them too. */
+  extraHulls?: Point[][];
 }
 
 /** The symbol as written: generic groups (Ar = aryl) carry an invisible mark in `el`. */
@@ -86,10 +88,20 @@ function textWidth(s: string, size: number, italic = false, bold = false): numbe
 let cur: DrawingStyle = STYLES[0];
 const subOf = (fs: number) => fs * (cur.subScale ?? 0.7);
 
+/** Settings → Label colours (Leon 2026-12-15): group labels with several elements in element colours: every element (default) or the head atom only. */
+let labelColorAll = true;
+export function setLabelColorDefault(all: boolean): void {
+  labelColorAll = all;
+}
+/** Whether all elements of an atom's group label take their colours (its own choice, else the default). */
+export function colorsWholeLabel(atom: Atom): boolean {
+  return atom.colorLabel ?? labelColorAll;
+}
+
 /** Hydrogens written in an atom's label: none on heteroatoms when the style hides them. */
-function labelHydrogens(mol: Molecule, atom: Atom): number {
+export function labelHydrogens(mol: Molecule, atom: Atom, style: DrawingStyle = cur): number {
   if (isMetal(atom.el)) return 0;
-  if (atom.el !== 'C' && cur.hetH === false && atom.hCount === undefined) return 0;
+  if (atom.el !== 'C' && style.hetH === false && atom.hCount === undefined) return 0;
   return implicitHydrogens(mol, atom);
 }
 
@@ -116,11 +128,16 @@ export function labelBox(mol: Molecule, atom: Atom, style: DrawingStyle): LabelB
     const placed = placedGroupUnits(mol, atom, style);
     const m = style.margin;
     const head = placed?.[0];
+    // Bonds end at the outline of the attachment letter, like at an element symbol.
+    const anchor = group.runs.find((r) => r.anchor);
+    const hull = anchor && anchor.kind === 'normal' && anchor.text.length === 1 ? textHull(style.fontFamily, anchor.text).map((q) => ({ x: q.x * fs - group.anchorW / 2, y: q.y * fs + capHalf(fs) })) : undefined;
     return {
       hw: (head ? Math.min(group.anchorW, head.x2 - head.x1) : group.anchorW) / 2 + m,
       hh: capHalf(fs) + m,
-      // Turned labels: bonds also stop short of the units set round the head.
-      extras: placed ? placed.slice(1).map((r) => ({ x1: r.x1 - m, y1: r.y1 - m, x2: r.x2 + m, y2: r.y2 + m })) : undefined,
+      hull,
+      gap: hull ? m : undefined,
+      // Turned labels: bonds also stop short of the units set round the head (their letters).
+      extraHulls: placed ? placed.slice(1).flatMap((r) => r.hulls ?? [rectHull(r)]) : undefined,
     };
   }
   if (/[_^]/.test(atom.el)) return { hw: layoutSegs(markupSegs(symOf(atom)), fs).width / 2 + style.margin, hh: capHalf(fs) + style.margin };
@@ -146,7 +163,9 @@ export function labelBox(mol: Molecule, atom: Atom, style: DrawingStyle): LabelB
     hh: capHalf(fs) + m,
     hull,
     gap: m,
-    extras: extras.length ? extras.map((r) => ({ x1: r.x1 - m, y1: r.y1 - m, x2: r.x2 + m, y2: r.y2 + m })) : undefined,
+    // Charge, mass number and a moved H keep a visible white gap to bonds (B16, Leon 2026-12-13):
+    // the margin plus half a line (the bond end is its centre line) and a little more.
+    extras: extras.length ? extras.map((r) => { const e = m + style.lineWidth / 2 + fs * 0.1; return { x1: r.x1 - e, y1: r.y1 - e, x2: r.x2 + e, y2: r.y2 + e }; }) : undefined,
   };
 }
 
@@ -221,29 +240,89 @@ function freeHAngle(atom: Atom): number | null {
 }
 
 /** Shortest distance between two rectangles (0 when they overlap). */
-function rectGap(p: Rect, q: Rect): number {
-  const dx = Math.max(0, q.x1 - p.x2, p.x1 - q.x2);
-  const dy = Math.max(0, q.y1 - p.y2, p.y1 - q.y2);
-  return Math.hypot(dx, dy);
-}
 
 /**
- * Moves a box (given relative to its reference point) out from `from` along direction a until
- * it is exactly `gap` away from `fixed` at its nearest point: the same clearance in every
- * direction, as bonds keep from labels. Returns the shift of the reference point.
+ * Glyph contours (Leon 2026-12-15): parts set round a symbol keep the same clearance between
+ * the nearest letter edges, measured on the letters' outlines (each letter's convex hull from
+ * Arimo/Tinos), not on boxes round them: an O set below the C of CO is as far from the C's
+ * curve at every angle.
  */
-function clearAlong(fixed: Rect, box: Rect, from: Point, a: number, gap: number): Point {
+type Hulls = Point[][];
+
+const shiftHulls = (hs: Hulls, dx: number, dy: number): Hulls => hs.map((h) => h.map((q) => ({ x: q.x + dx, y: q.y + dy })));
+const rectHull = (r: Rect): Point[] => [{ x: r.x1, y: r.y1 }, { x: r.x2, y: r.y1 }, { x: r.x2, y: r.y2 }, { x: r.x1, y: r.y2 }];
+
+/** Whether two convex polygons overlap (separating axis test). */
+function hullsOverlap(a: Point[], b: Point[]): boolean {
+  for (const poly of [a, b]) {
+    for (let i = 0; i < poly.length; i++) {
+      const p = poly[i];
+      const q = poly[(i + 1) % poly.length];
+      const n = { x: q.y - p.y, y: p.x - q.x };
+      let [amin, amax, bmin, bmax] = [Infinity, -Infinity, Infinity, -Infinity];
+      for (const v of a) {
+        const d = v.x * n.x + v.y * n.y;
+        amin = Math.min(amin, d);
+        amax = Math.max(amax, d);
+      }
+      for (const v of b) {
+        const d = v.x * n.x + v.y * n.y;
+        bmin = Math.min(bmin, d);
+        bmax = Math.max(bmax, d);
+      }
+      if (amax < bmin || bmax < amin) return false;
+    }
+  }
+  return true;
+}
+
+/** Clearance between two sets of letter outlines (0 when they touch or overlap). */
+export function hullsGap(a: Hulls, b: Hulls): number {
+  let best = Infinity;
+  for (const p of a) {
+    for (const q of b) {
+      if (p.length < 2 || q.length < 2) continue;
+      if (p.length >= 3 && q.length >= 3 && hullsOverlap(p, q)) return 0;
+      for (const v of p) for (let i = 0; i < q.length; i++) best = Math.min(best, distSeg(v, q[i], q[(i + 1) % q.length]));
+      for (const v of q) for (let i = 0; i < p.length; i++) best = Math.min(best, distSeg(v, p[i], p[(i + 1) % p.length]));
+    }
+  }
+  return best;
+}
+
+/** Like clearAlong, on letter outlines: moves `moving` (relative to its reference point) out from `from` along a until it is `gap` from `fixed`. */
+function clearAlongHulls(fixed: Hulls, moving: Hulls, from: Point, a: number, gap: number): Point {
   const d = { x: Math.cos(a), y: Math.sin(a) };
-  const at = (r: number): Rect => ({ x1: from.x + d.x * r + box.x1, y1: from.y + d.y * r + box.y1, x2: from.x + d.x * r + box.x2, y2: from.y + d.y * r + box.y2 });
+  const at = (r: number) => shiftHulls(moving, from.x + d.x * r, from.y + d.y * r);
   let lo = 0;
   let hi = 1;
-  while (rectGap(fixed, at(hi)) < gap && hi < 1e4) hi *= 2;
-  for (let i = 0; i < 40; i++) {
+  while (hullsGap(fixed, at(hi)) < gap && hi < 1e4) hi *= 2;
+  for (let i = 0; i < 30; i++) {
     const mid = (lo + hi) / 2;
-    if (rectGap(fixed, at(mid)) < gap) lo = mid;
+    if (hullsGap(fixed, at(mid)) < gap) lo = mid;
     else hi = mid;
   }
   return { x: from.x + d.x * hi, y: from.y + d.y * hi };
+}
+
+/** Outlines of laid-out runs, one convex hull per letter, relative to the left end of the text and the middle of the capitals. */
+function inkHulls(runs: Run[], fs: number): Hulls {
+  const base = capHalf(fs);
+  const out: Hulls = [];
+  let x = 0;
+  for (const r of runs) {
+    const small = r.kind === 'sub' || r.kind === 'sup';
+    const size = small ? subOf(fs) : fs;
+    const dy = r.kind === 'sub' ? fs * 0.22 : r.kind === 'sup' ? -fs * 0.38 : 0;
+    let cx = x;
+    for (const ch of r.text) {
+      const w = textWidth(ch, size, r.kind === 'italic', !!r.bold);
+      if (ch.trim()) out.push(textHull(cur.fontFamily, ch, r.kind === 'italic').map((q) => ({ x: cx + q.x * size, y: base + dy + q.y * size })));
+      cx += w;
+    }
+    x += r.width;
+  }
+  return out;
 }
 
 /** Clearance between a symbol and the parts set round it (H, charge, mass number, label units). */
@@ -281,9 +360,9 @@ function inkBox(runs: Run[], fs: number): Rect {
 /** Box of a piece of text of width w and height h set at angle a (radians) round the symbol. */
 function boxAround(atom: Atom, fs: number, w: number, h: number, a: number): Rect {
   const w0 = textWidth(symOf(atom), fs);
-  const ink = inkBox([{ text: symOf(atom), kind: 'normal', width: w0 }], fs);
-  const sym = { x1: ink.x1 - w0 / 2, y1: ink.y1, x2: ink.x2 - w0 / 2, y2: ink.y2 };
-  const c = clearAlong(sym, { x1: -w / 2, y1: -h / 2, x2: w / 2, y2: h / 2 }, { x: 0, y: 0 }, a, partGap(fs));
+  // The symbol's letter outlines against the part's box: the same clearance to the letters' edges at every angle.
+  const sym = shiftHulls(inkHulls([{ text: symOf(atom), kind: 'normal', width: w0 }], fs), -w0 / 2, 0);
+  const c = clearAlongHulls(sym, [rectHull({ x1: -w / 2, y1: -h / 2, x2: w / 2, y2: h / 2 })], { x: 0, y: 0 }, a, partGap(fs));
   return { x1: c.x - w / 2, y1: c.y - h / 2, x2: c.x + w / 2, y2: c.y + h / 2 };
 }
 
@@ -574,6 +653,8 @@ export interface PlacedUnit {
   x2: number;
   y2: number;
   head?: boolean;
+  /** Letter outlines (pt, relative to the atom). */
+  hulls?: Hulls;
 }
 
 /**
@@ -638,23 +719,24 @@ export function placedGroupUnits(_mol: Molecule, atom: Atom, style: DrawingStyle
   // Head: its anchor symbol centred on the atom, the rest of the head unit (Ph's h) after it.
   const head = lay(units[0]);
   const hb = ink(head, head.startX);
-  out.push({ runs: head.runs, cy: 0, tx: head.startX, tw: head.width, ...hb, head: true });
+  out.push({ runs: head.runs, cy: 0, tx: head.startX, tw: head.width, ...hb, head: true, hulls: shiftHulls(inkHulls(head.runs, fs), head.startX, 0) });
   const right = Math.cos(a) >= -1e-9;
   for (let i = 1; i < units.length; i++) {
     const g = lay(units[i]);
     const prev = out[i - 1];
     const box = ink(g, -g.width / 2);
+    const own = shiftHulls(inkHulls(g.runs, fs), -g.width / 2, 0);
     let c: Point;
     if (atom.labelMode === 'line' || i === 1) {
-      // Next unit along the ray from the head, the same clearance from the one before in
-      // every direction.
+      // Next unit along the ray from the head, the same clearance between the nearest letter
+      // edges of the one before in every direction.
       const from = { x: (prev.x1 + prev.x2) / 2, y: prev.cy };
-      c = clearAlong(prev, box, from, a, gap);
+      c = clearAlongHulls(prev.hulls ?? [rectHull(prev)], own, from, a, gap);
     } else {
       // Sideways: on the same line as the first unit, running right or left (normal spacing).
       c = { x: right ? prev.tx + prev.tw + g.width / 2 : prev.tx - g.width / 2, y: prev.cy };
     }
-    out.push({ runs: g.runs, cy: c.y, tx: c.x - g.width / 2, tw: g.width, x1: c.x + box.x1, x2: c.x + box.x2, y1: c.y + box.y1, y2: c.y + box.y2 });
+    out.push({ runs: g.runs, cy: c.y, tx: c.x - g.width / 2, tw: g.width, x1: c.x + box.x1, x2: c.x + box.x2, y1: c.y + box.y1, y2: c.y + box.y2, hulls: shiftHulls(own, c.x, c.y) });
   }
   return out;
 }
@@ -745,6 +827,31 @@ function clipAt(p: Point, q: Point, box: LabelBox | null, center: Point = p): Po
     if (!hit || hit[1] <= 1e-9 || hit[1] >= 1) continue;
     const next = { x: r.x + (q.x - r.x) * hit[1], y: r.y + (q.y - r.y) * hit[1] };
     if (Math.hypot(q.x - next.x, q.y - next.y) >= 0.4 * full) r = next;
+    else {
+      // Never shorter than 40 %: shortened that far at least, so less of it runs into the part.
+      const keep = 0.4 * full;
+      const lr = Math.hypot(q.x - r.x, q.y - r.y);
+      if (lr > keep) r = { x: q.x + ((r.x - q.x) * keep) / lr, y: q.y + ((r.y - q.y) * keep) / lr };
+    }
+  }
+  if (box.extraHulls?.length) {
+    // Past the letters set round the head: the last point along the bond closer than the
+    // clearance to any of them, then the bond goes on from there.
+    const gap = box.gap ?? 0;
+    const rel = (t: number) => ({ x: r.x + (q.x - r.x) * t - center.x, y: r.y + (q.y - r.y) * t - center.y });
+    const close = (t: number) => box.extraHulls!.some((h) => h.length >= 3 && hullDistance(rel(t), h) < gap);
+    let last = -1;
+    for (let i = 0; i <= 40; i++) if (close(i / 40)) last = i;
+    if (last >= 0 && last < 40) {
+      let [lo, hi] = [last / 40, (last + 1) / 40];
+      for (let i = 0; i < 25; i++) {
+        const mid = (lo + hi) / 2;
+        if (close(mid)) lo = mid;
+        else hi = mid;
+      }
+      const next = { x: r.x + (q.x - r.x) * hi, y: r.y + (q.y - r.y) * hi };
+      if (Math.hypot(q.x - next.x, q.y - next.y) >= 0.4 * full) r = next;
+    }
   }
   return r;
 }
@@ -1096,6 +1203,18 @@ function crossClearance(s: DrawingStyle): number {
   return Math.max(s.lineWidth * 1.3, s.bondLength * 0.05);
 }
 
+/**
+ * Line width and spacing of a bond's lines: a bold double or triple bond (Leon 2026-12-15) draws
+ * every line at the bold width and spaces them so that the white gap between them stays as
+ * wide as between normal lines.
+ */
+function bondLines(s: DrawingStyle, b: Bond): { width: number; spacing: number } {
+  const d = s.bondSpacing * s.bondLength;
+  if (b.stereo !== 'bold' || b.order === 1 || b.kind !== 'covalent') return { width: s.lineWidth, spacing: d };
+  const width = Math.max(s.boldWidth, s.lineWidth);
+  return { width, spacing: d + width - s.lineWidth };
+}
+
 /** Stacking rank of a bond where two bonds cross: higher lies on top. */
 function crossRank(b: Bond): number {
   if (b.depth === 'front') return 4;
@@ -1119,16 +1238,19 @@ function crossingGaps(ctx: Ctx): Map<number, { p: Point; q: Point; width: number
   const cross = (u: Point, v: Point) => u.x * v.y - u.y * v.x;
   const width = (b: Bond) => {
     const lw = s.lineWidth;
-    if (b.stereo === 'bold' || b.stereo === 'wedge') return Math.max(s.boldWidth, lw);
-    if (b.order > 1 && !ctx.aroBonds.has(b.id)) return (b.order - 1) * s.bondSpacing * s.bondLength + lw;
+    if ((b.stereo === 'bold' && b.order === 1) || b.stereo === 'wedge') return Math.max(s.boldWidth, lw);
+    if (b.order > 1 && !ctx.aroBonds.has(b.id)) {
+      const bl = bondLines(s, b);
+      return (b.order - 1) * bl.spacing + bl.width;
+    }
     return lw;
   };
   /** Offset from the bond line to the middle of what is drawn (one-sided double bonds). */
   const bandShift = (b: Bond, sg: Point[]): Point => {
-    if (b.order !== 2 || ctx.aroBonds.has(b.id) || b.stereo === 'bold' || b.stereo === 'wedge') return { x: 0, y: 0 };
+    if (b.order !== 2 || ctx.aroBonds.has(b.id) || b.stereo === 'wedge') return { x: 0, y: 0 };
     const side = doubleBondSide(ctx, b);
     const l = Math.hypot(sg[1].x - sg[0].x, sg[1].y - sg[0].y) || 1;
-    const h = (side * s.bondSpacing * s.bondLength) / 2;
+    const h = (side * bondLines(s, b).spacing) / 2;
     return { x: (-(sg[1].y - sg[0].y) / l) * h, y: ((sg[1].x - sg[0].x) / l) * h };
   };
   // Atoms drawn (almost) on top of each other count as one corner: bonds meeting there do not
@@ -1350,8 +1472,18 @@ function drawMitreJoins(ctx: Ctx): void {
 }
 
 /** Whether another bond at `atom` is a bold single bond (perspective front edge). */
+/**
+ * A bond drawn with a bold band on its axis: a bold single bond, and the axis line of a bold
+ * triple or off-centre bold double bond. Lines and bands meet such a band in mitred corners.
+ */
+function boldBand(ctx: Ctx, b: Bond): boolean {
+  if (b.stereo !== 'bold' || b.kind !== 'covalent') return false;
+  if (b.order === 1 || b.order === 3) return true;
+  return b.order === 2 && doubleBondSide(ctx, b) !== 0;
+}
+
 function meetsBold(ctx: Ctx, atom: number, bondId: number): boolean {
-  return ctx.mol.bondsOf(atom).some((b) => b.id !== bondId && b.stereo === 'bold' && b.order === 1);
+  return ctx.mol.bondsOf(atom).some((b) => b.id !== bondId && boldBand(ctx, b));
 }
 
 function drawBond(ctx: Ctx, bond: Bond): void {
@@ -1409,7 +1541,8 @@ function drawBondLines(ctx: Ctx, bond: Bond, fade?: { atom: number; color: strin
   const uy = (pb0.y - pa0.y) / len;
   const nx = -uy;
   const ny = ux;
-  const d = s.bondSpacing * s.bondLength;
+  // Line spacing and width: wider for bold double and triple bonds.
+  const { spacing: d, width: lw } = bondLines(s, bond);
 
   // A hidden edge of a cage drawn in perspective: dashed like the back edges in the IUPAC drawings.
   if (bond.depth === 'back' && bond.kind === 'covalent' && bond.order === 1 && bond.stereo === 'none') return dashedLine(ctx, pa, pb, ca, cb);
@@ -1555,7 +1688,7 @@ function drawBondLines(ctx: Ctx, bond: Bond, fade?: { atom: number; color: strin
         const m = { x: -(q.y - p.y) / l, y: (q.x - p.x) / l };
         const side = [{ x: p.x + m.x * h, y: p.y + m.y * h }, { x: p.x - m.x * h, y: p.y - m.y * h }];
         if (!joint) return side;
-        const bold = ctx.mol.bondsOf(at.id).find((x) => x.id !== bond.id && x.stereo === 'bold' && x.order === 1)!;
+        const bold = ctx.mol.bondsOf(at.id).find((x) => x.id !== bond.id && boldBand(ctx, x))!;
         const other = ctx.mol.atom(bold.a === at.id ? bold.b : bold.a);
         const [c1, c2] = boldEnd(ctx, at, other, p, bold.id, w, sh);
         // Only the band's corner on this line's side belongs to its outline: the corner on the
@@ -1570,14 +1703,44 @@ function drawBondLines(ctx: Ctx, bond: Bond, fade?: { atom: number; color: strin
     return;
   }
 
+  // Bold double and triple bonds (Leon 2026-12-15): every line a filled band with the ends of a
+  // bold single bond, the line on the bond axis cut along the adjacent bonds like one.
+  const boldMulti = bond.stereo === 'bold' && bond.kind === 'covalent' && bond.order > 1;
+  const seg = (p: Point, q: Point, axis = false): void => {
+    if (!boldMulti) return line(ctx, p, q, ca, cb, lw);
+    const sh = (s.lineCap ?? 'round') === 'round' ? s.lineWidth / 2 : 0;
+    const w = lw / 2 - sh;
+    let a1: Point, a2: Point, b1: Point, b2: Point;
+    let am: Point | null = null;
+    let bm: Point | null = null;
+    if (axis) {
+      [a1, a2, am] = boldEnd(ctx, a, b, p, ba ? null : bond.id, w, sh);
+      [b2, b1, bm] = boldEnd(ctx, b, a, q, bb ? null : bond.id, w, sh);
+    } else {
+      const l = Math.hypot(q.x - p.x, q.y - p.y) || 1;
+      const m = { x: (-(q.y - p.y) / l) * w, y: ((q.x - p.x) / l) * w };
+      [a1, a2] = [{ x: p.x + m.x, y: p.y + m.y }, { x: p.x - m.x, y: p.y - m.y }];
+      [b1, b2] = [{ x: q.x + m.x, y: q.y + m.y }, { x: q.x - m.x, y: q.y - m.y }];
+    }
+    const extra = (r: Point | null) => (r ? [r] : []);
+    const poly = (pts: Point[], fill: string) => ctx.out.push(filledOutline(pts, fill, sh));
+    if (ca === cb) poly([a1, b1, ...extra(bm), b2, a2, ...extra(am)], ca);
+    else if (o.bondGradient) poly([a1, b1, ...extra(bm), b2, a2, ...extra(am)], gradientPaint(ctx, p, q, ca, cb));
+    else {
+      const mid = (u: Point, v: Point) => ({ x: (u.x + v.x) / 2, y: (u.y + v.y) / 2 });
+      poly([a1, mid(a1, b1), mid(a2, b2), a2, ...extra(am)], ca);
+      poly([mid(a1, b1), b1, ...extra(bm), b2, mid(a2, b2)], cb);
+    }
+  };
+
   if (bond.order === 3) {
-    line(ctx, pa, pb, ca, cb);
+    seg(pa, pb, true);
     for (const sign of [1, -1]) {
       const off = { x: nx * d * sign, y: ny * d * sign };
       // Parallel to the middle line, each end cut at its label.
       const p = clipAt({ x: pa0.x + off.x, y: pa0.y + off.y }, { x: pb0.x + off.x, y: pb0.y + off.y }, ba, pa0);
       const q = clipAt({ x: pb0.x + off.x, y: pb0.y + off.y }, { x: pa0.x + off.x, y: pa0.y + off.y }, bb, pb0);
-      line(ctx, p, q, ca, cb);
+      seg(p, q);
     }
     return;
   }
@@ -1600,17 +1763,17 @@ function drawBondLines(ctx: Ctx, bond: Bond, fade?: { atom: number; color: strin
       const off = { x: nx * d * sign, y: ny * d * sign };
       const p = clipAt({ x: pa0.x + off.x, y: pa0.y + off.y }, { x: pb0.x + off.x, y: pb0.y + off.y }, ba, pa0);
       const q = clipAt({ x: pb0.x + off.x, y: pb0.y + off.y }, { x: pa0.x + off.x, y: pa0.y + off.y }, bb, pb0);
-      line(ctx, p, q, ca, cb);
+      seg(p, q);
     }
     return;
   }
-  line(ctx, pa, pb, ca, cb);
+  seg(pa, pb, true);
   const off = { x: nx * d * side, y: ny * d * side };
   let p = { x: pa0.x + off.x, y: pa0.y + off.y };
   let q = { x: pb0.x + off.x, y: pb0.y + off.y };
   p = ba ? clipAt(p, q, ba, pa0) : { x: p.x + ux * trimA, y: p.y + uy * trimA };
   q = bb ? clipAt(q, p, bb, pb0) : { x: q.x - ux * trimB, y: q.y - uy * trimB };
-  line(ctx, p, q, ca, cb);
+  seg(p, q);
 }
 
 /** Smallest gap between the inner line of a double bond and a neighbouring bond (pt, edge to edge). */
@@ -1764,7 +1927,7 @@ function drawGroupLabel(ctx: Ctx, atom: Atom, g: GroupLabel): void {
   // Only the attachment atom carries the element colour (like the H of NH2); the rest is black.
   // A label with a colour of its own is coloured as a whole.
   const colorize = (r: Run[]) =>
-    atom.color ? r.map((x) => ({ ...x, fill: col })) : atom.colorLabel && ctx.o.colors === 'jmol' ? colorRuns(r, ctx.o.colors, !!atom.colorH) : r;
+    atom.color ? r.map((x) => ({ ...x, fill: col })) : colorsWholeLabel(atom) && ctx.o.colors === 'jmol' ? colorRuns(r, ctx.o.colors, !!atom.colorH) : r;
   const placed = placedGroupUnits(ctx.mol, atom, s);
   if (placed) {
     // Turned label: each unit upright, set round the head.
@@ -1832,7 +1995,7 @@ export function hSide(mol: Molecule, atom: Atom): 'left' | 'right' | 'up' | 'dow
   const right = blocked(0);
   const left = blocked(Math.PI);
   // The mass number is written upper left of the symbol: an H on the left would collide with it.
-  if (atom.isotope && implicitHydrogens(mol, atom) > 0 && (right || (neighbors.reduce((acc, n) => acc + (n.x - atom.x), 0) > 0.01))) {
+  if (atom.isotope && labelHydrogens(mol, atom) > 0 && (right || (neighbors.reduce((acc, n) => acc + (n.x - atom.x), 0) > 0.01))) {
     return clearance(Math.PI / 2) >= clearance(-Math.PI / 2) ? 'down' : 'up';
   }
   if (right && !left) return 'left';
@@ -2162,7 +2325,7 @@ function boldEnd(ctx: Ctx, at: Atom, to: Atom, p: Point, bondId: number | null, 
       const ld = Math.hypot(o.x - p0.x, o.y - p0.y) || 1;
       const d = { x: (o.x - p0.x) / ld, y: (o.y - p0.y) / ld };
       // A side edge of a perspective ring is a wedge, as wide as the band where they meet.
-      const wide = (nb.stereo === 'bold' && nb.order === 1) || perspectiveSide(ctx, nb);
+      const wide = boldBand(ctx, nb) || perspectiveSide(ctx, nb);
       const half = wide ? w : ctx.o.style.lineWidth / 2 - shrink;
       if (Math.abs(cross(u, d)) > 0.05) dirs.push({ ...d, half, wide, far: perspectiveSide(ctx, nb) ? o : null });
     }

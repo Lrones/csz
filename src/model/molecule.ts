@@ -99,7 +99,10 @@ export interface Atom extends Grouped {
   collapsed?: CollapsedGroup;
   /** With element colours: draw the attached H of the label in the element colour too (default: black). */
   colorH?: boolean;
-  /** With element colours: the other atoms of a group label (O in CO2Et) in their element colours too. */
+  /**
+   * With element colours: the other atoms of a group label (O in CO2Et) in their element colours
+   * too (true) or only the head atom (false); unset = the default in Settings (all elements).
+   */
   colorLabel?: boolean;
   /** With element colours: colour this atom's half of its bonds (default: bonds stay black). */
   colorBonds?: BondColoring;
@@ -511,6 +514,11 @@ export class Molecule {
 
   newId(): number {
     return this.nextId++;
+  }
+
+  /** The id the next new object will get (nothing is reserved). */
+  peekId(): number {
+    return this.nextId;
   }
 
   addAtom(el: string, x: number, y: number, extra: Partial<Atom> = {}): Atom {

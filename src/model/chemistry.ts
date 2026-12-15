@@ -1,4 +1,4 @@
-import { allowedValences, element, isotopeMass } from './elements';
+import { allowedValences, element, isElementSymbol, isMetal, isotopeMass } from './elements';
 import { abbreviation, isParsed } from './abbreviations';
 import type { Atom, Molecule } from './molecule';
 
@@ -20,6 +20,23 @@ export function valenceUsed(mol: Molecule, atomId: number): number {
   }
   if (!multiple && mol.hapticsOf(atomId).length) sum += 1;
   return sum;
+}
+
+/**
+ * Settings → Hydrogens (Leon 2026-12-15): whether newly drawn carbon atoms and heteroatoms are
+ * saturated with hydrogen automatically. Off: a new atom gets H count 0, so it is drawn with
+ * its label (C, O: explicitly no hydrogen) and formula, masses and SMILES count no H for it.
+ * A bare skeletal vertex always means a carbon saturated with H. Atoms already drawn keep
+ * their hydrogens when the setting changes.
+ */
+let autoH = { carbon: true, hetero: true };
+export function setAutoHydrogens(s: { carbon: boolean; hetero: boolean }): void {
+  autoH = { ...s };
+}
+/** H count for a new atom of element `el` drawn now: 0 where automatic saturation is off, else automatic (undefined). */
+export function newAtomHCount(el: string): number | undefined {
+  if (isMetal(el) || !isElementSymbol(el)) return undefined;
+  return (el === 'C' ? autoH.carbon : autoH.hetero) ? undefined : 0;
 }
 
 export function implicitHydrogens(mol: Molecule, atom: Atom): number {

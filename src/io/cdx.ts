@@ -107,6 +107,7 @@ const PROPS: Record<string, Prop> = {
   GenericNickname: P(0x0433, 'str'),
   Order: P(0x0600, 'flags', 2, BOND_ORDER),
   Display: P(0x0601, 'enum', 2, BOND_DISPLAY),
+  Display2: P(0x0602, 'enum', 2, BOND_DISPLAY),
   DoublePosition: P(0x0603, 'enum', 2, DOUBLE_POSITION),
   B: P(0x0604, 'id'),
   E: P(0x0605, 'id'),

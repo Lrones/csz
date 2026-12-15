@@ -40,8 +40,10 @@ export function selectedGroups(mol: Molecule, sel: SelectionSets): Set<number> {
 }
 
 /** Adds every member of the selected objects' groups to the selection. Returns true if it grew. */
-export function expandToGroups(mol: Molecule, sel: SelectionSets): boolean {
+export function expandToGroups(mol: Molecule, sel: SelectionSets, open: number | null = null): boolean {
   const groups = selectedGroups(mol, sel);
+  // An opened group (double click into it) lets its members be selected one by one.
+  if (open !== null) groups.delete(open);
   if (!groups.size) return false;
   let grew = false;
   for (const [kind, map] of members(mol)) for (const o of map.values()) {

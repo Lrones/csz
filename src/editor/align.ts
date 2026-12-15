@@ -374,6 +374,11 @@ export function scaleObjects(mol: Molecule, style: DrawingStyle, sel: ObjectSele
 }
 
 /** Box (model units) around the selected objects (whole structures where only part is selected: the selected atoms), or null. */
+/** The box of each object (structure, arrow, text, shape) of a selection, in model units. */
+export function objectBoxes(mol: Molecule, style: DrawingStyle, sel: ObjectSelection): { x1: number; y1: number; x2: number; y2: number }[] {
+  return objects(mol, style, sel).map(({ x1, y1, x2, y2 }) => ({ x1, y1, x2, y2 }));
+}
+
 export function selectionBox(mol: Molecule, style: DrawingStyle, sel: ObjectSelection): { x1: number; y1: number; x2: number; y2: number } | null {
   const objs = objects(mol, style, sel);
   if (!objs.length) return null;
@@ -403,12 +408,14 @@ function medianBond(mol: Molecule, atoms: Set<number>): number | null {
  */
 export function resetScale(mol: Molecule, style: DrawingStyle, sel: ObjectSelection | null): number {
   const atoms = sel === null ? [...mol.atoms.keys()] : [...sel.atoms].filter((id) => mol.atoms.has(id));
-  const comps = structuresOf(mol, atoms)
-    .map((ids) => ({ ids, m: medianBond(mol, new Set(ids)) }))
-    .filter((c): c is { ids: number[]; m: number } => c.m !== null && Math.abs(c.m - 1) > 1e-3);
+  // Only the selected atoms of each structure: a partly selected structure keeps the rest.
+  const chosen = new Set(atoms);
+  const parts = structuresOf(mol, atoms).map((comp) => comp.filter((id) => chosen.has(id)));
+  const sized = parts.map((ids) => ({ ids, m: medianBond(mol, new Set(ids)) })).filter((c): c is { ids: number[]; m: number } => c.m !== null);
+  const comps = sized.filter((c) => Math.abs(c.m - 1) > 1e-3);
   if (!comps.length) return 0;
   const ms = comps.map((c) => c.m);
-  const same = Math.max(...ms) / Math.min(...ms) < 1.02 && comps.length === structuresOf(mol, atoms).filter((ids) => medianBond(mol, new Set(ids)) !== null).length;
+  const same = Math.max(...ms) / Math.min(...ms) < 1.02 && comps.length === sized.length;
   if (same) {
     scaleObjects(mol, style, sel, 1 / ms[0]);
     return comps.length;

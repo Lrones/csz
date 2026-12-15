@@ -61,8 +61,8 @@ import { addNumbers, renumber, structuresOf } from './numbers';
 import { SHAPE_NAMES, cornerRadius, radiusFromHandle, radiusHandle, shapePartAt, shapeSvg } from '../render/shapes';
 import { arrangeScheme } from './arrange';
 import { applyArrowStyle, arrowPanelHtml, bindArrowPanel, styleOf, type ArrowStyle } from './arrow-panel';
-import { dropGroup, expandToGroups, groupSelection, listGroups, restack, selectGroup, ungroupSelection, type SelectionSets } from './groups';
-import { alignObjects, distributeObjects, mirrorObjects, resetScale, scaleObjects, selectionBox, SCALE_MAX, SCALE_MIN, type AlignMode, type ObjectSelection } from './align';
+import { dropGroup, expandToGroups, groupSelection, listGroups, restack, selectedGroups, selectGroup, ungroupSelection, type SelectionSets } from './groups';
+import { alignObjects, distributeObjects, mirrorObjects, objectBoxes, resetScale, scaleObjects, selectionBox, SCALE_MAX, SCALE_MIN, type AlignMode, type ObjectSelection } from './align';
 import { bendThrough, bezierAt, curveGeometry, curveIconSvg, curvePartAt, curveSvg } from '../render/curves';
 import { makeDraggable } from './draggable';
 import { attachStep, placeBond, placePart, placeRing, type Aim, type PlaceHit } from './place';
@@ -487,6 +487,18 @@ export class Editor {
    * clipboard. It stays in this page; nothing goes to the system clipboard.
    */
   copy(): Molecule | null {
+    const part = this.copyPart();
+    if (!part) return null;
+    clipboard = { csz: serializeCsz(part), pastes: 0 };
+    const ids = [...part.atoms.keys()];
+    const extra = part.texts.size + part.arrows.size;
+    this.cb.onStatus?.(`Copied ${ids.length} atom${ids.length === 1 ? '' : 's'}${extra ? ` and ${extra} text${extra === 1 ? '' : 's'}/arrow${extra === 1 ? '' : 's'}` : ''}`);
+    this.cb.onClipboard?.();
+    return part;
+  }
+
+  /** The selection, or everything when nothing is selected, as a separate molecule; null when empty. */
+  copyPart(): Molecule | null {
     const any = this.anySelected();
     const ids = any ? [...this.selection].filter((id) => this.mol.atoms.has(id)) : [...this.mol.atoms.keys()];
     const part = this.mol.subset(ids);
@@ -495,10 +507,6 @@ export class Editor {
     for (const a of this.mol.arrows.values()) if (!any || this.arrowSelection.has(a.id)) part.arrows.set(a.id, copyArrow(a));
     for (const sh of this.mol.shapes.values()) if (!any || this.shapeSelection.has(sh.id)) part.shapes.set(sh.id, { ...sh });
     if (!ids.length && !part.texts.size && !part.arrows.size && !part.shapes.size) return null;
-    clipboard = { csz: serializeCsz(part), pastes: 0 };
-    const extra = part.texts.size + part.arrows.size;
-    this.cb.onStatus?.(`Copied ${ids.length} atom${ids.length === 1 ? '' : 's'}${extra ? ` and ${extra} text${extra === 1 ? '' : 's'}/arrow${extra === 1 ? '' : 's'}` : ''}`);
-    this.cb.onClipboard?.();
     return part;
   }
 
@@ -852,6 +860,9 @@ export class Editor {
     this.renderOverlay();
   }
 
+  /** Boxes of the group whose Arrange button is under the pointer (model units). */
+  private groupPreview: { x1: number; y1: number; x2: number; y2: number }[] = [];
+
   private renderOverlay(): void {
     const bl = this.style.bondLength;
     const lw = this.style.lineWidth;
@@ -980,6 +991,18 @@ export class Editor {
     }
     this.underLayer.innerHTML = under;
     let over = marksOver;
+    // The group under the pointer in the Arrange window: a light box round each of its objects.
+    const pad = 0.15;
+    for (const b of this.groupPreview)
+      over += `<rect x="${(b.x1 - pad) * bl}" y="${(b.y1 - pad) * bl}" width="${(b.x2 - b.x1 + 2 * pad) * bl}" height="${(b.y2 - b.y1 + 2 * pad) * bl}" rx="${0.12 * bl}" fill="#2563eb" fill-opacity="0.07" stroke="#2563eb" stroke-opacity="0.45" stroke-width="${lw}" pointer-events="none"/>`;
+    // An opened group: a dashed box round all of it.
+    if (this.openGroup !== null) {
+      const sets: SelectionSets = { atoms: new Set(), texts: new Set(), arrows: new Set(), shapes: new Set(), curves: new Set() };
+      selectGroup(this.mol, sets, this.openGroup);
+      const b = selectionBox(this.mol, this.style, { atoms: [...sets.atoms], arrows: sets.arrows, texts: sets.texts, shapes: sets.shapes, curves: sets.curves });
+      if (!b) this.openGroup = null;
+      else over += `<rect x="${(b.x1 - 0.25) * bl}" y="${(b.y1 - 0.25) * bl}" width="${(b.x2 - b.x1 + 0.5) * bl}" height="${(b.y2 - b.y1 + 0.5) * bl}" fill="none" stroke="#2563eb" stroke-opacity="0.55" stroke-width="${lw}" stroke-dasharray="${lw * 5} ${lw * 3}" pointer-events="none"/>`;
+    }
     // Scale handle: a dashed box round the selection while scaling, a small square at its corner.
     const scaleAt = this.scaleHandle();
     if (scaleAt) {
@@ -1351,8 +1374,33 @@ export class Editor {
     return listGroups(this.mol);
   }
 
+  /** Closes the opened group (its members are selected together again). */
+  private closeGroup(): void {
+    this.openGroup = null;
+    this.renderOverlay();
+  }
+
+  /** Marks the objects of group `id` lightly (pointer over its button), or nothing (null). */
+  previewGroup(id: number | null): void {
+    this.groupPreview = [];
+    if (id !== null) {
+      const sets: SelectionSets = { atoms: new Set(), texts: new Set(), arrows: new Set(), shapes: new Set(), curves: new Set() };
+      selectGroup(this.mol, sets, id);
+      this.groupPreview = objectBoxes(this.mol, this.style, { atoms: [...sets.atoms], arrows: sets.arrows, texts: sets.texts, shapes: sets.shapes, curves: sets.curves });
+      // Curved arrows: a box round their end points.
+      for (const cid of sets.curves) {
+        const c = this.mol.curves.get(cid);
+        const g = c ? curveGeometry(this.mol, c, this.style) : null;
+        const pts = g ? [g.p0, g.c1, g.c2, g.p3] : [];
+        if (pts.length) this.groupPreview.push({ x1: Math.min(...pts.map((q) => q.x)), y1: Math.min(...pts.map((q) => q.y)), x2: Math.max(...pts.map((q) => q.x)), y2: Math.max(...pts.map((q) => q.y)) });
+      }
+    }
+    this.renderOverlay();
+  }
+
   /** Selects group `id` (Select tool keeps it; drag to move, Del deletes). */
   selectGroup(id: number): void {
+    this.openGroup = null;
     selectGroup(this.mol, this.selectionSets(), id);
     this.renderOverlay();
     this.emitChange();
@@ -1639,6 +1687,8 @@ export class Editor {
     }
     // A bent arrow that is not selected: dragging its curve adds a point (handled below).
     const bentFree = this.hover?.type === 'arrow' && !e.shiftKey && !!this.mol.arrows.get(this.hover.id)?.via?.length && !this.arrowSelection.has(this.hover.id);
+    // A click outside the opened group closes it.
+    if (this.openGroup !== null && (this.tool === 'select' || this.tool === 'lasso') && this.groupAt(this.hover) !== this.openGroup) this.closeGroup();
     const objSet = (this.tool === 'select' || this.tool === 'lasso') && !bentFree ? this.objectSet(this.hover) : null;
     if (objSet) {
       // Select tools: texts, arrows, curved arrows and shapes are selected like atoms (shift
@@ -1648,6 +1698,15 @@ export class Editor {
       const last = this.lastSelectTap;
       const double = !!last && now - last.time < DOUBLE_TAP_MS && Math.hypot(e.clientX - last.x, e.clientY - last.y) < 12;
       this.lastSelectTap = double ? null : { time: now, x: e.clientX, y: e.clientY, count: 1 };
+      if (double && this.openGroupAt(h)) {
+        // Into the group: only this object is selected now.
+        objSet.add(h.id);
+        this.gesture = null;
+        this.renderOverlay();
+        this.emitChange();
+        this.cb.onStatus?.('Group opened: click its parts one by one · click outside the group to close it');
+        return;
+      }
       if (double && h.type !== 'text') {
         this.gesture = null;
         const [cx, cy] = [e.clientX, e.clientY];
@@ -1658,7 +1717,7 @@ export class Editor {
         const grp = (h.type === 'text' ? this.mol.texts : h.type === 'arrow' ? this.mol.arrows : h.type === 'shape' ? this.mol.shapes : this.mol.curves).get(h.id)?.group;
         if (objSet.has(h.id)) {
           objSet.delete(h.id);
-          if (grp !== undefined) dropGroup(this.mol, this.selectionSets(), grp);
+          if (grp !== undefined && grp !== this.openGroup) dropGroup(this.mol, this.selectionSets(), grp);
         } else {
           objSet.add(h.id);
           this.selectGroups();
@@ -1864,6 +1923,16 @@ export class Editor {
       const taps = repeat ? Math.min(3, last!.count + 1) : 1;
       this.lastSelectTap = taps >= 3 ? null : { time: now, x: e.clientX, y: e.clientY, count: taps };
       const double = taps >= 2;
+      if (taps === 2 && hitAtoms.length && this.openGroupAt(h)) {
+        // Into the group: the structure double-clicked is selected on its own.
+        for (const id of this.connected(hitAtoms[0])) this.selection.add(id);
+        this.lastSelectTap = null;
+        this.gesture = this.selectionDrag(p);
+        this.renderOverlay();
+        this.emitChange();
+        this.cb.onStatus?.('Group opened: click its parts one by one · click outside the group to close it');
+        return;
+      }
       if (taps === 2 && hitAtoms.length) {
         if (!e.shiftKey) this.selection.clear();
         for (const id of chemicalUnit(this.mol, h as { type: 'atom' | 'bond'; id: number })) this.selection.add(id);
@@ -3321,7 +3390,7 @@ export class Editor {
       }
       // A shape is selected when it lies wholly inside (a frame around the selection is not).
       for (const sh of this.mol.shapes.values()) if (inside({ x: sh.x1, y: sh.y1 }) && inside({ x: sh.x2, y: sh.y2 })) this.shapeSelection.add(sh.id);
-      expandToGroups(this.mol, this.selectionSets());
+      expandToGroups(this.mol, this.selectionSets(), this.openGroup);
     }
     this.renderOverlay();
     this.emitChange();
@@ -3369,7 +3438,37 @@ export class Editor {
 
   /** Grouped objects are selected together: adds the other members of selected groups. */
   private selectGroups(): void {
-    if (expandToGroups(this.mol, this.selectionSets())) this.renderOverlay();
+    if (expandToGroups(this.mol, this.selectionSets(), this.openGroup)) this.renderOverlay();
+  }
+
+  /**
+   * The group opened by a double click on one of its members (Leon 2026-12-14): its members are
+   * then selected one by one; a click outside it closes it again. null = no group open.
+   */
+  private openGroup: number | null = null;
+
+  /** The group of the object under the pointer (a bond: that of its first atom). */
+  private groupAt(h: Hover): number | undefined {
+    if (!h) return undefined;
+    if (h.type === 'atom') return this.mol.atoms.get(h.id)?.group;
+    if (h.type === 'bond') {
+      const b = this.mol.bonds.get(h.id);
+      return b ? this.mol.atoms.get(b.a)?.group : undefined;
+    }
+    if (h.type === 'text') return this.mol.texts.get(h.id)?.group;
+    if (h.type === 'arrow') return this.mol.arrows.get(h.id)?.group;
+    if (h.type === 'shape') return this.mol.shapes.get(h.id)?.group;
+    if (h.type === 'curve') return this.mol.curves.get(h.id)?.group;
+    return undefined;
+  }
+
+  /** A double click on a member of a selected, closed group opens it; true when it did. */
+  private openGroupAt(h: Hover): boolean {
+    const g = this.groupAt(h);
+    if (g === undefined || g === this.openGroup || !selectedGroups(this.mol, this.selectionSets()).has(g)) return false;
+    this.openGroup = g;
+    this.clearSelections();
+    return true;
   }
 
   /** Groups the selection (Ctrl+G): it is then selected and moved as one. */
@@ -3866,6 +3965,7 @@ export class Editor {
       this.closeMenu();
       this.resetPlacing();
       this.keys.reset();
+      this.openGroup = null;
       this.clearSelection();
       return;
     }

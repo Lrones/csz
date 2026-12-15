@@ -210,6 +210,41 @@ describe('back to the journal size', () => {
   });
 });
 
+describe('journal size with a selection', () => {
+  it('scales only the selected atoms of a partly selected structure', () => {
+    const m = new Molecule();
+    const a = m.addAtom('C', 0, 0);
+    const b = m.addAtom('C', 2, 0);
+    const c = m.addAtom('C', 4, 0);
+    const ab = m.addBond(a.id, b.id);
+    const bc = m.addBond(b.id, c.id);
+    const other = m.addAtom('N', 10, 0);
+    const o2 = m.addAtom('O', 12, 0);
+    const no = m.addBond(other.id, o2.id);
+    expect(resetScale(m, style, { atoms: [a.id, b.id], arrows: [], texts: [], shapes: [] })).toBe(1);
+    expect(len(m, ab.id)).toBeCloseTo(1, 6);
+    expect(m.atom(c.id).x).toBe(4); // not selected: stays
+    expect(len(m, no.id)).toBe(2);
+    expect(len(m, bc.id)).not.toBeCloseTo(1, 3);
+  });
+});
+
+describe('opened groups', () => {
+  it('an opened group is not expanded, others still are', () => {
+    const m = new Molecule();
+    const t1 = m.addText(0, 0, 'a');
+    const t2 = m.addText(1, 0, 'b');
+    const t3 = m.addText(3, 0, 'c');
+    const t4 = m.addText(4, 0, 'd');
+    const mk = (...ids: number[]): SelectionSets => ({ atoms: new Set(), texts: new Set(ids), arrows: new Set(), shapes: new Set(), curves: new Set() });
+    const g1 = groupSelection(m, mk(t1.id, t2.id), 2)!;
+    groupSelection(m, mk(t3.id, t4.id), 2);
+    const sel = mk(t1.id, t3.id);
+    expandToGroups(m, sel, g1);
+    expect([...sel.texts].sort()).toEqual([t1.id, t3.id, t4.id].sort());
+  });
+});
+
 describe('groups and stacking order', () => {
   it('lists the groups with their object count and selects one', () => {
     const m = new Molecule();

@@ -1,6 +1,6 @@
 import './style.css';
 import { analyse, expandAbbreviations, loadRDKit, molblockToMolecule, smilesToMolecule } from './chem/rdkit';
-import { appleKeys, bytesToBase64, clipboardHtml, cszFromHtml, isApple, pastedKind, smilesWord } from './io/clipboard';
+import { appleKeys, cszFromHtml, isApple, pastedKind, smilesWord } from './io/clipboard';
 import { Editor, LABEL_FIELDS, type LabelField, type Tool } from './editor/editor';
 import type { BondTool } from './editor/sketch';
 import { arrangeWilkinson, ferrocene, SMILES_EXAMPLES, zeise } from './examples';
@@ -521,6 +521,7 @@ $('.canvas-wrap').appendChild(alignPop);
 makeDraggable(alignPop, { window: true });
 const arrangeToggle = $<HTMLButtonElement>('#arrange-toggle');
 function showArrange(show: boolean): void {
+  if (!show) editor.previewGroup(null);
   alignPop.hidden = !show;
   groupListKey = '';
   refreshGroupList();
@@ -540,6 +541,7 @@ function refreshGroupList(): void {
   const key = groups.map((g) => `${g.id}:${g.objects}`).join();
   if (key === groupListKey) return;
   groupListKey = key;
+  editor.previewGroup(null);
   const row = alignPop.querySelector<HTMLElement>('.group-list-row')!;
   row.hidden = !groups.length;
   const box = row.querySelector('.group-list')!;
@@ -557,6 +559,9 @@ function refreshGroupList(): void {
         }
         editor.selectGroup(g.id);
       });
+      // Pointer over the button: the group's objects are marked lightly in the drawing.
+      b.addEventListener('pointerenter', () => editor.previewGroup(g.id));
+      b.addEventListener('pointerleave', () => editor.previewGroup(null));
       return b;
     }),
   );
@@ -1527,21 +1532,6 @@ async function exportPng(dpi: number): Promise<void> {
   }
 }
 
-async function copyInchi(): Promise<void> {
-  const inchi = $('#p-inchi').textContent ?? '';
-  const key = $('#p-inchikey').textContent ?? '';
-  if (!inchi.startsWith('InChI=')) {
-    statusEl.textContent = 'No InChI for this drawing (see the note under Properties).';
-    return;
-  }
-  try {
-    await navigator.clipboard.writeText(`${inchi}\n${key}`);
-    statusEl.textContent = 'InChI and InChIKey copied.';
-  } catch {
-    statusEl.textContent = 'Could not copy: select the InChI under Properties and copy it.';
-  }
-}
-
 async function exportCdxml(): Promise<void> {
   const groups = await groupStructures(editor.mol);
   const text = toCdxml(editor.mol, { style: editor.style, groups: (l) => groups.get(l) ?? null, program: `CSZ ${__APP_VERSION__}` });
@@ -1558,12 +1548,14 @@ async function exportCdx(): Promise<void> {
 
 /**
  * Copy (Ctrl+C, the Copy button): the selection, or everything, goes to the app's clipboard and
- * to the system clipboard as a picture (PNG, and SVG where the browser allows it) plus SMILES
- * as text, so it can be pasted into Word, PowerPoint, ChemDraw or another CSZ window (which
- * gets the full drawing back from data carried in the picture's HTML). Nothing leaves the
- * device: the clipboard is local.
+ * to the system clipboard as a picture (PNG, and SVG where the browser allows it), so it can be
+ * pasted into Word, PowerPoint or ChemDraw, plus the drawing data in a format of its own for
+ * other CSZ windows. No text and no HTML: Word and PowerPoint prefer those over a picture, and
+ * show nothing for a picture embedded in HTML. SMILES and InChI have their own copy commands.
+ * Nothing leaves the device: the clipboard is local.
  */
-let lastCopiedText: string | null = null;
+const CSZ_TYPE = 'application/x-csz';
+const CSZ_WEB_TYPE = `web ${CSZ_TYPE}`;
 
 /** Writes the selection (or everything) to the clipboards; `data` is the copy event's, if any. */
 function copyToSystem(cut: boolean, data?: DataTransfer | null): boolean {
@@ -1574,64 +1566,79 @@ function copyToSystem(cut: boolean, data?: DataTransfer | null): boolean {
   }
   const csz = serializeCsz(part, { ...editor.settings });
   const svg = drawingSvg(part);
-  const size = svgSizePt(svg) ?? { w: 100, h: 100 };
-  const molfile = part.atoms.size ? toMolfileV3000(part, 'CSZ') : '';
-  const svgUrl = `data:image/svg+xml;base64,${bytesToBase64(new TextEncoder().encode(svg))}`;
-  // Right away (works everywhere): Molfile text and the SVG picture with the CSZ data.
-  if (data) {
-    if (molfile) data.setData('text/plain', molfile);
-    data.setData('text/html', clipboardHtml(svgUrl, size.w, size.h, csz, 'Chemical structure'));
-    lastCopiedText = molfile;
-  }
-  // Then, where the browser allows it, the full set: PNG, SVG, SMILES as text.
+  // Right away (works everywhere): the drawing data for CSZ windows.
+  if (data) data.setData(CSZ_TYPE, csz);
+  // Then, where the browser allows it, the picture (replaces the above, so it carries the data too).
   void (async () => {
-    if (!navigator.clipboard?.write || typeof ClipboardItem === 'undefined') return;
-    const supports = (t: string) => (typeof ClipboardItem.supports === 'function' ? ClipboardItem.supports(t) : ['text/plain', 'text/html', 'image/png'].includes(t));
-    const png = svgToPng(svg, 300, csz);
-    const pngBlob = png.then((b) => new Blob([b as BlobPart], { type: 'image/png' }));
-    const smiles = part.atoms.size
-      ? analyse(part)
-          .then((r) => r?.smiles || molfile)
-          .catch(() => molfile)
-      : Promise.resolve('');
+    if (!navigator.clipboard?.write || typeof ClipboardItem === 'undefined') {
+      statusEl.textContent = `${cut ? 'Cut' : 'Copied'} for CSZ · this browser cannot put pictures on the clipboard: use File → Export (PNG, SVG)`;
+      return;
+    }
+    const supports = (t: string) => (typeof ClipboardItem.supports === 'function' ? ClipboardItem.supports(t) : t === 'image/png');
     const items: Record<string, Promise<Blob>> = {
-      'text/plain': smiles.then((t) => {
-        lastCopiedText = t;
-        return new Blob([t], { type: 'text/plain' });
-      }),
-      'text/html': png.then((b) => {
-        return new Blob([clipboardHtml(`data:image/png;base64,${bytesToBase64(b)}`, size.w, size.h, csz, 'Chemical structure')], { type: 'text/html' });
-      }),
-      'image/png': pngBlob,
+      'image/png': svgToPng(svg, 300, csz).then((b) => new Blob([b as BlobPart], { type: 'image/png' })),
     };
     const withSvg = supports('image/svg+xml');
     if (withSvg) items['image/svg+xml'] = Promise.resolve(new Blob([svg], { type: 'image/svg+xml' }));
+    if (supports(CSZ_WEB_TYPE)) items[CSZ_WEB_TYPE] = Promise.resolve(new Blob([csz], { type: CSZ_TYPE }));
     try {
       await navigator.clipboard.write([new ClipboardItem(items)]);
-      statusEl.textContent = `${cut ? 'Cut' : 'Copied'}: picture (PNG${withSvg ? ', SVG' : ''}) and SMILES · paste into Word, PowerPoint, ChemDraw or another CSZ window`;
+      statusEl.textContent = `${cut ? 'Cut' : 'Copied'}: picture (PNG${withSvg ? ', SVG' : ''}) · paste into Word, PowerPoint, ChemDraw or another CSZ window`;
     } catch {
       // The browser keeps the full clipboard to itself (embedded page, no permission):
-      // the Molfile and SVG written by the copy event stay.
-      if (data) statusEl.textContent = `${cut ? 'Cut' : 'Copied'}: Molfile text and SVG picture (this browser allows no PNG here)`;
+      // only the CSZ data written by the copy event stays.
+      statusEl.textContent = data
+        ? `${cut ? 'Cut' : 'Copied'} for CSZ only · this page may not put pictures on the clipboard (embedded page): use the installed app or File → Export (PNG, SVG)`
+        : 'Could not copy: the browser refused the clipboard.';
     }
   })();
   if (cut) editor.cut();
   return true;
 }
 
+/** SMILES (or InChI and InChIKey) of the selection, or of everything, as text on the clipboard. */
+async function copyIdentifier(kind: 'smiles' | 'inchi'): Promise<void> {
+  const part = editor.copyPart();
+  if (!part?.atoms.size) {
+    statusEl.textContent = 'Nothing to copy: no structure.';
+    return;
+  }
+  statusEl.textContent = 'Working out the identifier (RDKit, local)…';
+  const r = await analyse(part).catch(() => null);
+  const text = kind === 'smiles' ? r?.smiles ?? '' : r?.inchi ? `${r.inchi}\n${r.inchiKey ?? ''}`.trim() : '';
+  if (!text) {
+    statusEl.textContent = r?.warning ?? `No ${kind === 'smiles' ? 'SMILES' : 'InChI'} for this drawing (see the note under Properties).`;
+    return;
+  }
+  statusEl.textContent = (await copyText(text)) ? `${kind === 'smiles' ? 'SMILES' : 'InChI and InChIKey'} copied.` : 'Could not copy: the browser refused the clipboard.';
+}
+
+/** The CSZ data another CSZ window put on the clipboard (custom web format), where readable. */
+async function clipboardCsz(): Promise<string | null> {
+  try {
+    if (!navigator.clipboard?.read) return null;
+    for (const it of await navigator.clipboard.read()) if (it.types.includes(CSZ_WEB_TYPE)) return await (await it.getType(CSZ_WEB_TYPE)).text();
+  } catch {
+    // No permission to read: the picture (or the app's own clipboard) is used.
+  }
+  return null;
+}
+
 /** Inserts what the system clipboard holds; true when it was a structure. */
-async function pasteFrom(text: string, html: string, files: File[]): Promise<boolean> {
+async function pasteFrom(text: string, html: string, files: File[], csz = ''): Promise<boolean> {
   const at = editor.pointerPosition ?? undefined;
   const fromCsz = (json: string) => editor.pasteMolecule(parseCsz(json).molecule, at);
+  if (csz) return fromCsz(csz);
   // Another CSZ window (or this one): the drawing data carried in the HTML.
   const embedded = html ? cszFromHtml(html) : null;
   if (embedded) return fromCsz(embedded);
-  // The copy of this page: the app's own clipboard keeps everything.
-  if (lastCopiedText !== null && text === lastCopiedText && editor.canPaste) return editor.paste(at);
   for (const f of files) {
     if (f.type === 'image/png') {
       const data = readPngData(new Uint8Array(await f.arrayBuffer()));
       if (data) return fromCsz(data);
+      // A picture from CSZ (the browser drops the data in it): the drawing data next to it.
+      const web = await clipboardCsz();
+      if (web) return fromCsz(web);
     } else if (/\.(csz|cdxml|cdx|mol|sdf|svg)$/i.test(f.name)) {
       await openFile(f);
       return true;
@@ -1684,13 +1691,15 @@ async function pasteFromButton(): Promise<void> {
     const items = await navigator.clipboard.read();
     let text = '';
     let html = '';
+    let csz = '';
     const files: File[] = [];
     for (const it of items) {
+      if (it.types.includes(CSZ_WEB_TYPE)) csz = await (await it.getType(CSZ_WEB_TYPE)).text();
       if (it.types.includes('text/html')) html = await (await it.getType('text/html')).text();
       if (it.types.includes('text/plain')) text = await (await it.getType('text/plain')).text();
       if (it.types.includes('image/png')) files.push(new File([await it.getType('image/png')], 'clipboard.png', { type: 'image/png' }));
     }
-    await pasteFrom(text, html, files);
+    await pasteFrom(text, html, files, csz);
   } catch {
     if (!editor.paste()) statusEl.textContent = 'This browser does not let the button read the clipboard: press Ctrl+V over the drawing.';
   }
@@ -1718,7 +1727,7 @@ document.addEventListener('paste', (e) => {
   if (t?.closest?.('input, textarea, select, [contenteditable="true"], dialog')) return;
   e.preventDefault();
   const d = e.clipboardData;
-  void pasteFrom(d?.getData('text/plain') ?? '', d?.getData('text/html') ?? '', d ? [...d.files] : []);
+  void pasteFrom(d?.getData('text/plain') ?? '', d?.getData('text/html') ?? '', d ? [...d.files] : [], d?.getData(CSZ_TYPE) ?? '');
 });
 
 const commands: Record<string, () => void> = {
@@ -1747,7 +1756,8 @@ const commands: Record<string, () => void> = {
   'export-eps': () => download('structure.eps', toEps(drawingSvg(), 'Chemical structure', `CSZ ${__APP_VERSION__}`), 'application/postscript'),
   'export-png': () => void exportPng(300),
   'export-png-600': () => void exportPng(600),
-  'copy-inchi': () => void copyInchi(),
+  'copy-inchi': () => void copyIdentifier('inchi'),
+  'copy-smiles': () => void copyIdentifier('smiles'),
   email: () => void emailDrawing(),
   formula: () => void editor.insertFormula(labelFields()),
   hrms: () => msPanel.toggle(),

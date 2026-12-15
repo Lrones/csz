@@ -1278,13 +1278,33 @@ function crossingGaps(ctx: Ctx): Map<number, { p: Point; q: Point; width: number
   // An unlabelled atom that lies on (or right next to) another bond: its bonds run under that
   // bond, so all of them get the gap, not only the one that crosses it. Otherwise the vertex
   // would touch the upper bond and look bonded to it.
+  // Atoms on a grid of cells one bond length wide, to find those near a bond quickly.
+  const atomList = [...mol.atoms.values()];
+  const cell = s.bondLength || 1;
+  const grid = new Map<string, number[]>();
+  atomList.forEach((at, i) => {
+    const q = ctx.pos(at);
+    const key = `${Math.floor(q.x / cell)},${Math.floor(q.y / cell)}`;
+    const list = grid.get(key);
+    if (list) list.push(i);
+    else grid.set(key, [i]);
+  });
+  /** Atoms in the box (pt), in the order of `mol.atoms`. */
+  const atomsIn = (x1: number, y1: number, x2: number, y2: number): Atom[] => {
+    const found: number[] = [];
+    for (let gx = Math.floor(x1 / cell); gx <= Math.floor(x2 / cell); gx++)
+      for (let gy = Math.floor(y1 / cell); gy <= Math.floor(y2 / cell); gy++) for (const i of grid.get(`${gx},${gy}`) ?? []) found.push(i);
+    return found.sort((p, q) => p - q).map((i) => atomList[i]);
+  };
   for (const [ui, up] of bonds.entries()) {
     // The drawn band of the upper bond (beside the bond line for a one-sided double bond).
     const [pa, pb] = shifted[ui];
     const lu = Math.hypot(pb.x - pa.x, pb.y - pa.y) || 1;
     const e = { x: (pb.x - pa.x) / lu, y: (pb.y - pa.y) / lu };
     const gap = width(up) + 2 * crossClearance(s);
-    for (const at of mol.atoms.values()) {
+    // Only atoms within gap / 2 of the band can lie on it.
+    const r = gap / 2 + 1e-6;
+    for (const at of atomsIn(Math.min(pa.x, pb.x) - r, Math.min(pa.y, pb.y) - r, Math.max(pa.x, pb.x) + r, Math.max(pa.y, pb.y) + r)) {
       if (near(at.id, up.a) || near(at.id, up.b) || ctx.boxes.get(at.id)) continue;
       const q = ctx.pos(at);
       const along = (q.x - pa.x) * e.x + (q.y - pa.y) * e.y;
@@ -1310,8 +1330,22 @@ function crossingGaps(ctx: Ctx): Map<number, { p: Point; q: Point; width: number
       }
     }
   }
-  for (let i = 0; i < bonds.length; i++) {
-    for (let j = i + 1; j < bonds.length; j++) {
+  // Pairs of bonds whose bands' boxes overlap (only those can cross), found by a sweep along x
+  // and then taken in the order of `mol.bonds`.
+  const box = shifted.map(([p, q]) => ({ x1: Math.min(p.x, q.x), x2: Math.max(p.x, q.x), y1: Math.min(p.y, q.y), y2: Math.max(p.y, q.y) }));
+  const byX = box.map((_, i) => i).sort((p, q) => box[p].x1 - box[q].x1);
+  const pairs: [number, number][] = [];
+  for (let m = 0; m < byX.length; m++) {
+    const bm = box[byX[m]];
+    for (let n = m + 1; n < byX.length && box[byX[n]].x1 <= bm.x2; n++) {
+      const bn = box[byX[n]];
+      if (bn.y1 > bm.y2 || bn.y2 < bm.y1) continue;
+      pairs.push(byX[m] < byX[n] ? [byX[m], byX[n]] : [byX[n], byX[m]]);
+    }
+  }
+  pairs.sort((p, q) => p[0] - q[0] || p[1] - q[1]);
+  for (const [i, j] of pairs) {
+    {
       const [bi, bj] = [bonds[i], bonds[j]];
       if (meet(bi, bj)) continue;
       // A vertex of one lying on the other already ran it underneath (one consistent order).
@@ -2402,6 +2436,10 @@ const hapticMode = (o: RenderOptions) => o.hapticStyle ?? (o.aromaticCircles ===
 
 /** Renders the molecule body (no <svg> wrapper) in pt coordinates: model (x, y) -> (x, y) * bondLength. */
 export function renderBody(mol: Molecule, o: RenderOptions): string {
+  return mol.indexed(() => renderIndexed(mol, o));
+}
+
+function renderIndexed(mol: Molecule, o: RenderOptions): string {
   cur = o.style;
   // Groups switched to their other form (N⊕–O⊖ as N=O...) are drawn from a converted copy;
   // valence is still judged on the real structure.
@@ -2467,6 +2505,8 @@ export function renderBody(mol: Molecule, o: RenderOptions): string {
   }
   for (const h of mol.haptics.values()) drawHaptic(ctx, h);
   const gaps = crossingGaps(ctx);
+  // Area of the masks that cut crossing bonds: all atoms with a margin (worked out once).
+  let maskBox: { x0: number; y0: number; w: number; h: number } | undefined;
   for (const b of mol.bonds.values()) {
     const cut = gaps.get(b.id);
     const start = ctx.out.length;
@@ -2474,11 +2514,8 @@ export function renderBody(mol: Molecule, o: RenderOptions): string {
     if (cut) {
       // The lower of two crossing bonds is drawn through a mask with a gap along the upper one.
       const id = `csz-gap-${++gapCounter}`;
-      const xs = [...mol.atoms.values()].map((a) => a.x * k);
-      const ys = [...mol.atoms.values()].map((a) => a.y * k);
-      const pad = k * 2;
-      const [x0, y0] = [Math.min(...xs) - pad, Math.min(...ys) - pad];
-      const [w, h] = [Math.max(...xs) - x0 + pad, Math.max(...ys) - y0 + pad];
+      maskBox ??= atomBox(mol, k);
+      const { x0, y0, w, h } = maskBox;
       const holes = cut.map((c) => `<line x1="${fmt(c.p.x)}" y1="${fmt(c.p.y)}" x2="${fmt(c.q.x)}" y2="${fmt(c.q.y)}" stroke="#000" stroke-width="${fmt(c.width)}" stroke-linecap="butt"/>`);
       const body = ctx.out.splice(start);
       ctx.out.push(
@@ -2503,6 +2540,21 @@ export function renderBody(mol: Molecule, o: RenderOptions): string {
   ctx.out.push(...layers.over);
   // Signs the fonts lack (⊕ ⊖, arrows) are drawn as outlines, the same as in an exported SVG.
   return outlineText(ctx.out.join('\n'), HAS_DRAWN_SIGN);
+}
+
+/** All atoms (pt) with a margin of two bond lengths: the area of a crossing mask. */
+function atomBox(mol: Molecule, k: number): { x0: number; y0: number; w: number; h: number } {
+  let [xMin, yMin, xMax, yMax] = [Infinity, Infinity, -Infinity, -Infinity];
+  for (const a of mol.atoms.values()) {
+    const [x, y] = [a.x * k, a.y * k];
+    if (x < xMin) xMin = x;
+    if (x > xMax) xMax = x;
+    if (y < yMin) yMin = y;
+    if (y > yMax) yMax = y;
+  }
+  const pad = k * 2;
+  const [x0, y0] = [xMin - pad, yMin - pad];
+  return { x0, y0, w: xMax - x0 + pad, h: yMax - y0 + pad };
 }
 
 /** Highlighter band of the given width along a bond (from atom to atom, round ends). */

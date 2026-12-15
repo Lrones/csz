@@ -101,6 +101,8 @@ const editor = new Editor($('#canvas') as unknown as SVGSVGElement, $('#context-
     if (recent.dynamic().join() !== before) renderElementButtons();
   },
 });
+// Development server only (never in a build): a handle for the render benchmark (scripts/bench-render.mjs).
+if (import.meta.env.DEV) (window as { __cszBench?: unknown }).__cszBench = { editor };
 // Simulated HRMS of the selection (refreshed from onChange, which runs its microtasks after this line).
 const msPanel = initMassSpectrumPanel(editor, $('.canvas-wrap'));
 

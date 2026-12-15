@@ -164,3 +164,19 @@ describe('reference check leftovers', () => {
     for (const a of m.atoms.values()) if (a !== cl) expect(dist(a, cl)).toBeGreaterThan(1.1);
   }, 60000);
 });
+
+describe('ligand and small-group labels', () => {
+  it('NO is the nitroso group / nitrosyl ligand (not free text), coloured N and O', async () => {
+    const { findAbbreviation } = await import('../src/model/abbreviations');
+    const { isOverValent } = await import('../src/model/chemistry');
+    for (const l of ['NO', 'CS', 'NC', 'SCN', 'NCS', 'OCN', 'NCO', 'N3']) expect(findAbbreviation(l)?.label, l).toBe(l);
+    const m = new Molecule();
+    const c = m.addAtom('C', 0, 0);
+    const g = m.addAtom('N', 1, 0, { abbr: 'NO' });
+    m.addBond(c.id, g.id);
+    expect(isOverValent(m, g)).toBe(false);
+    expect((await analyse(m))!.smiles).toBe('CN=O');
+    const svg = renderBody(m, { style, colors: 'jmol', dativeArrows: true });
+    expect(svg).toMatch(/fill="#[^"]+">O</);
+  }, 60000);
+});

@@ -52,6 +52,16 @@ export const ABBREVIATIONS: Abbreviation[] = [
   { label: 'CN', smiles: 'C#N', formula: f('CN'), reversed: 'NC' },
   // Carbonyl ligand (carbon monoxide, M–CO), bound through C.
   { label: 'CO', smiles: '[C]=O', formula: f('CO'), reversed: 'OC' },
+  // Ligands and small groups written as one label (Leon 2026-12-15): the first letter is the
+  // attachment atom, so NCS (isothiocyanato, N-bound) and SCN (thiocyanato, S-bound) differ.
+  { label: 'NO', smiles: 'N=O', formula: f('NO'), reversed: 'ON' },
+  { label: 'CS', smiles: '[C]=S', formula: f('CS'), reversed: 'SC' },
+  { label: 'NC', smiles: '[N+]#[C-]', formula: f('CN'), reversed: 'CN' },
+  { label: 'SCN', smiles: 'SC#N', formula: f('CNS'), reversed: 'NCS' },
+  { label: 'NCS', smiles: 'N=C=S', formula: f('CNS'), reversed: 'SCN' },
+  { label: 'OCN', smiles: 'OC#N', formula: f('CNO'), reversed: 'NCO' },
+  { label: 'NCO', smiles: 'N=C=O', formula: f('CNO'), reversed: 'OCN' },
+  { label: 'N3', smiles: 'N=[N+]=[N-]', formula: f('N3'), reversed: 'N3' },
   { label: 'NO2', smiles: '[N+](=O)[O-]', formula: f('NO2'), reversed: 'O2N' },
   { label: 'NMe2', smiles: 'N(C)C', formula: f('C2H6N'), reversed: 'Me2N' },
   { label: 'NHAc', smiles: 'NC(C)=O', formula: f('C2H4NO'), reversed: 'AcHN' },

@@ -41,7 +41,8 @@ describe('hover + key element entry', () => {
   it('starts over when the next letter does not continue a symbol', () => {
     const k = new ElementKeys();
     k.press('n', 0);
-    expect(k.press('o', 100)).toEqual(el('No', true));
+    // N, O: the nitrosyl group NO wins over nobelium (Leon 2026-12-15).
+    expect(k.press('o', 100)).toEqual(grp('NO', true));
     k.press('b', 1000);
     // No symbol starts with "bq": the second key starts over (and q is no symbol at all).
     expect(k.press('q', 1100)).toBeNull();

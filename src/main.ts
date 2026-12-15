@@ -1548,7 +1548,7 @@ async function exportCdx(): Promise<void> {
 
 /**
  * Copy (Ctrl+C, the Copy button): the selection, or everything, goes to the app's clipboard and
- * to the system clipboard as a picture (PNG, and SVG where the browser allows it), so it can be
+ * to the system clipboard as a picture (PNG), so it can be
  * pasted into Word, PowerPoint or ChemDraw, plus the drawing data in a format of its own for
  * other CSZ windows. No text and no HTML: Word and PowerPoint prefer those over a picture, and
  * show nothing for a picture embedded in HTML. SMILES and InChI have their own copy commands.
@@ -1569,28 +1569,33 @@ function copyToSystem(cut: boolean, data?: DataTransfer | null): boolean {
   // Right away (works everywhere): the drawing data for CSZ windows.
   if (data) data.setData(CSZ_TYPE, csz);
   // Then, where the browser allows it, the picture (replaces the above, so it carries the data too).
+  // PNG only, no SVG: Office takes an SVG from the browser first and then pastes nothing (its
+  // own SVG clipboard format differs). Vector: File → Export (SVG, PDF).
   void (async () => {
+    const done = cut ? 'Cut' : 'Copied';
     if (!navigator.clipboard?.write || typeof ClipboardItem === 'undefined') {
-      statusEl.textContent = `${cut ? 'Cut' : 'Copied'} for CSZ · this browser cannot put pictures on the clipboard: use File → Export (PNG, SVG)`;
+      statusEl.textContent = `${done} for CSZ · this browser cannot put pictures on the clipboard: use File → Export (PNG, SVG)`;
       return;
     }
     const supports = (t: string) => (typeof ClipboardItem.supports === 'function' ? ClipboardItem.supports(t) : t === 'image/png');
-    const items: Record<string, Promise<Blob>> = {
-      'image/png': svgToPng(svg, 300, csz).then((b) => new Blob([b as BlobPart], { type: 'image/png' })),
-    };
-    const withSvg = supports('image/svg+xml');
-    if (withSvg) items['image/svg+xml'] = Promise.resolve(new Blob([svg], { type: 'image/svg+xml' }));
-    if (supports(CSZ_WEB_TYPE)) items[CSZ_WEB_TYPE] = Promise.resolve(new Blob([csz], { type: CSZ_TYPE }));
-    try {
-      await navigator.clipboard.write([new ClipboardItem(items)]);
-      statusEl.textContent = `${cut ? 'Cut' : 'Copied'}: picture (PNG${withSvg ? ', SVG' : ''}) · paste into Word, PowerPoint, ChemDraw or another CSZ window`;
-    } catch {
-      // The browser keeps the full clipboard to itself (embedded page, no permission):
-      // only the CSZ data written by the copy event stays.
-      statusEl.textContent = data
-        ? `${cut ? 'Cut' : 'Copied'} for CSZ only · this page may not put pictures on the clipboard (embedded page): use the installed app or File → Export (PNG, SVG)`
-        : 'Could not copy: the browser refused the clipboard.';
+    const png = svgToPng(svg, 300, csz).then((b) => new Blob([b as BlobPart], { type: 'image/png' }));
+    const attempts: Record<string, Promise<Blob>>[] = [];
+    if (supports(CSZ_WEB_TYPE)) attempts.push({ 'image/png': png, [CSZ_WEB_TYPE]: Promise.resolve(new Blob([csz], { type: CSZ_TYPE })) });
+    attempts.push({ 'image/png': png });
+    let error = '';
+    for (const items of attempts) {
+      try {
+        await navigator.clipboard.write([new ClipboardItem(items)]);
+        statusEl.textContent = `${done}: picture (PNG, 300 dpi) · paste into Word, PowerPoint, ChemDraw or another CSZ window`;
+        return;
+      } catch (err) {
+        error = `${(err as Error).name}: ${(err as Error).message}`;
+      }
     }
+    // The browser keeps the clipboard to itself (embedded page, no permission): only the CSZ
+    // data written by the copy event stays.
+    console.warn('CSZ copy: picture refused by the browser', error);
+    statusEl.textContent = `${done} for CSZ only · the browser refused the picture (${error}): use File → Export (PNG, SVG)`;
   })();
   if (cut) editor.cut();
   return true;

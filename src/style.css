@@ -1576,6 +1576,9 @@ details.menu .menu-items button {
   padding: 6px 8px;
   border-radius: 5px;
 }
+details.menu .menu-items button[hidden] {
+  display: none;
+}
 details.menu .menu-items button:hover {
   background: #eef2f7;
 }

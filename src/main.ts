@@ -1445,6 +1445,38 @@ function drawingSvg(mol: Molecule = editor.mol): string {
 }
 
 /**
+ * The SVG cut tight round what is drawn (copying: no white space round the drawing), with
+ * `margin` (pt) for line ends and stroke widths, which the geometric box leaves out.
+ */
+function tightSvg(svg: string, margin: number): string {
+  const host = document.createElement('div');
+  host.style.cssText = 'position:absolute;left:-10000px;top:0;visibility:hidden;pointer-events:none';
+  host.innerHTML = svg;
+  document.body.appendChild(host);
+  try {
+    const el = host.querySelector('svg');
+    if (!el) return svg;
+    const bb = el.getBBox();
+    const vb = el.viewBox.baseVal;
+    const k = vb.width > 0 ? parseFloat(el.getAttribute('width') ?? '') / vb.width : NaN;
+    if (!(bb.width > 0 || bb.height > 0) || !Number.isFinite(k) || k <= 0) return svg;
+    const m = margin / k;
+    const [x, y, w, h] = [bb.x - m, bb.y - m, bb.width + 2 * m, bb.height + 2 * m];
+    const f = (v: number) => String(Math.round(v * 100) / 100);
+    return svg.replace(/^<svg[^>]*>/, (tag) =>
+      tag
+        .replace(/ width="[^"]*"/, ` width="${f(w * k)}pt"`)
+        .replace(/ height="[^"]*"/, ` height="${f(h * k)}pt"`)
+        .replace(/ viewBox="[^"]*"/, ` viewBox="${f(x)} ${f(y)} ${f(w)} ${f(h)}"`),
+    );
+  } catch {
+    return svg;
+  } finally {
+    host.remove();
+  }
+}
+
+/**
  * Sends the drawing by email through the user's own apps, only on this explicit click: the
  * system share sheet with the SVG attached where the browser offers it, otherwise the SVG is
  * downloaded and an empty email opens in the default mail program (mailto:), to attach it.
@@ -1496,7 +1528,7 @@ function svgSizePt(svg: string): { w: number; h: number } | null {
 }
 
 /** An SVG made by drawingSvg as a PNG at `dpi` on white, with `csz` and the resolution embedded. */
-async function svgToPng(svg: string, dpi: number, csz: string): Promise<Uint8Array> {
+async function svgToPng(svg: string, dpi: number, csz: string, transparent = false): Promise<Uint8Array> {
   const size = svgSizePt(svg);
   if (!size) throw new Error('the drawing has no size');
   const k = dpi / 72;
@@ -1511,8 +1543,10 @@ async function svgToPng(svg: string, dpi: number, csz: string): Promise<Uint8Arr
     canvas.width = w;
     canvas.height = h;
     const g = canvas.getContext('2d')!;
-    g.fillStyle = '#fff';
-    g.fillRect(0, 0, w, h);
+    if (!transparent) {
+      g.fillStyle = '#fff';
+      g.fillRect(0, 0, w, h);
+    }
     g.drawImage(img, 0, 0, w, h);
     const blob = await new Promise<Blob | null>((res) => canvas.toBlob(res, 'image/png'));
     if (!blob) throw new Error('the browser could not make the picture');
@@ -1560,6 +1594,15 @@ const CSZ_TYPE = 'application/x-csz';
  * at true size the picture is made at 96 dpi; otherwise at 300 dpi (sharp, about 3× too large).
  */
 const COPY_SIZE_KEY = 'csz.copyTrueSize.v1';
+/** Also an SVG (vector) on the clipboard: whether Office takes it from the browser is being tested. */
+const COPY_SVG_KEY = 'csz.copySvg.v1';
+const copyVector = () => {
+  try {
+    return localStorage.getItem(COPY_SVG_KEY) === '1';
+  } catch {
+    return false;
+  }
+};
 const copyTrueSize = () => {
   try {
     return localStorage.getItem(COPY_SIZE_KEY) !== '0';
@@ -1577,7 +1620,7 @@ function copyToSystem(cut: boolean, data?: DataTransfer | null): boolean {
     return false;
   }
   const csz = serializeCsz(part, { ...editor.settings });
-  const svg = drawingSvg(part);
+  const svg = tightSvg(drawingSvg(part), editor.style.lineWidth);
   // Right away (works everywhere): the drawing data for CSZ windows.
   if (data) data.setData(CSZ_TYPE, csz);
   // Then, where the browser allows it, the picture (replaces the above, so it carries the data too).
@@ -1591,10 +1634,12 @@ function copyToSystem(cut: boolean, data?: DataTransfer | null): boolean {
     }
     const supports = (t: string) => (typeof ClipboardItem.supports === 'function' ? ClipboardItem.supports(t) : t === 'image/png');
     const dpi = copyTrueSize() ? 96 : 300;
-    const png = svgToPng(svg, dpi, csz).then((b) => new Blob([b as BlobPart], { type: 'image/png' }));
+    const png = svgToPng(svg, dpi, csz, true).then((b) => new Blob([b as BlobPart], { type: 'image/png' }));
     const attempts: Record<string, Promise<Blob>>[] = [];
-    if (supports(CSZ_WEB_TYPE)) attempts.push({ 'image/png': png, [CSZ_WEB_TYPE]: Promise.resolve(new Blob([csz], { type: CSZ_TYPE })) });
-    attempts.push({ 'image/png': png });
+    const vector: Record<string, Promise<Blob>> = copyVector() && supports('image/svg+xml') ? { 'image/svg+xml': Promise.resolve(new Blob([svg], { type: 'image/svg+xml' })) } : {};
+    if (supports(CSZ_WEB_TYPE)) attempts.push({ 'image/png': png, ...vector, [CSZ_WEB_TYPE]: Promise.resolve(new Blob([csz], { type: CSZ_TYPE })) });
+    attempts.push({ 'image/png': png, ...vector });
+    if (Object.keys(vector).length) attempts.push({ 'image/png': png });
     let error = '';
     // Last try with the finished picture: some browsers (Firefox) take no promised content.
     const ready = async () => ({ 'image/png': await png });
@@ -1602,7 +1647,7 @@ function copyToSystem(cut: boolean, data?: DataTransfer | null): boolean {
       try {
         const items = await make();
         await navigator.clipboard.write([new ClipboardItem(items as Record<string, Blob | Promise<Blob>>)]);
-        statusEl.textContent = `${done}: picture (PNG, ${dpi === 96 ? 'true size' : '300 dpi'}) · paste into Word, PowerPoint, ChemDraw or another CSZ window`;
+        statusEl.textContent = `${done}: picture (${Object.keys(items).includes('image/svg+xml') ? 'SVG + ' : ''}PNG, ${dpi === 96 ? 'true size' : '300 dpi'}) · paste into Word, PowerPoint, ChemDraw or another CSZ window`;
         return;
       } catch (err) {
         error = `${(err as Error).name}: ${(err as Error).message}`;
@@ -1921,6 +1966,15 @@ copySizeBox.checked = copyTrueSize();
 copySizeBox.addEventListener('change', () => {
   try {
     localStorage.setItem(COPY_SIZE_KEY, copySizeBox.checked ? '1' : '0');
+  } catch {
+    /* not remembered */
+  }
+});
+const copySvgBox = $<HTMLInputElement>('#copy-svg');
+copySvgBox.checked = copyVector();
+copySvgBox.addEventListener('change', () => {
+  try {
+    localStorage.setItem(COPY_SVG_KEY, copySvgBox.checked ? '1' : '0');
   } catch {
     /* not remembered */
   }

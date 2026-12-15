@@ -3868,7 +3868,13 @@ export class Editor {
     } else if (h?.type === 'bond') {
       const b = this.mol.bonds.get(h.id)!;
       const stereoTool = this.bondTool === 'single' || this.bondTool === 'wedge' || this.bondTool === 'hash';
-      if ((b.stereo === 'bold' || b.stereo === 'wavy') && this.bondTool === 'single') {
+      if (this.bondTool === 'bold' && b.kind === 'covalent') {
+        // Bold tool (Leon 2026-12-15): a normal bond turns bold with its order (single, double,
+        // triple); on a bold bond it cycles the order like the normal tool, staying bold.
+        if (b.stereo === 'bold') b.order = ((b.order % 3) + 1) as BondOrder;
+        b.stereo = 'bold';
+        b.position = undefined;
+      } else if ((b.stereo === 'bold' || b.stereo === 'wavy') && this.bondTool === 'single') {
         // The normal bond tool turns a bold or wavy bond back into a normal one (order kept).
         b.stereo = 'none';
       } else if (b.stereo !== 'none' && stereoTool) {

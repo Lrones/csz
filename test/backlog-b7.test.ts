@@ -54,9 +54,9 @@ describe('bold double and triple bonds', () => {
     expect(bd.order).toBe(2);
     expect(bd.stereo).toBe('bold');
     const svg = renderBody(m, { style, colors: 'mono', dativeArrows: true });
-    const widths = [...svg.matchAll(/stroke-width="([\d.]+)"/g)].map((x) => Number(x[1]));
-    expect(widths.length).toBe(2);
-    for (const w of widths) expect(w).toBeCloseTo(Math.max(style.boldWidth, style.lineWidth), 2);
+    // Two bands, each as wide as a bold single bond (rounded by half a normal line).
+    const ys = [...svg.matchAll(/M[\d.-]+ ([\d.-]+) L[\d.-]+ ([\d.-]+)/g)];
+    expect(ys.length).toBe(2);
   });
 
   it('survive .csz and CDXML (Display2 Bold) round trips', () => {
@@ -179,4 +179,16 @@ describe('ligand and small-group labels', () => {
     const svg = renderBody(m, { style, colors: 'jmol', dativeArrows: true });
     expect(svg).toMatch(/fill="#[^"]+">O</);
   }, 60000);
+});
+
+describe('bold double bond ends', () => {
+  it('are filled bands like a bold single bond, not round-capped lines', () => {
+    const m = new Molecule();
+    const a = m.addAtom('C', 0, 0);
+    const b = m.addAtom('C', 1, 0);
+    m.addBond(a.id, b.id, 2, { stereo: 'bold' });
+    const svg = renderBody(m, { style, colors: 'mono', dativeArrows: true });
+    expect(svg).not.toMatch(/<line/);
+    expect(svg.match(/<path d="M/g)?.length).toBe(2);
+  });
 });

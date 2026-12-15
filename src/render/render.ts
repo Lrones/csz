@@ -1693,14 +1693,44 @@ function drawBondLines(ctx: Ctx, bond: Bond, fade?: { atom: number; color: strin
     return;
   }
 
+  // Bold double and triple bonds (Leon 2026-12-15): every line a filled band with the ends of a
+  // bold single bond, the line on the bond axis cut along the adjacent bonds like one.
+  const boldMulti = bond.stereo === 'bold' && bond.kind === 'covalent' && bond.order > 1;
+  const seg = (p: Point, q: Point, axis = false): void => {
+    if (!boldMulti) return line(ctx, p, q, ca, cb, lw);
+    const sh = (s.lineCap ?? 'round') === 'round' ? s.lineWidth / 2 : 0;
+    const w = lw / 2 - sh;
+    let a1: Point, a2: Point, b1: Point, b2: Point;
+    let am: Point | null = null;
+    let bm: Point | null = null;
+    if (axis) {
+      [a1, a2, am] = boldEnd(ctx, a, b, p, ba ? null : bond.id, w, sh);
+      [b2, b1, bm] = boldEnd(ctx, b, a, q, bb ? null : bond.id, w, sh);
+    } else {
+      const l = Math.hypot(q.x - p.x, q.y - p.y) || 1;
+      const m = { x: (-(q.y - p.y) / l) * w, y: ((q.x - p.x) / l) * w };
+      [a1, a2] = [{ x: p.x + m.x, y: p.y + m.y }, { x: p.x - m.x, y: p.y - m.y }];
+      [b1, b2] = [{ x: q.x + m.x, y: q.y + m.y }, { x: q.x - m.x, y: q.y - m.y }];
+    }
+    const extra = (r: Point | null) => (r ? [r] : []);
+    const poly = (pts: Point[], fill: string) => ctx.out.push(filledOutline(pts, fill, sh));
+    if (ca === cb) poly([a1, b1, ...extra(bm), b2, a2, ...extra(am)], ca);
+    else if (o.bondGradient) poly([a1, b1, ...extra(bm), b2, a2, ...extra(am)], gradientPaint(ctx, p, q, ca, cb));
+    else {
+      const mid = (u: Point, v: Point) => ({ x: (u.x + v.x) / 2, y: (u.y + v.y) / 2 });
+      poly([a1, mid(a1, b1), mid(a2, b2), a2, ...extra(am)], ca);
+      poly([mid(a1, b1), b1, ...extra(bm), b2, mid(a2, b2)], cb);
+    }
+  };
+
   if (bond.order === 3) {
-    line(ctx, pa, pb, ca, cb, lw);
+    seg(pa, pb, true);
     for (const sign of [1, -1]) {
       const off = { x: nx * d * sign, y: ny * d * sign };
       // Parallel to the middle line, each end cut at its label.
       const p = clipAt({ x: pa0.x + off.x, y: pa0.y + off.y }, { x: pb0.x + off.x, y: pb0.y + off.y }, ba, pa0);
       const q = clipAt({ x: pb0.x + off.x, y: pb0.y + off.y }, { x: pa0.x + off.x, y: pa0.y + off.y }, bb, pb0);
-      line(ctx, p, q, ca, cb, lw);
+      seg(p, q);
     }
     return;
   }
@@ -1723,17 +1753,17 @@ function drawBondLines(ctx: Ctx, bond: Bond, fade?: { atom: number; color: strin
       const off = { x: nx * d * sign, y: ny * d * sign };
       const p = clipAt({ x: pa0.x + off.x, y: pa0.y + off.y }, { x: pb0.x + off.x, y: pb0.y + off.y }, ba, pa0);
       const q = clipAt({ x: pb0.x + off.x, y: pb0.y + off.y }, { x: pa0.x + off.x, y: pa0.y + off.y }, bb, pb0);
-      line(ctx, p, q, ca, cb, lw);
+      seg(p, q);
     }
     return;
   }
-  line(ctx, pa, pb, ca, cb, lw);
+  seg(pa, pb, true);
   const off = { x: nx * d * side, y: ny * d * side };
   let p = { x: pa0.x + off.x, y: pa0.y + off.y };
   let q = { x: pb0.x + off.x, y: pb0.y + off.y };
   p = ba ? clipAt(p, q, ba, pa0) : { x: p.x + ux * trimA, y: p.y + uy * trimA };
   q = bb ? clipAt(q, p, bb, pb0) : { x: q.x - ux * trimB, y: q.y - uy * trimB };
-  line(ctx, p, q, ca, cb, lw);
+  seg(p, q);
 }
 
 /** Smallest gap between the inner line of a double bond and a neighbouring bond (pt, edge to edge). */

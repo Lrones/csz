@@ -1,4 +1,4 @@
-import { ARROW_KINDS, HEAD_STYLES, isPair, partsOf, type HeadStyle, BRACKET_KINDS, Molecule, type Arrow, type CurveEnd, type CurvedArrow, type Shape, SHAPE_KINDS, legacyRadius, type Atom, type Bond, type BondColoring, type Bracket, type Haptic, type RingFill, type TextBox } from '../model/molecule';
+import { ARROW_KINDS, HEAD_STYLES, isPair, partsOf, type HeadStyle, BRACKET_KINDS, Molecule, type Arrow, type CurveEnd, type CurvedArrow, type Shape, SHAPE_KINDS, legacyRadius, type Atom, type Bond, type BondColoring, type Bracket, type Haptic, type RingFill, type Stacked, type TextBox } from '../model/molecule';
 
 /**
  * The .csz format: plain JSON, the source of truth for every drawing.
@@ -39,6 +39,13 @@ function coloring(v: unknown): BondColoring | undefined {
 }
 
 const round = (v: number) => Math.round(v * 1e4) / 1e4;
+
+/** Group and stacking order (optional on atoms, texts, arrows, shapes, curved arrows). */
+function layerOut<T extends Stacked>(src: Stacked, out: T, order = true): T {
+  if (typeof src.group === 'number' && Number.isInteger(src.group) && src.group > 0) out.group = src.group;
+  if (order && typeof src.order === 'number' && Number.isFinite(src.order)) out.order = src.order;
+  return out;
+}
 
 function validCollapsed(c: unknown): c is NonNullable<Atom['collapsed']> {
   if (!c || typeof c !== 'object') return false;
@@ -81,7 +88,7 @@ function atomOut(a: Atom): Atom {
   if (a.highlightPart === 'head') out.highlightPart = 'head';
   const cb = coloring(a.colorBonds);
   if (cb) out.colorBonds = cb;
-  return out;
+  return layerOut(a, out, false);
 }
 
 function bondOut(b: Bond): Bond {
@@ -116,7 +123,7 @@ function textOut(t: TextBox): TextBox {
     const ids = t.describes.filter((v) => typeof v === 'number' && Number.isInteger(v));
     if (ids.length) out.describes = ids;
   }
-  return out;
+  return layerOut(t, out);
 }
 
 function arrowOut(a: Arrow): Arrow {
@@ -150,7 +157,7 @@ function arrowOut(a: Arrow): Arrow {
   if (a.mark === 'none' || a.mark === 'x' || a.mark === '//') out.mark = a.mark;
   if (a.stack === 1 || a.stack === 3) out.stack = a.stack;
   if (isPair(partsOf(out)) && num(a.bias) && a.bias) out.bias = Math.max(-0.8, Math.min(0.8, round(a.bias)));
-  return out;
+  return layerOut(a, out);
 }
 
 const HEX = /^#[0-9a-f]{6}$/i;
@@ -167,7 +174,7 @@ function shapeOut(sh: Shape): Shape {
   if (sh.bold === true) out.bold = true;
   if (typeof sh.fill === 'string' && HEX.test(sh.fill)) out.fill = sh.fill.toLowerCase();
   if (typeof sh.color === 'string' && HEX.test(sh.color)) out.color = sh.color.toLowerCase();
-  return out;
+  return layerOut(sh, out);
 }
 
 function curveEndOut(e: CurveEnd): CurveEnd | null {
@@ -183,7 +190,7 @@ function curveOut(c: CurvedArrow): CurvedArrow | null {
   const out: CurvedArrow = { id: c.id, kind: c.kind === 'single' ? 'single' : 'pair', from, to };
   if (typeof c.bend === 'number' && Number.isFinite(c.bend)) out.bend = Math.round(c.bend * 1e3) / 1e3;
   if (typeof c.color === 'string' && HEX.test(c.color)) out.color = c.color.toLowerCase();
-  return out;
+  return layerOut(c, out);
 }
 
 export function toCsz(mol: Molecule, settings?: Record<string, unknown>): CszDocument {

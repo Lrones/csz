@@ -1,4 +1,4 @@
-import { moveArrow, type Molecule, type Point } from '../model/molecule';
+import { moveArrow, type Molecule, type Point, type TextBox } from '../model/molecule';
 import { arrowExtent } from '../render/arrows';
 import { bounds, textBoxExtent } from '../render/render';
 import { shapeExtent } from '../render/shapes';
@@ -257,4 +257,169 @@ export function mirrorObjects(mol: Molecule, style: DrawingStyle, sel: ObjectSel
     else [s.y1, s.y2] = [f(s.y1), f(s.y2)];
   }
   return true;
+}
+
+/** Factors the Scale command and the scale handle accept (10 % to 1000 %). */
+export const SCALE_MIN = 0.1;
+export const SCALE_MAX = 10;
+
+/**
+ * Scales the selection (or everything) by `factor` about `origin` (default: the middle of its
+ * box). Positions scale: atoms, arrow ends and through points (with their tangents), shapes
+ * (and rectangle corner radii), brackets around selected atoms, free ends of curved arrows and
+ * text boxes (their corner moves; letters keep the style's size). Bonds that scale no longer have
+ * the style's bond length (Leon 2026-12-13: allowed, with a hint). Returns the number of bonds
+ * whose length changed.
+ */
+export function scaleObjects(mol: Molecule, style: DrawingStyle, sel: ObjectSelection | null, factor: number, origin?: Point): { objects: number; bonds: number } {
+  const f = Math.max(SCALE_MIN, Math.min(SCALE_MAX, factor));
+  const all = sel === null;
+  const atoms = all ? [...mol.atoms.keys()] : [...sel.atoms].filter((id) => mol.atoms.has(id));
+  const arrows = all ? [...mol.arrows.keys()] : [...sel.arrows].filter((id) => mol.arrows.has(id));
+  const texts = all ? [...mol.texts.keys()] : [...sel.texts].filter((id) => mol.texts.has(id));
+  const shapes = all ? [...mol.shapes.keys()] : [...sel.shapes].filter((id) => mol.shapes.has(id));
+  const curves = all ? [...mol.curves.keys()] : [...(sel.curves ?? [])].filter((id) => mol.curves.has(id));
+  const objs = objects(mol, style, { atoms, arrows, texts, shapes });
+  if (!objs.length && !atoms.length) return { objects: 0, bonds: 0 };
+  const o = origin ?? {
+    x: (Math.min(...objs.map((b) => b.x1)) + Math.max(...objs.map((b) => b.x2))) / 2,
+    y: (Math.min(...objs.map((b) => b.y1)) + Math.max(...objs.map((b) => b.y2))) / 2,
+  };
+  const sp = (p: { x: number; y: number }) => {
+    p.x = o.x + (p.x - o.x) * f;
+    p.y = o.y + (p.y - o.y) * f;
+  };
+  const atomSet = new Set(atoms);
+  // Where each compound number sits: under the middle of its structure's drawn extent.
+  const foot = (anchor: number) => {
+    const comp = structuresOf(mol, [anchor])[0];
+    if (!comp) return null;
+    const part = mol.subset(comp);
+    part.brackets.clear();
+    const b = bounds(part, style);
+    return { x: (b.x + b.w / 2) / style.bondLength, y: (b.y + b.h) / style.bondLength };
+  };
+  const numbers: { n: TextBox; before: Point }[] = [];
+  for (const comp of structuresOf(mol, atoms)) {
+    if (!comp.every((id) => atomSet.has(id))) continue;
+    const n = numberOf(mol, comp);
+    const before = n && !texts.includes(n.id) ? foot(n.anchor!) : null;
+    if (n && before) numbers.push({ n, before });
+  }
+  for (const id of atoms) {
+    const a = mol.atom(id);
+    sp(a);
+    if (typeof a.z === 'number') a.z *= f;
+  }
+  let bonds = 0;
+  for (const b of mol.bonds.values()) if (atomSet.has(b.a) && atomSet.has(b.b)) bonds++;
+  else if (atomSet.has(b.a) !== atomSet.has(b.b)) bonds++;
+  for (const br of mol.brackets.values()) {
+    const inside = mol.atomsInBracket(br);
+    if (!inside.length || !inside.every((id) => atomSet.has(id))) continue;
+    const p = { x: br.x1, y: br.y1 };
+    const q = { x: br.x2, y: br.y2 };
+    sp(p);
+    sp(q);
+    [br.x1, br.y1, br.x2, br.y2] = [p.x, p.y, q.x, q.y];
+  }
+  // Compound numbers of structures scaled whole stay under them (they keep their size).
+  const k = style.bondLength;
+  for (const { n, before } of numbers) {
+    const after = foot(n.anchor!);
+    if (!after) continue;
+    n.x += after.x - before.x;
+    n.y += after.y - before.y;
+  }
+  for (const id of arrows) {
+    const a = mol.arrows.get(id)!;
+    const p = { x: a.x1, y: a.y1 };
+    const q = { x: a.x2, y: a.y2 };
+    sp(p);
+    sp(q);
+    [a.x1, a.y1, a.x2, a.y2] = [p.x, p.y, q.x, q.y];
+    for (const v of a.via ?? []) {
+      sp(v);
+      for (const key of ['hx', 'hy', 'ix', 'iy'] as const) if (v[key] !== undefined) v[key] = v[key]! * f;
+    }
+    for (const t of [a.t1, a.t2]) if (t) [t.x, t.y] = [t.x * f, t.y * f];
+  }
+  for (const id of texts) {
+    const t = mol.texts.get(id)!;
+    if (t.kind === 'number' && !all) continue;
+    // The middle of the box goes to its scaled place; the letters keep their size.
+    const e = textBoxExtent(t, style);
+    const c = { x: (e.x1 + e.x2) / 2 / k, y: (e.y1 + e.y2) / 2 / k };
+    const c0 = { ...c };
+    sp(c);
+    t.x += c.x - c0.x;
+    t.y += c.y - c0.y;
+  }
+  for (const id of shapes) {
+    const s = mol.shapes.get(id)!;
+    const p = { x: s.x1, y: s.y1 };
+    const q = { x: s.x2, y: s.y2 };
+    sp(p);
+    sp(q);
+    [s.x1, s.y1, s.x2, s.y2] = [p.x, p.y, q.x, q.y];
+    if (s.radius !== undefined) s.radius *= f;
+  }
+  const curveSet = new Set(curves);
+  for (const c of mol.curves.values()) {
+    const on = (e: (typeof c)['from']) => ('atom' in e && atomSet.has(e.atom)) || ('bond' in e && atomSet.has(mol.bonds.get(e.bond)?.a ?? -1));
+    if (!curveSet.has(c.id) && !on(c.from) && !on(c.to)) continue;
+    for (const e of [c.from, c.to]) if ('x' in e) sp(e);
+  }
+  return { objects: objs.length + (objs.length ? 0 : atoms.length ? 1 : 0), bonds };
+}
+
+/** Box (model units) around the selected objects (whole structures where only part is selected: the selected atoms), or null. */
+/** The box of each object (structure, arrow, text, shape) of a selection, in model units. */
+export function objectBoxes(mol: Molecule, style: DrawingStyle, sel: ObjectSelection): { x1: number; y1: number; x2: number; y2: number }[] {
+  return objects(mol, style, sel).map(({ x1, y1, x2, y2 }) => ({ x1, y1, x2, y2 }));
+}
+
+export function selectionBox(mol: Molecule, style: DrawingStyle, sel: ObjectSelection): { x1: number; y1: number; x2: number; y2: number } | null {
+  const objs = objects(mol, style, sel);
+  if (!objs.length) return null;
+  return {
+    x1: Math.min(...objs.map((o) => o.x1)),
+    y1: Math.min(...objs.map((o) => o.y1)),
+    x2: Math.max(...objs.map((o) => o.x2)),
+    y2: Math.max(...objs.map((o) => o.y2)),
+  };
+}
+
+/** Median length of the bonds among `atoms` (model units; 1 = the style's bond length), or null without bonds. Metal bonds are left out (templates draw them longer). */
+function medianBond(mol: Molecule, atoms: Set<number>): number | null {
+  const l = [...mol.bonds.values()]
+    .filter((b) => atoms.has(b.a) && atoms.has(b.b) && b.kind === 'covalent')
+    .map((b) => Math.hypot(mol.atom(b.a).x - mol.atom(b.b).x, mol.atom(b.a).y - mol.atom(b.b).y))
+    .sort((x, y) => x - y);
+  return l.length ? l[l.length >> 1] : null;
+}
+
+/**
+ * Back to the journal style's size (Leon 2026-12-13): the selected structures (or all) are
+ * scaled so that their bonds have the style's bond length again. When all structures share one
+ * size, the whole selection (arrows, texts, shapes too) scales with them about its middle, so a
+ * scheme keeps its proportions; structures of different sizes are each set back about their own
+ * middle. Returns the number of structures changed.
+ */
+export function resetScale(mol: Molecule, style: DrawingStyle, sel: ObjectSelection | null): number {
+  const atoms = sel === null ? [...mol.atoms.keys()] : [...sel.atoms].filter((id) => mol.atoms.has(id));
+  // Only the selected atoms of each structure: a partly selected structure keeps the rest.
+  const chosen = new Set(atoms);
+  const parts = structuresOf(mol, atoms).map((comp) => comp.filter((id) => chosen.has(id)));
+  const sized = parts.map((ids) => ({ ids, m: medianBond(mol, new Set(ids)) })).filter((c): c is { ids: number[]; m: number } => c.m !== null);
+  const comps = sized.filter((c) => Math.abs(c.m - 1) > 1e-3);
+  if (!comps.length) return 0;
+  const ms = comps.map((c) => c.m);
+  const same = Math.max(...ms) / Math.min(...ms) < 1.02 && comps.length === sized.length;
+  if (same) {
+    scaleObjects(mol, style, sel, 1 / ms[0]);
+    return comps.length;
+  }
+  for (const c of comps) scaleObjects(mol, style, { atoms: c.ids, arrows: [], texts: [], shapes: [] }, 1 / c.m);
+  return comps.length;
 }

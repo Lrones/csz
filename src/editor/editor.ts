@@ -61,7 +61,8 @@ import { addNumbers, renumber, structuresOf } from './numbers';
 import { SHAPE_NAMES, cornerRadius, radiusFromHandle, radiusHandle, shapePartAt, shapeSvg } from '../render/shapes';
 import { arrangeScheme } from './arrange';
 import { applyArrowStyle, arrowPanelHtml, bindArrowPanel, styleOf, type ArrowStyle } from './arrow-panel';
-import { alignObjects, distributeObjects, mirrorObjects, type AlignMode, type ObjectSelection } from './align';
+import { dropGroup, expandToGroups, groupSelection, listGroups, restack, restackStep, selectedGroups, selectGroup, ungroupSelection, type SelectionSets } from './groups';
+import { alignObjects, distributeObjects, mirrorObjects, objectBoxes, resetScale, scaleObjects, selectionBox, SCALE_MAX, SCALE_MIN, type AlignMode, type ObjectSelection } from './align';
 import { bendThrough, bezierAt, curveGeometry, curveIconSvg, curvePartAt, curveSvg } from '../render/curves';
 import { makeDraggable } from './draggable';
 import { attachStep, placeBond, placePart, placeRing, type Aim, type PlaceHit } from './place';
@@ -101,6 +102,8 @@ type Hover =
   | { type: 'shape'; id: number; part: 'corner' | 'start' | 'radius' | 'body' }
   /** The size handle of ring fill `id`. */
   | { type: 'fill'; id: number }
+  /** The scale handle at the corner of the selection (select tools). */
+  | { type: 'scale'; id: 0 }
   /** The partial charge (δ+, δ−) of atom `id`. */
   | { type: 'partial'; id: number }
   /** The H written in the label of atom `id`; it can be dragged to another side of the symbol. */
@@ -124,6 +127,8 @@ type Gesture =
   | { mode: 'shape'; start: Point; end: Point; square: boolean }
   | { mode: 'shapeEnd'; id: number; end: 'corner' | 'start' | 'radius'; moved: boolean }
   | { mode: 'fillScale'; id: number; moved: boolean }
+  /** The selection is scaled with its corner handle, about the opposite corner. */
+  | { mode: 'scale'; orig: Molecule; origin: Point; d0: number; factor: number }
   | { mode: 'curveBend'; id: number; moved: boolean }
   | { mode: 'curveEnd'; id: number; end: 'tail' | 'head'; orig: CurveEnd; moved: boolean }
   | { mode: 'partial'; id: number; moved: boolean }
@@ -163,6 +168,8 @@ export interface ViewSettings {
   lonePairs: 'off' | 'dots' | 'bar';
   /** Half-coloured bonds with a short gradient instead of a hard cut. */
   bondGradient?: boolean;
+  /** Fully coloured bonds fade into the other atom's colour at its end. */
+  endGradient?: boolean;
   /** With element colours: bond colouring of atoms that set none themselves. */
   bondColoring?: BondColoring;
   /** η-bound rings when circles are off: dashed lines to all ring atoms, or charge-separated. */
@@ -180,12 +187,21 @@ export interface EditorCallbacks {
   onStatus?: (text: string) => void;
   /** The app clipboard changed (copy or cut). */
   onClipboard?: () => void;
+  /** The drawing changed (a new undo step, or undo/redo); autosave listens. */
+  onCommit?: () => void;
+  /**
+   * Whether the RDKit analysis (SMILES, InChI, CIP labels) is wanted now, e.g. the Properties
+   * window is open. Without it the analysis waits until refreshAnalysis() is called.
+   */
+  analysisWanted?: () => boolean;
   /** An element was placed by the user; `replacesLast` = two-key upgrade of the previous one. */
   onElementUsed?: (el: string, replacesLast: boolean) => void;
   /** The zoom level changed (1 = default size), for the zoom control. */
   onZoom?: (zoom: number) => void;
   /** A template started or stopped being placed (key of the template, or null). */
   onPlacing?: (key: string | null) => void;
+  /** Esc with nothing left to cancel: back to the default tool (Select). */
+  onSelectTool?: () => void;
   /** A finger or pen tapped an atom with the draw tool (no hover + key there): offer the elements. */
   onAtomTap?: (id: number, clientX: number, clientY: number) => void;
   /** The kind of new arrows changed (picked in an arrow's menu). */
@@ -195,6 +211,12 @@ export interface EditorCallbacks {
 }
 
 const PX_PER_BOND = 44;
+/** Undo steps kept; older ones are dropped. */
+/** Stacking buttons in the menu of a text, arrow, shape or curved arrow. */
+const ORDER_ROW =
+  '<div class="row order-row"><span>Order</span><button data-order="2" title="To the front (Shift+Page up)">To front</button><button data-order="1" title="One level forward (Page up)">Forward</button><button data-order="-1" title="One level back (Page down)">Backward</button><button data-order="-2" title="To the back (Shift+Page down)">To back</button></div>';
+
+export const HISTORY_LIMIT = 200;
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
 /** The app's own clipboard (CSZ JSON), shared by all editors on the page. */
@@ -289,6 +311,7 @@ export class Editor {
     colors: 'jmol',
     bondColoring: 'half',
     bondGradient: true,
+    endGradient: true,
     dativeArrows: true,
     showCip: false,
     // Leon 2026-12-07: organic rings in Kekulé form by default, η-bound rings (Cp) with a circle.
@@ -469,7 +492,19 @@ export class Editor {
    * Copies the selection (or the whole drawing when nothing is selected) to the app's own
    * clipboard. It stays in this page; nothing goes to the system clipboard.
    */
-  copy(): boolean {
+  copy(): Molecule | null {
+    const part = this.copyPart();
+    if (!part) return null;
+    clipboard = { csz: serializeCsz(part), pastes: 0 };
+    const ids = [...part.atoms.keys()];
+    const extra = part.texts.size + part.arrows.size;
+    this.cb.onStatus?.(`Copied ${ids.length} atom${ids.length === 1 ? '' : 's'}${extra ? ` and ${extra} text${extra === 1 ? '' : 's'}/arrow${extra === 1 ? '' : 's'}` : ''}`);
+    this.cb.onClipboard?.();
+    return part;
+  }
+
+  /** The selection, or everything when nothing is selected, as a separate molecule; null when empty. */
+  copyPart(): Molecule | null {
     const any = this.anySelected();
     const ids = any ? [...this.selection].filter((id) => this.mol.atoms.has(id)) : [...this.mol.atoms.keys()];
     const part = this.mol.subset(ids);
@@ -477,12 +512,13 @@ export class Editor {
     for (const t of this.mol.texts.values()) if (!any || this.textSelection.has(t.id)) part.texts.set(t.id, { ...t });
     for (const a of this.mol.arrows.values()) if (!any || this.arrowSelection.has(a.id)) part.arrows.set(a.id, copyArrow(a));
     for (const sh of this.mol.shapes.values()) if (!any || this.shapeSelection.has(sh.id)) part.shapes.set(sh.id, { ...sh });
-    if (!ids.length && !part.texts.size && !part.arrows.size && !part.shapes.size) return false;
-    clipboard = { csz: serializeCsz(part), pastes: 0 };
-    const extra = part.texts.size + part.arrows.size;
-    this.cb.onStatus?.(`Copied ${ids.length} atom${ids.length === 1 ? '' : 's'}${extra ? ` and ${extra} text${extra === 1 ? '' : 's'}/arrow${extra === 1 ? '' : 's'}` : ''}`);
-    this.cb.onClipboard?.();
-    return true;
+    if (!ids.length && !part.texts.size && !part.arrows.size && !part.shapes.size) return null;
+    return part;
+  }
+
+  /** Mouse position over the drawing (model units), where a keyboard paste goes; null when off the drawing. */
+  get pointerPosition(): Point | null {
+    return this.pointer;
   }
 
   /** What "Save as template" keeps: the selection (with brackets around it), or the whole drawing. */
@@ -514,21 +550,39 @@ export class Editor {
   paste(at?: Point): boolean {
     if (!clipboard) return false;
     const part = parseCsz(clipboard.csz).molecule;
+    if (!at) clipboard.pastes++;
+    return this.pasteMolecule(part, at, 1.5 * clipboard.pastes);
+  }
+
+  /**
+   * Inserts a structure from outside (system clipboard: SMILES, Molfile, CDXML, another CSZ
+   * window) or the app clipboard: centred on `at` (the pointer), otherwise moved by `offset`
+   * from where it was (a structure without a place of its own goes next to the drawing).
+   * The pasted objects become the selection, ready to be dragged.
+   */
+  pasteMolecule(part: Molecule, at?: Point, offset?: number): boolean {
     if (!part.atoms.size && !part.texts.size && !part.arrows.size && !part.shapes.size) return false;
     let dx: number;
     let dy: number;
+    const pts = [...part.atoms.values(), ...part.texts.values(), ...[...part.arrows.values(), ...part.shapes.values()].flatMap((a) => [{ x: a.x1, y: a.y1 }, { x: a.x2, y: a.y2 }])];
+    const xs = pts.map((q) => q.x);
+    const ys = pts.map((q) => q.y);
     if (at) {
       // Centre the pasted part (atoms, arrows and text corners) on the pointer.
-      const pts = [...part.atoms.values(), ...part.texts.values(), ...[...part.arrows.values(), ...part.shapes.values()].flatMap((a) => [{ x: a.x1, y: a.y1 }, { x: a.x2, y: a.y2 }])];
-      const xs = pts.map((q) => q.x);
-      const ys = pts.map((q) => q.y);
       dx = at.x - (Math.min(...xs) + Math.max(...xs)) / 2;
       dy = at.y - (Math.min(...ys) + Math.max(...ys)) / 2;
+    } else if (offset !== undefined) {
+      dx = dy = offset;
+    } else if (this.mol.atoms.size || this.mol.texts.size || this.mol.arrows.size) {
+      // Next to the drawing, level with its middle.
+      const own = [...this.mol.atoms.values(), ...this.mol.texts.values(), ...[...this.mol.arrows.values()].flatMap((a) => [{ x: a.x1, y: a.y1 }, { x: a.x2, y: a.y2 }])];
+      dx = Math.max(...own.map((q) => q.x)) + 2 - Math.min(...xs);
+      dy = (Math.min(...own.map((q) => q.y)) + Math.max(...own.map((q) => q.y))) / 2 - (Math.min(...ys) + Math.max(...ys)) / 2;
     } else {
-      clipboard.pastes++;
-      dx = dy = 1.5 * clipboard.pastes;
+      dx = -(Math.min(...xs) + Math.max(...xs)) / 2;
+      dy = -(Math.min(...ys) + Math.max(...ys)) / 2;
     }
-    const [texts0, arrows0, shapes0] = [new Set(this.mol.texts.keys()), new Set(this.mol.arrows.keys()), new Set(this.mol.shapes.keys())];
+    const [texts0, arrows0, shapes0, curves0] = [new Set(this.mol.texts.keys()), new Set(this.mol.arrows.keys()), new Set(this.mol.shapes.keys()), new Set(this.mol.curves.keys())];
     const ids = this.mol.merge(part, dx, dy);
     // Templates are generated structures: crowded groups get room (branches mirrored first).
     relieveCrowding(this.mol, ids, undefined, 30, true);
@@ -536,8 +590,10 @@ export class Editor {
     this.textSelection = new Set([...this.mol.texts.keys()].filter((id) => !texts0.has(id)));
     this.arrowSelection = new Set([...this.mol.arrows.keys()].filter((id) => !arrows0.has(id)));
     this.shapeSelection = new Set([...this.mol.shapes.keys()].filter((id) => !shapes0.has(id)));
+    this.curveSelection = new Set([...this.mol.curves.keys()].filter((id) => !curves0.has(id)));
     this.hover = null;
     this.commit();
+    if (!at && offset === undefined) this.fit();
     this.cb.onStatus?.(`Pasted ${ids.length} atom${ids.length === 1 ? '' : 's'} · drag to move`);
     return true;
   }
@@ -646,11 +702,21 @@ export class Editor {
     if (snap !== this.history[this.historyIndex]) {
       this.history = this.history.slice(0, this.historyIndex + 1);
       this.history.push(snap);
-      this.historyIndex++;
+      // Long sessions keep the last HISTORY_LIMIT steps (each is a full copy of the drawing).
+      if (this.history.length > HISTORY_LIMIT) this.history.splice(0, this.history.length - HISTORY_LIMIT);
+      this.historyIndex = this.history.length - 1;
     }
+    this.cb.onCommit?.();
     this.atomCip.clear();
     this.bondCip.clear();
     this.render();
+    this.emitChange();
+  }
+
+  /** Starts the undo history afresh at the drawing as it is (start of the app). */
+  resetHistory(): void {
+    this.history = [serializeCsz(this.mol)];
+    this.historyIndex = 0;
     this.emitChange();
   }
 
@@ -677,6 +743,7 @@ export class Editor {
   }
 
   private afterHistory(): void {
+    this.cb.onCommit?.();
     this.hover = null;
     this.atomCip.clear();
     this.bondCip.clear();
@@ -689,6 +756,7 @@ export class Editor {
     // Element colours are looked up globally (labels, bonds, menus): follow the scheme in use.
     if ('colorScheme' in s) setCustomElementColors(s.colorScheme?.colors ?? {});
     this.render();
+    if (s.showCip) void this.refreshAnalysis();
   }
 
   /** Default zoom: PX_PER_BOND for a 14.4 pt bond, so the same pt size looks the same in every style. */
@@ -789,6 +857,7 @@ export class Editor {
       lonePairs: this.settings.lonePairs,
       hapticStyle: this.settings.hapticStyle,
       bondGradient: this.settings.bondGradient,
+      endGradient: this.settings.endGradient,
       bondColoring: this.settings.bondColoring,
       atomCip: this.settings.showCip ? this.atomCip : undefined,
       bondCip: this.settings.showCip ? this.bondCip : undefined,
@@ -796,6 +865,9 @@ export class Editor {
     });
     this.renderOverlay();
   }
+
+  /** Boxes of the group whose Arrange button is under the pointer (model units). */
+  private groupPreview: { x1: number; y1: number; x2: number; y2: number }[] = [];
 
   private renderOverlay(): void {
     const bl = this.style.bondLength;
@@ -925,6 +997,29 @@ export class Editor {
     }
     this.underLayer.innerHTML = under;
     let over = marksOver;
+    // The group under the pointer in the Arrange window: a light box round each of its objects.
+    const pad = 0.15;
+    for (const b of this.groupPreview)
+      over += `<rect x="${(b.x1 - pad) * bl}" y="${(b.y1 - pad) * bl}" width="${(b.x2 - b.x1 + 2 * pad) * bl}" height="${(b.y2 - b.y1 + 2 * pad) * bl}" rx="${0.12 * bl}" fill="#2563eb" fill-opacity="0.07" stroke="#2563eb" stroke-opacity="0.45" stroke-width="${lw}" pointer-events="none"/>`;
+    // An opened group: a dashed box round all of it.
+    if (this.openGroup !== null) {
+      const sets: SelectionSets = { atoms: new Set(), texts: new Set(), arrows: new Set(), shapes: new Set(), curves: new Set() };
+      selectGroup(this.mol, sets, this.openGroup);
+      const b = selectionBox(this.mol, this.style, { atoms: [...sets.atoms], arrows: sets.arrows, texts: sets.texts, shapes: sets.shapes, curves: sets.curves });
+      if (!b) this.openGroup = null;
+      else over += `<rect x="${(b.x1 - 0.25) * bl}" y="${(b.y1 - 0.25) * bl}" width="${(b.x2 - b.x1 + 0.5) * bl}" height="${(b.y2 - b.y1 + 0.5) * bl}" fill="none" stroke="#2563eb" stroke-opacity="0.55" stroke-width="${lw}" stroke-dasharray="${lw * 5} ${lw * 3}" pointer-events="none"/>`;
+    }
+    // Scale handle: a dashed box round the selection while scaling, a small square at its corner.
+    const scaleAt = this.scaleHandle();
+    if (scaleAt) {
+      const hot = h?.type === 'scale' || this.gesture?.mode === 'scale';
+      const r = (hot ? 0.085 : 0.065) * bl;
+      if (this.gesture?.mode === 'scale') {
+        const b = this.selectionBox();
+        if (b) over += `<rect x="${b.x1 * bl}" y="${b.y1 * bl}" width="${(b.x2 - b.x1) * bl}" height="${(b.y2 - b.y1) * bl}" fill="none" stroke="#2563eb" stroke-opacity="0.5" stroke-width="${lw}" stroke-dasharray="${lw * 4} ${lw * 3}"/>`;
+      }
+      over += `<rect class="scale-handle" x="${scaleAt.x * bl - r}" y="${scaleAt.y * bl - r}" width="${2 * r}" height="${2 * r}" fill="${hot ? '#2563eb' : '#fff'}" stroke="#2563eb" stroke-width="1"><title>Drag to scale the selection</title></rect>`;
+    }
     if (this.gesture?.mode === 'select' && this.gesture.points.length > 1) {
       const pts = this.gesture.points;
       const attrs = `fill="#2563eb" fill-opacity="0.06" stroke="#2563eb" stroke-width="${lw}" stroke-dasharray="${lw * 4} ${lw * 3}"`;
@@ -988,11 +1083,28 @@ export class Editor {
   private emitChange(): void {
     this.emitInfoOnly();
     window.clearTimeout(this.analysisTimer);
+    // SMILES and InChI are only worked out while someone looks at them (Properties open, R/S
+    // shown); otherwise they are marked out of date and computed when asked for.
+    if (!this.settings.showCip && this.cb.analysisWanted && !this.cb.analysisWanted()) {
+      this.analysisStale = true;
+      return;
+    }
     this.analysisTimer = window.setTimeout(() => void this.runAnalysis(), 250);
+  }
+
+  /** SMILES, InChI and CIP labels are out of date (not computed since the last change). */
+  private analysisStale = false;
+
+  /** Works out SMILES, InChI and CIP labels now if they are out of date (Properties opened). */
+  async refreshAnalysis(): Promise<void> {
+    if (!this.analysisStale) return;
+    window.clearTimeout(this.analysisTimer);
+    await this.runAnalysis();
   }
 
   private async runAnalysis(): Promise<void> {
     const seq = ++this.analysisSeq;
+    this.analysisStale = false;
     if (this.mol.atoms.size === 0) {
       this.smiles = '';
       this.inchi = '';
@@ -1090,6 +1202,8 @@ export class Editor {
   private hitTest(p: Point): Hover {
     // Reach shrinks when zoomed in (about the same distance on the screen).
     const k = this.fine();
+    const sh = this.scaleHandle();
+    if (sh && dist(p, sh) < 0.16 * k) return { type: 'scale', id: 0 };
     // Partial charges first: small marks next to atoms that would otherwise catch the pointer.
     let pBest: Atom | null = null;
     let pD = (this.style.fontSize * 0.55) / this.style.bondLength;
@@ -1234,6 +1348,99 @@ export class Editor {
     this.cb.onStatus?.(`${n} objects aligned · Ctrl+Z undoes it`);
   }
 
+  /**
+   * Scales the selection (or everything) by `factor` about its middle. Structures may be scaled
+   * too (Leon 2026-12-13); their bonds then differ from the style's bond length, which the
+   * status line says.
+   */
+  scale(factor: number): void {
+    if (!Number.isFinite(factor) || factor <= 0 || Math.abs(factor - 1) < 1e-6) return;
+    const r = scaleObjects(this.mol, this.style, this.anySelected() ? this.objectSelection() : null, factor);
+    if (!r.objects) {
+      this.cb.onStatus?.('Scale: nothing to scale · draw or select something first');
+      return;
+    }
+    this.commit();
+    this.scaleStatus(Math.max(SCALE_MIN, Math.min(SCALE_MAX, factor)));
+  }
+
+  /** Back to the journal style's size: the selected structures (or all) get the style's bond length again. */
+  resetScale(): void {
+    const n = resetScale(this.mol, this.style, this.anySelected() ? this.objectSelection() : null);
+    if (!n) {
+      this.cb.onStatus?.(`Journal size: the ${this.anySelected() ? 'selected structures already have' : 'structures already have'} the ${this.style.name} bond length`);
+      return;
+    }
+    this.commit();
+    this.cb.onStatus?.(`${n} structure${n === 1 ? '' : 's'} back to the ${this.style.name} bond length · Ctrl+Z undoes it`);
+  }
+
+  /** The groups of the drawing (for the Arrange window), in order of creation. */
+  groupList(): { id: number; objects: number }[] {
+    return listGroups(this.mol);
+  }
+
+  /** Closes the opened group (its members are selected together again). */
+  private closeGroup(): void {
+    this.openGroup = null;
+    this.renderOverlay();
+  }
+
+  /** Marks the objects of group `id` lightly (pointer over its button), or nothing (null). */
+  previewGroup(id: number | null): void {
+    this.groupPreview = [];
+    if (id !== null) {
+      const sets: SelectionSets = { atoms: new Set(), texts: new Set(), arrows: new Set(), shapes: new Set(), curves: new Set() };
+      selectGroup(this.mol, sets, id);
+      this.groupPreview = objectBoxes(this.mol, this.style, { atoms: [...sets.atoms], arrows: sets.arrows, texts: sets.texts, shapes: sets.shapes, curves: sets.curves });
+      // Curved arrows: a box round their end points.
+      for (const cid of sets.curves) {
+        const c = this.mol.curves.get(cid);
+        const g = c ? curveGeometry(this.mol, c, this.style) : null;
+        const pts = g ? [g.p0, g.c1, g.c2, g.p3] : [];
+        if (pts.length) this.groupPreview.push({ x1: Math.min(...pts.map((q) => q.x)), y1: Math.min(...pts.map((q) => q.y)), x2: Math.max(...pts.map((q) => q.x)), y2: Math.max(...pts.map((q) => q.y)) });
+      }
+    }
+    this.renderOverlay();
+  }
+
+  /** Selects group `id` (Select tool keeps it; drag to move, Del deletes). */
+  selectGroup(id: number): void {
+    this.openGroup = null;
+    selectGroup(this.mol, this.selectionSets(), id);
+    this.renderOverlay();
+    this.emitChange();
+    this.cb.onStatus?.(this.describeSelection());
+  }
+
+  private scaleStatus(f: number): void {
+    const pc = Math.round(f * 100);
+    const bonds = [...this.mol.bonds.values()].some((b) => this.selection.has(b.a) || this.selection.has(b.b)) || !this.anySelected();
+    this.cb.onStatus?.(
+      bonds && this.mol.bonds.size
+        ? `Scaled to ${pc} % · the bonds now differ from the ${this.style.name} bond length (journal style); Clean gives standard lengths again`
+        : `Scaled to ${pc} % · Ctrl+Z undoes it`,
+    );
+  }
+
+  /** Box (model units) around the selection, or null when nothing is selected. */
+  private selectionBox(): { x1: number; y1: number; x2: number; y2: number } | null {
+    if (!this.anySelected()) return null;
+    return selectionBox(this.mol, this.style, this.objectSelection());
+  }
+
+  /** Where the scale handle is: outside the lower right corner of the selection (select tools, two or more atoms or any object). */
+  private scaleHandle(): Point | null {
+    if (this.tool !== 'select' && this.tool !== 'lasso') return null;
+    if (this.gesture && this.gesture.mode !== 'scale') return null;
+    const n = this.selection.size + this.textSelection.size + this.arrowSelection.size + this.shapeSelection.size;
+    if (n < 2 && !this.arrowSelection.size && !this.shapeSelection.size) return null;
+    const b = this.selectionBox();
+    if (!b) return null;
+    const pad = 0.25;
+    return { x: b.x2 + pad, y: b.y2 + pad };
+  }
+
   /** Spaces three or more selected objects evenly, horizontally or vertically. */
   distribute(axis: 'x' | 'y'): void {
     const n = distributeObjects(this.mol, this.style, this.objectSelection(), axis);
@@ -1361,6 +1568,7 @@ export class Editor {
     this.hover = h;
     this.keys.reset();
     this.keyTarget = null;
+    this.svg.classList.toggle('over-scale', h?.type === 'scale');
     this.renderOverlay();
     this.cb.onStatus?.(this.describeHover());
   }
@@ -1368,6 +1576,7 @@ export class Editor {
   private describeHover(): string {
     const h = this.hover;
     if (!h) return '';
+    if (h.type === 'scale') return 'Drag to scale the selection (5 % steps, Shift: free); structures too, their bonds then differ from the journal style';
     if (h.type === 'part') {
       const what = { H: 'Hydrogen', charge: 'Charge', iso: 'Mass number', label: 'Rest of the group label' }[h.part];
       return `${what} of the label · drag it round the symbol (snaps to the four sides, shift: 15° steps), Del puts it back where it goes automatically, right-click for the atom menu`;
@@ -1463,6 +1672,15 @@ export class Editor {
       this.gesture = { mode: 'pan', last: { x: e.clientX, y: e.clientY } };
       return;
     }
+    if (this.hover?.type === 'scale') {
+      const box = this.selectionBox();
+      const sh = this.scaleHandle();
+      if (box && sh) {
+        const origin = { x: box.x1, y: box.y1 };
+        this.gesture = { mode: 'scale', orig: this.mol.clone(), origin, d0: Math.max(0.05, dist(origin, sh)), factor: 1 };
+        return;
+      }
+    }
     if (this.hover?.type === 'part') {
       // H, charge or mass number moves round its symbol (any tool).
       this.gesture = { mode: 'part', id: this.hover.id, part: this.hover.part, moved: false };
@@ -1475,6 +1693,8 @@ export class Editor {
     }
     // A bent arrow that is not selected: dragging its curve adds a point (handled below).
     const bentFree = this.hover?.type === 'arrow' && !e.shiftKey && !!this.mol.arrows.get(this.hover.id)?.via?.length && !this.arrowSelection.has(this.hover.id);
+    // A click outside the opened group closes it.
+    if (this.openGroup !== null && (this.tool === 'select' || this.tool === 'lasso') && this.groupAt(this.hover) !== this.openGroup) this.closeGroup();
     const objSet = (this.tool === 'select' || this.tool === 'lasso') && !bentFree ? this.objectSet(this.hover) : null;
     if (objSet) {
       // Select tools: texts, arrows, curved arrows and shapes are selected like atoms (shift
@@ -1484,6 +1704,15 @@ export class Editor {
       const last = this.lastSelectTap;
       const double = !!last && now - last.time < DOUBLE_TAP_MS && Math.hypot(e.clientX - last.x, e.clientY - last.y) < 12;
       this.lastSelectTap = double ? null : { time: now, x: e.clientX, y: e.clientY, count: 1 };
+      if (double && this.openGroupAt(h)) {
+        // Into the group: only this object is selected now.
+        objSet.add(h.id);
+        this.gesture = null;
+        this.renderOverlay();
+        this.emitChange();
+        this.cb.onStatus?.('Group opened: click its parts one by one · click outside the group to close it');
+        return;
+      }
       if (double && h.type !== 'text') {
         this.gesture = null;
         const [cx, cy] = [e.clientX, e.clientY];
@@ -1491,8 +1720,14 @@ export class Editor {
         return;
       }
       if (e.shiftKey) {
-        if (objSet.has(h.id)) objSet.delete(h.id);
-        else objSet.add(h.id);
+        const grp = (h.type === 'text' ? this.mol.texts : h.type === 'arrow' ? this.mol.arrows : h.type === 'shape' ? this.mol.shapes : this.mol.curves).get(h.id)?.group;
+        if (objSet.has(h.id)) {
+          objSet.delete(h.id);
+          if (grp !== undefined && grp !== this.openGroup) dropGroup(this.mol, this.selectionSets(), grp);
+        } else {
+          objSet.add(h.id);
+          this.selectGroups();
+        }
         this.gesture = null;
         this.renderOverlay();
         this.emitChange();
@@ -1694,6 +1929,16 @@ export class Editor {
       const taps = repeat ? Math.min(3, last!.count + 1) : 1;
       this.lastSelectTap = taps >= 3 ? null : { time: now, x: e.clientX, y: e.clientY, count: taps };
       const double = taps >= 2;
+      if (taps === 2 && hitAtoms.length && this.openGroupAt(h)) {
+        // Into the group: the structure double-clicked is selected on its own.
+        for (const id of this.connected(hitAtoms[0])) this.selection.add(id);
+        this.lastSelectTap = null;
+        this.gesture = this.selectionDrag(p);
+        this.renderOverlay();
+        this.emitChange();
+        this.cb.onStatus?.('Group opened: click its parts one by one · click outside the group to close it');
+        return;
+      }
       if (taps === 2 && hitAtoms.length) {
         if (!e.shiftKey) this.selection.clear();
         for (const id of chemicalUnit(this.mol, h as { type: 'atom' | 'bond'; id: number })) this.selection.add(id);
@@ -1740,7 +1985,7 @@ export class Editor {
       return;
     }
     if (this.tool === 'align') {
-      // Align tool: a click on a bond turns it to the nearest grid angle; shift turns the whole
+      // Snap to grid tool: a click on a bond turns it to the nearest grid angle; shift turns the whole
       // structure, or only the selected part when the bond lies in the selection.
       this.gesture = null;
       if (this.hover?.type === 'bond') this.alignBondTo(this.hover.id, e.shiftKey, 0);
@@ -1820,6 +2065,18 @@ export class Editor {
       g.moved = true;
       this.render();
       this.cb.onStatus?.(`Fill size ${Math.round((f.scale ?? 1) * 100)} %`);
+      return;
+    }
+    if (g.mode === 'scale') {
+      // Steps of 5 % (Shift: free), about the opposite corner of the selection.
+      const raw = Math.max(SCALE_MIN, Math.min(SCALE_MAX, dist(g.origin, p) / g.d0));
+      const f = e.shiftKey ? raw : Math.max(0.05, Math.round(raw * 20) / 20);
+      if (f === g.factor) return;
+      g.factor = f;
+      this.mol = g.orig.clone();
+      scaleObjects(this.mol, this.style, this.objectSelection(), f, g.origin);
+      this.render();
+      this.cb.onStatus?.(`Scale ${Math.round(f * 100)} % · Shift: free · Esc after release: Ctrl+Z`);
       return;
     }
     if (g.mode === 'erase') {
@@ -2091,6 +2348,13 @@ export class Editor {
     this.wheelEl.hidden = true;
     if (!g) return;
     const p = this.toModel(e);
+    if (g.mode === 'scale') {
+      if (g.factor !== 1) {
+        this.commit();
+        this.scaleStatus(g.factor);
+      }
+      return;
+    }
     if (g.mode === 'rotate') {
       const moved = [...g.start].some(([id, q]) => {
         const a = this.mol.atoms.get(id);
@@ -2414,6 +2678,7 @@ export class Editor {
       <div class="row text-format"><button data-wrap="_" title="Subscript (selection or next character): _{..}">x<sub>2</sub></button><button data-wrap="^" title="Superscript: ^{..}">x<sup>2</sup></button><button data-wrap="*" title="Italic: *..*"><i>I</i></button><button data-wrap="**" title="Bold: **..**"><b>B</b></button></div>
       <div class="greek-pad">${TEXT_PAD.map((c) => `<button data-ins="${c}" title="Insert ${c}">${c}</button>`).join('')}</div>
       <textarea data-f="text" rows="3" cols="28" placeholder="Text · _2 subscript, ^+ superscript, *italic*, \\alpha → α" title="Free text. Markup: _x or _{..} subscript, ^x or ^{..} superscript, *..* italic, \\alpha \\Delta \\deg … for Greek letters and signs. Ctrl+Enter or Esc: done">${esc(t.text)}</textarea>
+      ${isNew ? '' : ORDER_ROW}
       <div class="row"><button data-done>Done</button>${isNew ? '' : '<button data-del>Delete text</button>'}</div>`;
     const area = this.menu.querySelector('textarea')!;
     // Insert a character or wrap the selection in markup, keeping the caret in the text.
@@ -2447,6 +2712,7 @@ export class Editor {
       }
     });
     this.menu.querySelector('[data-done]')!.addEventListener('click', () => this.closeMenu());
+    this.bindOrderRow('text', id);
     this.menu.querySelector('[data-del]')?.addEventListener('click', () => {
       t.text = '';
       this.closeMenu();
@@ -2514,7 +2780,8 @@ export class Editor {
    * Inserts a text label with the chosen properties (default formula and molar mass) centred below
    * the selected atoms (only those, like the Properties window) or the whole drawing.
    */
-  insertFormula(fields: readonly LabelField[] = ['formula', 'mw']): void {
+  async insertFormula(fields: readonly LabelField[] = ['formula', 'mw']): Promise<void> {
+    if (fields.some((k) => k === 'smiles' || k === 'inchi' || k === 'inchiKey')) await this.refreshAnalysis();
     if (!this.mol.atoms.size) {
       this.cb.onStatus?.('Nothing to describe · draw or select a structure first');
       return;
@@ -2657,6 +2924,7 @@ export class Editor {
       <div class="row arrow-kinds"><span>Line</span>${LINES.map(([k, t, ic]) => `<button data-line="${k}" class="${lineStyle === k ? 'active' : ''}" title="${t}">${ic}</button>`).join('')}<button data-bold class="${sh.bold ? 'active' : ''}" title="Wide line (bold width of the style)">${lineIcon('', 3.2)}</button></div>
       ${colors.html}
       ${sh.kind === 'line' ? '' : `<div class="row"><span>Fill</span>${FILLS.map(([c, n]) => `<button data-fill="${c ?? ''}" class="swatch${(sh.fill ?? '') === (c ?? '') ? ' active' : ''}" title="${n}" style="background:${c ?? '#fff'}">${c ? '&nbsp;' : '∅'}</button>`).join('')}</div>`}
+      ${ORDER_ROW}
       <div class="row"><button data-del>Delete shape</button></div>`;
     const done = () => {
       this.commit();
@@ -2692,6 +2960,7 @@ export class Editor {
         done();
       }),
     );
+    this.bindOrderRow('shape', id);
     this.menu.querySelector('[data-del]')!.addEventListener('click', () => {
       this.closeMenu();
       this.deleteItem({ type: 'shape', id, part: 'body' });
@@ -2740,6 +3009,7 @@ export class Editor {
       <div class="row"><span>Curved arrow</span>${btn('pair', curveIconSvg('pair') + ' Pair', 'Full head: an electron pair moves')}${btn('single', curveIconSvg('single') + ' One e⁻', 'Half head (fishhook): one electron moves')}</div>
       <div class="row"><span>Curve</span><button data-flip title="Bulge to the other side">Other side</button><button data-auto class="${c.bend === undefined ? 'active' : ''}" title="Bulge automatically to the side with more room">Automatic</button></div>
       ${colors.html}
+      ${ORDER_ROW}
       <div class="row"><button data-del>Delete arrow</button></div>`;
     colors.bind();
     this.menu.querySelectorAll<HTMLButtonElement>('[data-kind]').forEach((b) =>
@@ -2761,6 +3031,7 @@ export class Editor {
       this.commit();
       this.closeMenu();
     });
+    this.bindOrderRow('curve', id);
     this.menu.querySelector('[data-del]')!.addEventListener('click', () => {
       this.closeMenu();
       this.deleteItem({ type: 'curve', id, part: 'body' });
@@ -2797,6 +3068,7 @@ export class Editor {
       <div class="row"><span>${lower}</span></div>
       <textarea data-f="below" rows="2" cols="30" placeholder="Solvent, temperature, time, yield · e.g. THF, 60 \\deg C, 12 h" title="Conditions ${lower.toLowerCase()} the arrow">${esc(ar.below ?? '')}</textarea>
       ${colors.html}
+      ${ORDER_ROW}
       <div class="row"><button data-done>Done</button><button data-del>Delete arrow</button></div>`;
     colors.bind();
     const areas = [...this.menu.querySelectorAll<HTMLTextAreaElement>('textarea')];
@@ -2882,6 +3154,7 @@ export class Editor {
       this.menu.querySelector('[data-straight]')!.parentElement!.remove();
     });
     this.menu.querySelector('[data-done]')!.addEventListener('click', () => this.closeMenu());
+    this.bindOrderRow('arrow', id);
     this.menu.querySelector('[data-del]')!.addEventListener('click', () => {
       this.onMenuClose = null;
       this.closeMenu();
@@ -3131,6 +3404,7 @@ export class Editor {
       }
       // A shape is selected when it lies wholly inside (a frame around the selection is not).
       for (const sh of this.mol.shapes.values()) if (inside({ x: sh.x1, y: sh.y1 }) && inside({ x: sh.x2, y: sh.y2 })) this.shapeSelection.add(sh.id);
+      expandToGroups(this.mol, this.selectionSets(), this.openGroup);
     }
     this.renderOverlay();
     this.emitChange();
@@ -3171,8 +3445,117 @@ export class Editor {
     return null;
   }
 
+  /** The selection as sets by kind (for groups). */
+  private selectionSets(): SelectionSets {
+    return { atoms: this.selection, texts: this.textSelection, arrows: this.arrowSelection, shapes: this.shapeSelection, curves: this.curveSelection };
+  }
+
+  /** Grouped objects are selected together: adds the other members of selected groups. */
+  private selectGroups(): void {
+    if (expandToGroups(this.mol, this.selectionSets(), this.openGroup)) this.renderOverlay();
+  }
+
+  /**
+   * The group opened by a double click on one of its members (Leon 2026-12-14): its members are
+   * then selected one by one; a click outside it closes it again. null = no group open.
+   */
+  private openGroup: number | null = null;
+
+  /** The group of the object under the pointer (a bond: that of its first atom). */
+  private groupAt(h: Hover): number | undefined {
+    if (!h) return undefined;
+    if (h.type === 'atom') return this.mol.atoms.get(h.id)?.group;
+    if (h.type === 'bond') {
+      const b = this.mol.bonds.get(h.id);
+      return b ? this.mol.atoms.get(b.a)?.group : undefined;
+    }
+    if (h.type === 'text') return this.mol.texts.get(h.id)?.group;
+    if (h.type === 'arrow') return this.mol.arrows.get(h.id)?.group;
+    if (h.type === 'shape') return this.mol.shapes.get(h.id)?.group;
+    if (h.type === 'curve') return this.mol.curves.get(h.id)?.group;
+    return undefined;
+  }
+
+  /** A double click on a member of a selected, closed group opens it; true when it did. */
+  private openGroupAt(h: Hover): boolean {
+    const g = this.groupAt(h);
+    if (g === undefined || g === this.openGroup || !selectedGroups(this.mol, this.selectionSets()).has(g)) return false;
+    this.openGroup = g;
+    this.clearSelections();
+    return true;
+  }
+
+  /** Groups the selection (Ctrl+G): it is then selected and moved as one. */
+  group(): void {
+    const n = this.objectCount();
+    const id = groupSelection(this.mol, this.selectionSets(), n);
+    if (id === null) {
+      this.cb.onStatus?.('Group: select two or more objects (structures, arrows, texts, shapes) first');
+      return;
+    }
+    this.commit();
+    this.cb.onStatus?.(`${n} objects grouped · a click selects the whole group · Ctrl+Shift+G ungroups`);
+  }
+
+  /** Dissolves the groups of the selection (Ctrl+Shift+G). */
+  ungroup(): void {
+    const n = ungroupSelection(this.mol, this.selectionSets());
+    if (!n) {
+      this.cb.onStatus?.('Ungroup: the selection holds no group');
+      return;
+    }
+    this.commit();
+    this.cb.onStatus?.(`${n} group${n === 1 ? '' : 's'} dissolved`);
+  }
+
+  /** Order buttons of an object's menu: the object (with its selection) moves in the stack. */
+  private bindOrderRow(kind: 'text' | 'shape' | 'curve' | 'arrow', id: number): void {
+    const set = { text: this.textSelection, shape: this.shapeSelection, curve: this.curveSelection, arrow: this.arrowSelection }[kind];
+    this.menu.querySelectorAll<HTMLButtonElement>('[data-order]').forEach((b) =>
+      b.addEventListener('click', () => {
+        if (!set.has(id)) {
+          this.clearSelections();
+          set.add(id);
+        }
+        const v = Number(b.dataset.order);
+        if (Math.abs(v) === 2) this.restack(v > 0 ? 1 : -1);
+        else this.restackStep(v as 1 | -1);
+        this.renderOverlay();
+      }),
+    );
+  }
+
+  /** One level forward (+1) or back (−1) for the selected objects (or the structures). */
+  restackStep(dir: 1 | -1): void {
+    const n = restackStep(this.mol, this.objectSelection(), dir);
+    if (!n) {
+      this.cb.onStatus?.(this.anySelected() ? `Already ${dir > 0 ? 'in front' : 'at the back'}` : `${dir > 0 ? 'Forward' : 'Backward'}: select a text, arrow, shape or structure first`);
+      return;
+    }
+    this.commit();
+    this.cb.onStatus?.(dir > 0 ? 'One level forward · Ctrl+Z undoes it' : 'One level back · Ctrl+Z undoes it');
+  }
+
+  /** Bring to front (+1) or send to back (−1) the selected objects. */
+  restack(dir: 1 | -1): void {
+    const n = restack(this.mol, this.objectSelection(), dir);
+    if (!n) {
+      this.cb.onStatus?.(`${dir > 0 ? 'Bring to front' : 'Send to back'}: select a text, arrow, shape or structure first`);
+      return;
+    }
+    this.commit();
+    this.cb.onStatus?.(dir > 0 ? 'Brought to the front · Ctrl+Z undoes it' : 'Sent to the back · Ctrl+Z undoes it');
+  }
+
+  /** Number of selected objects: each structure (touched by the selection) counts once. */
+  private objectCount(): number {
+    const atoms = [...this.selection].filter((id) => this.mol.atoms.has(id));
+    return structuresOf(this.mol, atoms).length + this.textSelection.size + this.arrowSelection.size + this.shapeSelection.size + this.curveSelection.size;
+  }
+
   /** Drag of the whole selection from p (all kinds of objects). */
   private selectionDrag(p: Point): Gesture {
+    this.selectGroups();
     return { mode: 'drag', atoms: [...this.selection], brackets: this.bracketsOfSelection(), texts: [...this.textSelection], arrows: [...this.arrowSelection], shapes: [...this.shapeSelection], curves: [...this.curveSelection], start: p, last: p, moved: false };
   }
 
@@ -3216,7 +3599,7 @@ export class Editor {
       return;
     }
     if (this.tool === 'align' && this.hover?.type === 'bond') {
-      // Align tool over a bond: each wheel step turns it to the next grid angle (shift: the whole structure).
+      // Snap to grid tool over a bond: each wheel step turns it to the next grid angle (shift: the whole structure).
       const d = e.deltaY || e.deltaX; // shift + wheel scrolls sideways in some browsers
       if (d) this.alignBondTo(this.hover.id, e.shiftKey, d > 0 ? 1 : -1);
       return;
@@ -3594,10 +3977,14 @@ export class Editor {
     const mod = e.ctrlKey || e.metaKey;
     if (mod) {
       const k = e.key.toLowerCase();
+      // Copy, cut and paste go through the browser's clipboard events (see main.ts), so the
+      // structure also reaches other programs and comes in from them.
+      if (k === 'c' || k === 'x' || k === 'v') return;
       if (k === 'a') this.selectAll();
-      else if (k === 'c') this.copy();
-      else if (k === 'x') this.cut();
-      else if (k === 'v') this.paste(this.pointer ?? undefined);
+      else if (k === 'g' && e.shiftKey) this.ungroup();
+      else if (k === 'g') this.group();
+      else if (e.key === ']' || e.key === '}') this.restack(1);
+      else if (e.key === '[' || e.key === '{') this.restack(-1);
       else if (k === 'z' && !e.shiftKey) this.undo();
       else if (k === 'y' || (k === 'z' && e.shiftKey)) this.redo();
       else return;
@@ -3617,10 +4004,25 @@ export class Editor {
       return;
     }
     if (e.key === 'Escape') {
-      this.closeMenu();
-      this.resetPlacing();
+      // One step back per press (Leon 2026-12-15): an open menu, placing (ghost), an opened
+      // group, a selection; then the default tool, Select.
       this.keys.reset();
-      this.clearSelection();
+      if (!this.menu.hidden) return this.closeMenu();
+      if (this.placing || this.ghost) return this.resetPlacing();
+      if (this.openGroup !== null) {
+        this.openGroup = null;
+        return this.clearSelection();
+      }
+      if (this.anySelected()) return this.clearSelection();
+      if (this.tool !== 'select' && this.tool !== 'lasso') this.cb.onSelectTool?.();
+      return;
+    }
+    if ((e.key === 'PageUp' || e.key === 'PageDown') && !e.ctrlKey && !e.metaKey && !e.altKey && this.anySelected()) {
+      // Page up/down: one level forward/back; with Shift to the very front/back.
+      e.preventDefault();
+      const dir = e.key === 'PageUp' ? 1 : -1;
+      if (e.shiftKey) this.restack(dir);
+      else this.restackStep(dir);
       return;
     }
     if (e.key.startsWith('Arrow') && (this.anySelected())) {

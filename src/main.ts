@@ -1,5 +1,6 @@
 import './style.css';
-import { expandAbbreviations, smilesToMolecule } from './chem/rdkit';
+import { analyse, expandAbbreviations, loadRDKit, molblockToMolecule, smilesToMolecule } from './chem/rdkit';
+import { appleKeys, cszFromHtml, isApple, pastedKind, smilesWord } from './io/clipboard';
 import { Editor, LABEL_FIELDS, type LabelField, type Tool } from './editor/editor';
 import type { BondTool } from './editor/sketch';
 import { arrangeWilkinson, ferrocene, SMILES_EXAMPLES, zeise } from './examples';
@@ -32,6 +33,7 @@ import { missingGlyphs, outlineText } from './render/outline';
 import { initStyleDialog } from './style-dialog';
 import { initMassSpectrumPanel } from './ms-panel';
 import { initPwa } from './pwa/register';
+import { Autosave, backupAge, indexedDbStore } from './io/autosave';
 import { deleteTemplate, exportTemplates, importTemplates, loadTemplates, renameTemplate, saveTemplate, templateCategories, templateMolecule, userTemplates, type UserTemplate } from './io/user-templates';
 
 const $ = <T extends HTMLElement>(sel: string) => document.querySelector(sel) as T;
@@ -43,7 +45,25 @@ try {
 } catch {
   storage = undefined;
 }
+// "Strictly offline" (Settings, Leon 2026-12-13): no connection to any server at all. A second
+// Content Security Policy is added to the page (policies only ever tighten), so even the
+// online structure search cannot reach PubChem or CAS; switching it off needs a reload.
+const STRICT_OFFLINE_KEY = 'csz.strictOffline.v1';
+let strictOffline = storage?.getItem(STRICT_OFFLINE_KEY) === '1';
+/** The online search is blocked in this page (Strictly offline was on at some point). */
+let connectionsLocked = false;
+function lockConnections(): void {
+  if (connectionsLocked) return;
+  connectionsLocked = true;
+  const meta = document.createElement('meta');
+  meta.httpEquiv = 'Content-Security-Policy';
+  meta.content = "connect-src 'self'";
+  document.head.prepend(meta);
+}
+if (strictOffline) lockConnections();
 const recent = new RecentElements(storage);
+/** Backup of the drawing in this browser (set up further down, before the drawing starts). */
+let autosave: Autosave | null = null;
 registerFonts();
 const editor = new Editor($('#canvas') as unknown as SVGSVGElement, $('#context-menu'), {
   onChange: (info) => {
@@ -57,12 +77,18 @@ const editor = new Editor($('#canvas') as unknown as SVGSVGElement, $('#context-
     queueMicrotask(updateUndoButtons); // also fires while the editor is being constructed
     queueMicrotask(() => msPanel.refresh());
     queueMicrotask(() => markToolKinds()); // a bracket's menu sets the kind for new brackets
+    queueMicrotask(showEmptyHint);
+    queueMicrotask(() => refreshGroupList());
   },
   onStatus: (text) => (statusEl.textContent = text),
   onClipboard: () => queueMicrotask(updateUndoButtons),
+  onCommit: () => autosave?.changed(),
+  // SMILES, InChI and R/S only while the Properties window is open (or R/S is shown).
+  analysisWanted: () => document.getElementById('props-panel')?.hidden === false,
   onArrowKind: () => markArrowKind(),
   onCurveKind: () => markArrowKind(),
   onPlacing: (key) => markPlacing(key),
+  onSelectTool: () => useSelectTool(),
   onZoom: (z) => {
     const el = document.getElementById('zoom-level');
     if (el) el.textContent = `${Math.round(z * 100)} %`;
@@ -83,6 +109,7 @@ const propsToggle = $<HTMLButtonElement>('#props-toggle');
 makeDraggable(propsPanel, { window: true });
 function showProps(show: boolean): void {
   propsPanel.hidden = !show;
+  if (show) void editor.refreshAnalysis();
   propsToggle.classList.toggle('active', show);
   propsToggle.setAttribute('aria-pressed', String(show));
 }
@@ -279,6 +306,8 @@ const bondColoringSel = $<HTMLSelectElement>('#bond-coloring');
 bondColoringSel.addEventListener('change', () => editor.updateSettings({ bondColoring: bondColoringSel.value as BondColoring }));
 const gradient = $<HTMLInputElement>('#bond-gradient');
 gradient.addEventListener('change', () => editor.updateSettings({ bondGradient: gradient.checked }));
+const endGradient = $<HTMLInputElement>('#end-gradient');
+endGradient.addEventListener('change', () => editor.updateSettings({ endGradient: endGradient.checked }));
 const dative = $<HTMLInputElement>('#dative-arrows');
 dative.addEventListener('change', () => editor.updateSettings({ dativeArrows: dative.checked }));
 const aroCircles = $<HTMLInputElement>('#aromatic-circles');
@@ -347,8 +376,9 @@ function syncSettingsUi(): void {
   fillColorSelect();
   dative.checked = editor.settings.dativeArrows;
   gradient.checked = !!editor.settings.bondGradient;
+  endGradient.checked = !!editor.settings.endGradient;
   bondColoringSel.value = editor.settings.bondColoring ?? 'no';
-  bondColoringSel.disabled = gradient.disabled = editor.settings.colors !== 'jmol';
+  bondColoringSel.disabled = gradient.disabled = endGradient.disabled = editor.settings.colors !== 'jmol';
   cip.checked = editor.settings.showCip;
   aroCircles.checked = editor.settings.aromaticCircles !== false;
   hapticSel.value = editor.settings.hapticStyle ?? (editor.settings.aromaticCircles === false ? 'ionic' : 'circle');
@@ -397,10 +427,10 @@ function clearTemplates(): void {
 // Each shows the kind new arrows get; a click picks the tool and opens the choice of kinds.
 const arrowButtons = $('#arrow-buttons');
 arrowButtons.innerHTML =
-  `<button data-arrow title="Reaction arrows: drag to draw (snaps to the angle grid, Shift: free), click for a standard arrow. The pop-up offers the common arrows; right-click an arrow to build your own (heads, line, mark)." aria-haspopup="true"></button>` +
+  `<button data-arrow title="Reaction arrows: drag to draw (Shift: any angle), click for a standard arrow. The pop-up picks the kind; right-click an arrow to build your own." aria-haspopup="true"></button>` +
   `<button data-curve title="Curved (electron-pushing) arrows: drag from the electrons (an atom's lone pair or a bond) to where they go. Click this button again to choose electron pair or single electron." aria-haspopup="true"></button>` +
   `<button data-plus title="Plus sign between structures: click where it goes">+</button>` +
-  TOOL_SHAPES.map((k) => `<button data-shape="${k}" title="${SHAPE_NAMES[k]}: drag to draw (Shift: ${k === 'line' ? 'angle grid' : k === 'ellipse' ? 'circle' : 'square'}); right-click for line style (dashed, dotted, wide), colour and fill${k === 'rect' ? '; drag the small handle inside its top left corner to round the corners (new rectangles keep the last radius)' : ''}">${shapeIconSvg(k)}</button>`).join('') +
+  TOOL_SHAPES.map((k) => `<button data-shape="${k}" title="${SHAPE_NAMES[k]}: drag to draw (Shift: ${k === 'line' ? 'angle grid' : k === 'ellipse' ? 'circle' : 'square'}); right-click for line style, colour and fill${k === 'rect' ? '; the handle in its corner rounds it' : ''}">${shapeIconSvg(k)}</button>`).join('') +
   '';
 const actionButtons = $('#action-buttons');
 actionButtons.insertAdjacentHTML(
@@ -431,6 +461,13 @@ const SELECT_NAMES: Record<SelectKind, string> = { select: 'Select', lasso: 'Las
 const BRACKET_GLYPHS: Record<BracketKind, string> = { square: '[ ]', round: '( )', curly: '{ }' };
 const BRACKET_TITLES: Record<BracketKind, string> = { square: 'Square brackets [ ]: ions, complexes', round: 'Round brackets ( ): repeating unit', curly: 'Curly brackets { }: grouping' };
 let selectKind: SelectKind = 'select';
+/** Switches to the Select tool (rectangle or lasso, as last chosen) unless one is active. */
+function useSelectTool(): void {
+  if (editor.tool === 'select' || editor.tool === 'lasso') return;
+  editor.tool = selectKind;
+  activate('[data-tool]', selectBtn);
+  markArrowKind();
+}
 const selectBtn = $<HTMLButtonElement>('#select-tool');
 const bracketBtn = $<HTMLButtonElement>('#bracket-tool');
 function markToolKinds(): void {
@@ -454,7 +491,7 @@ alignPop.hidden = true;
 alignPop.innerHTML = `
   <div class="ms-head"><b>Arrange</b><span class="ms-scope">selection, or everything</span><button type="button" class="ms-close" title="Close" aria-label="Close">×</button></div>
   <div class="row"><span>Scheme</span>
-    <button data-arrange title="Line up the structures, arrows and + signs of each row on one centre line, with even gaps (the selection, or everything). Selected atoms that are only part of a structure set its height: they go on the centre line.">⇹ Line up</button>
+    <button data-arrange title="Line up the structures, arrows and + signs of each row on one centre line with even gaps. Selected atoms of a structure set its height.">⇹ Line up</button>
   </div>
   <div class="row"><span>Align</span>
     <button data-align="left" title="Align left edges">${ALIGN_ICON('<path d="M1.5 1V13"/><rect x="3" y="3" width="10" height="3"/><rect x="3" y="8" width="6" height="3"/>')}</button>
@@ -470,6 +507,22 @@ alignPop.innerHTML = `
     <button data-distribute="x" title="Equal horizontal gaps (three or more objects)">${ALIGN_ICON('<rect x="1" y="4" width="3" height="6"/><rect x="6.5" y="4" width="3" height="6"/><rect x="12" y="4" width="3" height="6"/>')}</button>
     <button data-distribute="y" title="Equal vertical gaps (three or more objects)">${ALIGN_ICON('<rect x="5" y="0.5" width="6" height="3"/><rect x="5" y="5.5" width="6" height="3"/><rect x="5" y="10.5" width="6" height="3"/>')}</button>
   </div>
+  <div class="row"><span>Group</span>
+    <button data-group title="Group the selected objects: a click on one selects them all, and they move together (Ctrl+G)">Group</button>
+    <button data-ungroup title="Dissolve the groups of the selection (Ctrl+Shift+G)">Ungroup</button>
+  </div>
+  <div class="row group-list-row" hidden><span>Groups</span><div class="group-list"></div></div>
+  <div class="row"><span>Order</span>
+    <button data-restack="1" title="Bring the selection to the front, over everything else (Shift+Page up)">To front</button>
+    <button data-restack-step="1" title="One level forward (Page up)">Forward</button>
+    <button data-restack-step="-1" title="One level back (Page down)">Backward</button>
+    <button data-restack="-1" title="Send the selection to the back, under everything else (Shift+Page down)">To back</button>
+  </div>
+  <div class="row"><span>Scale</span>
+    <input type="number" id="scale-pc" min="10" max="1000" step="5" value="100" aria-label="Scale in per cent" title="New size in % of the current one" /><span class="unit">%</span>
+    <button data-scale title="Scale the selection (or everything) about its middle. Structures too: their bonds then differ from the journal style's bond length. The selection also has a corner handle to drag.">Apply</button>
+    <button data-scale-reset title="Back to the journal style's size: the selected structures (or all) get the style's bond length again; arrows and texts of the selection follow">Journal size</button>
+  </div>
   <div class="row"><span>Mirror</span>
     <button data-mirror="x" title="Mirror left ↔ right (selection or everything). True mirror image: stereocentres (R/S) and front/back of complexes are inverted.">${ALIGN_ICON('<path d="M8 0.5V13.5" stroke-dasharray="1.5 1.2"/><path d="M6 3L1.5 7L6 11Z"/><path d="M10 3L14.5 7L10 11Z" fill="none"/>')}</button>
     <button data-mirror="y" title="Mirror top ↔ bottom (selection or everything). True mirror image: stereocentres (R/S) and front/back of complexes are inverted.">${ALIGN_ICON('<path d="M1 7H15" stroke-dasharray="1.5 1.2"/><path d="M4 5.5L8 1L12 5.5Z"/><path d="M4 8.5L8 13L12 8.5Z" fill="none"/>')}</button>
@@ -478,13 +531,65 @@ $('.canvas-wrap').appendChild(alignPop);
 makeDraggable(alignPop, { window: true });
 const arrangeToggle = $<HTMLButtonElement>('#arrange-toggle');
 function showArrange(show: boolean): void {
+  if (!show) editor.previewGroup(null);
   alignPop.hidden = !show;
+  groupListKey = '';
+  refreshGroupList();
   arrangeToggle.classList.toggle('active', show);
   arrangeToggle.setAttribute('aria-pressed', String(show));
 }
 arrangeToggle.addEventListener('click', () => showArrange(alignPop.hidden === true));
 alignPop.querySelector('.ms-close')!.addEventListener('click', () => showArrange(false));
 alignPop.querySelector('[data-arrange]')!.addEventListener('click', () => editor.arrange());
+alignPop.querySelector('[data-scale-reset]')!.addEventListener('click', () => editor.resetScale());
+alignPop.querySelector('[data-group]')!.addEventListener('click', () => editor.group());
+/** One button per group of the drawing: a click selects that group. */
+let groupListKey = '';
+function refreshGroupList(): void {
+  if (alignPop.hidden) return;
+  const groups = editor.groupList();
+  const key = groups.map((g) => `${g.id}:${g.objects}`).join();
+  if (key === groupListKey) return;
+  groupListKey = key;
+  editor.previewGroup(null);
+  const row = alignPop.querySelector<HTMLElement>('.group-list-row')!;
+  row.hidden = !groups.length;
+  const box = row.querySelector('.group-list')!;
+  box.replaceChildren(
+    ...groups.map((g, i) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = `${i + 1}`;
+      b.title = `Select group ${i + 1} (${g.objects} object${g.objects === 1 ? '' : 's'})`;
+      b.addEventListener('click', () => {
+        useSelectTool();
+        editor.selectGroup(g.id);
+      });
+      // Pointer over the button: the group's objects are marked lightly in the drawing.
+      b.addEventListener('pointerenter', () => editor.previewGroup(g.id));
+      b.addEventListener('pointerleave', () => editor.previewGroup(null));
+      return b;
+    }),
+  );
+}
+alignPop.querySelector('[data-ungroup]')!.addEventListener('click', () => editor.ungroup());
+alignPop.querySelectorAll<HTMLButtonElement>('[data-restack]').forEach((b) => b.addEventListener('click', () => editor.restack(Number(b.dataset.restack) as 1 | -1)));
+alignPop.querySelectorAll<HTMLButtonElement>('[data-restack-step]').forEach((b) => b.addEventListener('click', () => editor.restackStep(Number(b.dataset.restackStep) as 1 | -1)));
+const scaleInput = alignPop.querySelector<HTMLInputElement>('#scale-pc')!;
+const applyScale = () => {
+  const pc = Number(scaleInput.value);
+  if (!Number.isFinite(pc) || pc < 10 || pc > 1000) {
+    statusEl.textContent = 'Scale: give a size between 10 and 1000 %.';
+    return;
+  }
+  editor.scale(pc / 100);
+  scaleInput.value = '100';
+};
+alignPop.querySelector('[data-scale]')!.addEventListener('click', applyScale);
+scaleInput.addEventListener('keydown', (e) => {
+  e.stopPropagation();
+  if (e.key === 'Enter') applyScale();
+});
 showArrange(false);
 // Choice of arrow kinds under the two arrow buttons (same look as the Align pop-up).
 const kindPop = document.createElement('div');
@@ -641,7 +746,7 @@ function setRingSize(btn: HTMLButtonElement, n: number): void {
   btn.dataset.n = String(n);
   const aro = btn.dataset.ring === 'aromatic';
   btn.innerHTML = `${ringIcon(n, aro)}<span>Ring</span>`;
-  btn.title = `Ring: ${ringName(n, aro)} (${n}). Click places it on an atom, a bond or free space; Shift+click places the ${aro ? 'saturated' : 'unsaturated'} ring instead. The pop-up switches saturated / unsaturated. Hover and type a number or turn the mouse wheel to change the size.`;
+  btn.title = `Ring: ${ringName(n, aro)} (${n}). Click places it; Shift+click places the ${aro ? 'saturated' : 'unsaturated'} ring. Hover and type a number or turn the wheel for another size.`;
   if (btn.classList.contains('active')) editor.template = { kind: 'ring', n, aromatic: btn.dataset.ring === 'aromatic' };
 }
 const RING_HOLD_MS = 380;
@@ -1171,6 +1276,36 @@ $('#cas-token-clear').addEventListener('click', () => {
   showCasSource();
 });
 
+const strictBox = $<HTMLInputElement>('#strict-offline');
+function showOnlineSearch(): void {
+  const box = $('#online-search');
+  box.querySelector('form')!.hidden = connectionsLocked;
+  $('#cas-source').textContent = '';
+  if (connectionsLocked) {
+    $('#cas-source').textContent = strictOffline
+      ? 'Strictly offline (Settings): the online search is switched off and the app connects to no server.'
+      : 'Online search is off until the page is reloaded (Strictly offline was on).';
+  } else {
+    $('#cas-source').innerHTML = 'On click, only the text typed here is sent to <span id="cas-primary"></span>. Your drawing never leaves this device.';
+    showCasSource();
+  }
+}
+strictBox.checked = strictOffline;
+strictBox.addEventListener('change', () => {
+  strictOffline = strictBox.checked;
+  try {
+    storage?.setItem(STRICT_OFFLINE_KEY, strictOffline ? '1' : '0');
+  } catch {
+    /* not remembered */
+  }
+  if (strictOffline) lockConnections();
+  showOnlineSearch();
+  statusEl.textContent = strictOffline
+    ? 'Strictly offline: the app now makes no connection to any server (online search off).'
+    : 'Online search allowed again after reloading the page.';
+});
+showOnlineSearch();
+
 const hitsEl = $('#search-hits');
 function clearHits(): void {
   hitsEl.innerHTML = '';
@@ -1195,7 +1330,7 @@ $('#cas-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   clearHits();
   const query = $<HTMLInputElement>('#cas-input').value;
-  if (!query.trim()) return;
+  if (!query.trim() || connectionsLocked) return;
   const token = casToken();
   statusEl.textContent = `Searching ${token ? 'CAS Common Chemistry' : 'PubChem'}…`;
   try {
@@ -1233,7 +1368,10 @@ const fileInput = $<HTMLInputElement>('#file-input');
 fileInput.addEventListener('change', async () => {
   const file = fileInput.files?.[0];
   fileInput.value = '';
-  if (file) await openFile(file);
+  if (file) {
+    await openFile(file);
+    markFileState();
+  }
 });
 
 /** Opens a drawing file (read in this browser only): .csz, CSZ-SVG/PNG, CDXML, CDX or Molfile. */
@@ -1299,18 +1437,50 @@ function updateUndoButtons(): void {
 }
 
 /** The drawing as a stand-alone SVG with the CSZ data embedded (opens again in CSZ). */
-function drawingSvg(): string {
-  const json = serializeCsz(editor.mol, { ...editor.settings });
+function drawingSvg(mol: Molecule = editor.mol): string {
+  const json = serializeCsz(mol, { ...editor.settings });
   // Letters as outlines in the built-in fonts: the file looks the same in every program.
   const svg = outlineText(renderSvgDocument(
-    editor.mol,
-    { style: editor.style, colors: editor.settings.colors, dativeArrows: editor.settings.dativeArrows, aromaticCircles: editor.settings.aromaticCircles, hapticStyle: editor.settings.hapticStyle, bondGradient: editor.settings.bondGradient, bondColoring: editor.settings.bondColoring, lonePairs: editor.settings.lonePairs },
+    mol,
+    { style: editor.style, colors: editor.settings.colors, dativeArrows: editor.settings.dativeArrows, aromaticCircles: editor.settings.aromaticCircles, hapticStyle: editor.settings.hapticStyle, bondGradient: editor.settings.bondGradient, endGradient: editor.settings.endGradient, bondColoring: editor.settings.bondColoring, lonePairs: editor.settings.lonePairs },
     cszMetadata(json),
     (editor.settings.exportScale ?? 100) / 100,
   ));
   const missing = missingGlyphs(svg);
   if (missing) statusEl.textContent = `Not in the built-in fonts, left out of the SVG: ${missing}`;
   return svg;
+}
+
+/**
+ * The SVG cut tight round what is drawn (copying: no white space round the drawing), with
+ * `margin` (pt) for line ends and stroke widths, which the geometric box leaves out.
+ */
+function tightSvg(svg: string, margin: number): string {
+  const host = document.createElement('div');
+  host.style.cssText = 'position:absolute;left:-10000px;top:0;visibility:hidden;pointer-events:none';
+  host.innerHTML = svg;
+  document.body.appendChild(host);
+  try {
+    const el = host.querySelector('svg');
+    if (!el) return svg;
+    const bb = el.getBBox();
+    const vb = el.viewBox.baseVal;
+    const k = vb.width > 0 ? parseFloat(el.getAttribute('width') ?? '') / vb.width : NaN;
+    if (!(bb.width > 0 || bb.height > 0) || !Number.isFinite(k) || k <= 0) return svg;
+    const m = margin / k;
+    const [x, y, w, h] = [bb.x - m, bb.y - m, bb.width + 2 * m, bb.height + 2 * m];
+    const f = (v: number) => String(Math.round(v * 100) / 100);
+    return svg.replace(/^<svg[^>]*>/, (tag) =>
+      tag
+        .replace(/ width="[^"]*"/, ` width="${f(w * k)}pt"`)
+        .replace(/ height="[^"]*"/, ` height="${f(h * k)}pt"`)
+        .replace(/ viewBox="[^"]*"/, ` viewBox="${f(x)} ${f(y)} ${f(w)} ${f(h)}"`),
+    );
+  } catch {
+    return svg;
+  } finally {
+    host.remove();
+  }
 }
 
 /**
@@ -1358,17 +1528,19 @@ async function groupStructures(mol: Molecule): Promise<Map<string, Molecule>> {
   return out;
 }
 
-/** The drawing as a PNG at `dpi` on white, with the drawing data and the resolution embedded. */
-async function exportPng(dpi: number): Promise<void> {
-  const svg = drawingSvg();
+/** Size of an SVG document made by drawingSvg, in points. */
+function svgSizePt(svg: string): { w: number; h: number } | null {
   const m = /width="([\d.]+)pt" height="([\d.]+)pt"/.exec(svg);
-  if (!m) return;
+  return m ? { w: Number(m[1]), h: Number(m[2]) } : null;
+}
+
+/** An SVG made by drawingSvg as a PNG at `dpi` on white, with `csz` and the resolution embedded. */
+async function svgToPng(svg: string, dpi: number, csz: string, transparent = false): Promise<Uint8Array> {
+  const size = svgSizePt(svg);
+  if (!size) throw new Error('the drawing has no size');
   const k = dpi / 72;
-  const [w, h] = [Math.max(1, Math.round(Number(m[1]) * k)), Math.max(1, Math.round(Number(m[2]) * k))];
-  if (w * h > 120e6) {
-    statusEl.textContent = 'The drawing is too large for a PNG at this resolution; use PDF or SVG.';
-    return;
-  }
+  const [w, h] = [Math.max(1, Math.round(size.w * k)), Math.max(1, Math.round(size.h * k))];
+  if (w * h > 120e6) throw new Error('the drawing is too large for a PNG at this resolution; use PDF or SVG');
   const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
   try {
     const img = new Image();
@@ -1378,32 +1550,26 @@ async function exportPng(dpi: number): Promise<void> {
     canvas.width = w;
     canvas.height = h;
     const g = canvas.getContext('2d')!;
-    g.fillStyle = '#fff';
-    g.fillRect(0, 0, w, h);
+    if (!transparent) {
+      g.fillStyle = '#fff';
+      g.fillRect(0, 0, w, h);
+    }
     g.drawImage(img, 0, 0, w, h);
     const blob = await new Promise<Blob | null>((res) => canvas.toBlob(res, 'image/png'));
     if (!blob) throw new Error('the browser could not make the picture');
-    const png = addPngData(new Uint8Array(await blob.arrayBuffer()), serializeCsz(editor.mol, { ...editor.settings }), dpi);
-    download('structure.png', png, 'image/png');
-  } catch (err) {
-    statusEl.textContent = `PNG export failed: ${(err as Error).message}`;
+    return addPngData(new Uint8Array(await blob.arrayBuffer()), csz, dpi);
   } finally {
     URL.revokeObjectURL(url);
   }
 }
 
-async function copyInchi(): Promise<void> {
-  const inchi = $('#p-inchi').textContent ?? '';
-  const key = $('#p-inchikey').textContent ?? '';
-  if (!inchi.startsWith('InChI=')) {
-    statusEl.textContent = 'No InChI for this drawing (see the note under Properties).';
-    return;
-  }
+/** The drawing as a PNG at `dpi` on white, with the drawing data and the resolution embedded. */
+async function exportPng(dpi: number): Promise<void> {
   try {
-    await navigator.clipboard.writeText(`${inchi}\n${key}`);
-    statusEl.textContent = 'InChI and InChIKey copied.';
-  } catch {
-    statusEl.textContent = 'Could not copy: select the InChI under Properties and copy it.';
+    const png = await svgToPng(drawingSvg(), dpi, serializeCsz(editor.mol, { ...editor.settings }));
+    download('structure.png', png, 'image/png');
+  } catch (err) {
+    statusEl.textContent = `PNG export failed: ${(err as Error).message}`;
   }
 }
 
@@ -1419,17 +1585,242 @@ async function exportCdx(): Promise<void> {
   download('structure.cdx', bytes, 'chemical/x-cdx');
 }
 
+// ---------------------------------------------------------------- system clipboard
+
+/**
+ * Copy (Ctrl+C, the Copy button): the selection, or everything, goes to the app's clipboard and
+ * to the system clipboard as a picture (SVG vector and PNG), so it can be
+ * pasted into Word, PowerPoint or ChemDraw, plus the drawing data in a format of its own for
+ * other CSZ windows. No text and no HTML: Word and PowerPoint prefer those over a picture, and
+ * show nothing for a picture embedded in HTML. SMILES and InChI have their own copy commands.
+ * Nothing leaves the device: the clipboard is local.
+ */
+const CSZ_TYPE = 'application/x-csz';
+/**
+ * The last picture copied from CSZ (its pixel size) with its drawing data, kept on this device:
+ * the browser drops the data in the PNG, and reading the clipboard's own CSZ format would ask
+ * for permission at every paste, so a pasted PNG of that size brings back the drawing.
+ */
+const LAST_COPY_KEY = 'csz.lastCopy.v1';
+const pngSize = (b: Uint8Array) => (b.length > 24 ? `${(b[16] << 24) | (b[17] << 16) | (b[18] << 8) | b[19]}x${(b[20] << 24) | (b[21] << 16) | (b[22] << 8) | b[23]}` : '');
+/** Also an SVG (vector) on the clipboard: Word and PowerPoint take it (Leon 2026-12-15, Edge; Firefox copies no SVG). */
+const COPY_SVG_KEY = 'csz.copySvg.v1';
+const copyVector = () => {
+  try {
+    return localStorage.getItem(COPY_SVG_KEY) !== '0';
+  } catch {
+    return true;
+  }
+};
+const CSZ_WEB_TYPE = `web ${CSZ_TYPE}`;
+
+/** Writes the selection (or everything) to the clipboards; `data` is the copy event's, if any. */
+function copyToSystem(cut: boolean, data?: DataTransfer | null): boolean {
+  const part = editor.copy();
+  if (!part) {
+    statusEl.textContent = 'Nothing to copy: the drawing is empty.';
+    return false;
+  }
+  const csz = serializeCsz(part, { ...editor.settings });
+  const svg = tightSvg(drawingSvg(part), editor.style.lineWidth);
+  // Right away (works everywhere): the drawing data for CSZ windows.
+  if (data) data.setData(CSZ_TYPE, csz);
+  // Then, where the browser allows it, the picture (replaces the above, so it carries the data too).
+  // SVG (vector, Office takes it) and PNG (transparent, for programs without SVG); the SVG can be
+  // switched off in the settings.
+  void (async () => {
+    const done = cut ? 'Cut' : 'Copied';
+    if (!navigator.clipboard?.write || typeof ClipboardItem === 'undefined') {
+      statusEl.textContent = `${done} for CSZ · this browser cannot put pictures on the clipboard: use File → Export (PNG, SVG)`;
+      return;
+    }
+    const supports = (t: string) => (typeof ClipboardItem.supports === 'function' ? ClipboardItem.supports(t) : t === 'image/png');
+    // 300 dpi (Leon 2026-12-15: 96 dpi is too blurred). A browser that drops the resolution
+    // from the PNG makes Office paste it about three times too large; the SVG has the true size.
+    const dpi = 300;
+    const png = svgToPng(svg, dpi, csz, true).then((b) => {
+      try {
+        localStorage.setItem(LAST_COPY_KEY, JSON.stringify({ size: pngSize(b), csz }));
+      } catch {
+        /* too large to keep: a paste in CSZ then gets the picture only */
+      }
+      return new Blob([b as BlobPart], { type: 'image/png' });
+    });
+    const attempts: Record<string, Promise<Blob>>[] = [];
+    const vector: Record<string, Promise<Blob>> = copyVector() && supports('image/svg+xml') ? { 'image/svg+xml': Promise.resolve(new Blob([svg], { type: 'image/svg+xml' })) } : {};
+    if (supports(CSZ_WEB_TYPE)) attempts.push({ 'image/png': png, ...vector, [CSZ_WEB_TYPE]: Promise.resolve(new Blob([csz], { type: CSZ_TYPE })) });
+    attempts.push({ 'image/png': png, ...vector });
+    if (Object.keys(vector).length) attempts.push({ 'image/png': png });
+    let error = '';
+    // Last try with the finished picture: some browsers (Firefox) take no promised content.
+    const ready = async () => ({ 'image/png': await png });
+    for (const make of [...attempts.map((a) => async () => a), ready]) {
+      try {
+        const items = await make();
+        await navigator.clipboard.write([new ClipboardItem(items as Record<string, Blob | Promise<Blob>>)]);
+        const noVector = copyVector() && !Object.keys(items).includes('image/svg+xml') ? ' · this browser copies no SVG (vector): use Edge or Chrome, or File → Export → SVG' : '';
+        statusEl.textContent = `${done}: picture (${Object.keys(items).includes('image/svg+xml') ? 'SVG + ' : ''}PNG, ${dpi} dpi) · paste into Word, PowerPoint, ChemDraw or another CSZ window${noVector}`;
+        return;
+      } catch (err) {
+        error = `${(err as Error).name}: ${(err as Error).message}`;
+      }
+    }
+    // The browser keeps the clipboard to itself (embedded page, no permission): only the CSZ
+    // data written by the copy event stays.
+    console.warn('CSZ copy: picture refused by the browser', error);
+    statusEl.textContent = `${done} for CSZ only · the browser refused the picture (${error}): use File → Export (PNG, SVG)`;
+  })();
+  if (cut) editor.cut();
+  return true;
+}
+
+/** SMILES (or InChI and InChIKey) of the selection, or of everything, as text on the clipboard. */
+async function copyIdentifier(kind: 'smiles' | 'inchi'): Promise<void> {
+  const part = editor.copyPart();
+  if (!part?.atoms.size) {
+    statusEl.textContent = 'Nothing to copy: no structure.';
+    return;
+  }
+  statusEl.textContent = 'Working out the identifier (RDKit, local)…';
+  const r = await analyse(part).catch(() => null);
+  const text = kind === 'smiles' ? r?.smiles ?? '' : r?.inchi ? `${r.inchi}\n${r.inchiKey ?? ''}`.trim() : '';
+  if (!text) {
+    statusEl.textContent = r?.warning ?? `No ${kind === 'smiles' ? 'SMILES' : 'InChI'} for this drawing (see the note under Properties).`;
+    return;
+  }
+  statusEl.textContent = (await copyText(text)) ? `${kind === 'smiles' ? 'SMILES' : 'InChI and InChIKey'} copied.` : 'Could not copy: the browser refused the clipboard.';
+}
+
+/** Inserts what the system clipboard holds; true when it was a structure. */
+async function pasteFrom(text: string, html: string, files: File[], csz = ''): Promise<boolean> {
+  const at = editor.pointerPosition ?? undefined;
+  const fromCsz = (json: string) => editor.pasteMolecule(parseCsz(json).molecule, at);
+  if (csz) return fromCsz(csz);
+  // Another CSZ window (or this one): the drawing data carried in the HTML.
+  const embedded = html ? cszFromHtml(html) : null;
+  if (embedded) return fromCsz(embedded);
+  for (const f of files) {
+    if (f.type === 'image/png') {
+      const bytes = new Uint8Array(await f.arrayBuffer());
+      const data = readPngData(bytes);
+      if (data) return fromCsz(data);
+      // The picture last copied from CSZ (the browser dropped the data in it).
+      try {
+        const last = JSON.parse(localStorage.getItem(LAST_COPY_KEY) ?? 'null') as { size: string; csz: string } | null;
+        if (last && last.size === pngSize(bytes)) return fromCsz(last.csz);
+      } catch {
+        /* nothing kept */
+      }
+    } else if (/\.(csz|cdxml|cdx|mol|sdf|svg)$/i.test(f.name)) {
+      await openFile(f);
+      return true;
+    }
+  }
+  const kind = pastedKind(text);
+  try {
+    if (kind === 'csz') return fromCsz(text);
+    if (kind === 'svg') {
+      const data = extractCszFromSvg(text);
+      if (data) return fromCsz(data);
+      statusEl.textContent = 'This SVG contains no CSZ data.';
+      return false;
+    }
+    if (kind === 'cdxml') return editor.pasteMolecule(parseCdxml(text, editor.style), at);
+    if (kind === 'molfile') {
+      statusEl.textContent = 'Reading the Molfile (RDKit, local)…';
+      const mol = await molblockToMolecule(text);
+      statusEl.textContent = mol ? '' : 'Could not read that Molfile.';
+      return !!mol && editor.pasteMolecule(mol, at);
+    }
+    if (kind === 'inchi') {
+      statusEl.textContent = 'InChI cannot be read locally; paste SMILES or a Molfile, or use the online search (File menu).';
+      return false;
+    }
+    if (kind === 'smiles') {
+      statusEl.textContent = 'Parsing SMILES (RDKit, local)…';
+      const mol = await smilesToMolecule(smilesWord(text)!);
+      if (!mol) {
+        statusEl.textContent = 'The clipboard text is not a structure (SMILES, Molfile, CDXML or CSZ).';
+        return false;
+      }
+      statusEl.textContent = '';
+      return editor.pasteMolecule(mol, at);
+    }
+  } catch (err) {
+    statusEl.textContent = `Could not paste: ${(err as Error).message}`;
+    return false;
+  }
+  // Nothing readable outside: the app's own clipboard, if it holds something.
+  if (editor.canPaste) return editor.paste(at);
+  statusEl.textContent = text.trim() ? 'The clipboard text is not a structure (SMILES, Molfile, CDXML or CSZ).' : 'The clipboard holds no structure.';
+  return false;
+}
+
+/** Paste button: reads the system clipboard where the browser allows it, else the app's own. */
+async function pasteFromButton(): Promise<void> {
+  try {
+    if (!navigator.clipboard?.read) throw new Error('no clipboard access');
+    const items = await navigator.clipboard.read();
+    let text = '';
+    let html = '';
+    let csz = '';
+    const files: File[] = [];
+    for (const it of items) {
+      if (it.types.includes(CSZ_WEB_TYPE)) csz = await (await it.getType(CSZ_WEB_TYPE)).text();
+      if (it.types.includes('text/html')) html = await (await it.getType('text/html')).text();
+      if (it.types.includes('text/plain')) text = await (await it.getType('text/plain')).text();
+      if (it.types.includes('image/png')) files.push(new File([await it.getType('image/png')], 'clipboard.png', { type: 'image/png' }));
+    }
+    await pasteFrom(text, html, files, csz);
+  } catch {
+    if (!editor.paste()) statusEl.textContent = 'This browser does not let the button read the clipboard: press Ctrl+V over the drawing.';
+  }
+}
+
+/** Typing in a field, or text marked on the page (help, properties): the browser's own copy and paste. */
+function nativeClipboard(e: Event): boolean {
+  const t = e.target as HTMLElement | null;
+  if (t?.closest?.('input, textarea, select, [contenteditable="true"], dialog')) return true;
+  const sel = window.getSelection();
+  return !!sel && !sel.isCollapsed && sel.toString().trim() !== '';
+}
+document.addEventListener('copy', (e) => {
+  if (nativeClipboard(e)) return;
+  e.preventDefault();
+  copyToSystem(false, e.clipboardData);
+});
+document.addEventListener('cut', (e) => {
+  if (nativeClipboard(e)) return;
+  e.preventDefault();
+  copyToSystem(true, e.clipboardData);
+});
+document.addEventListener('paste', (e) => {
+  const t = e.target as HTMLElement | null;
+  if (t?.closest?.('input, textarea, select, [contenteditable="true"], dialog')) return;
+  e.preventDefault();
+  const d = e.clipboardData;
+  void pasteFrom(d?.getData('text/plain') ?? '', d?.getData('text/html') ?? '', d ? [...d.files] : [], d?.getData(CSZ_TYPE) ?? '');
+});
+
 const commands: Record<string, () => void> = {
   undo: () => editor.undo(),
   redo: () => editor.redo(),
-  copy: () => editor.copy(),
-  cut: () => editor.cut(),
-  paste: () => editor.paste(),
+  // The buttons go through the same clipboard events as Ctrl+C / Ctrl+X (system clipboard too).
+  copy: () => {
+    if (!document.execCommand('copy')) void copyToSystem(false);
+  },
+  cut: () => {
+    if (!document.execCommand('cut')) void copyToSystem(true);
+  },
+  paste: () => void pasteFromButton(),
   clean: () => void editor.clean(),
   collapse: () => void editor.toggleLabel(),
   new: () => editor.setMolecule(new Molecule()),
   open: () => fileInput.click(),
-  save: () => download('structure.csz', editor.serialize(), 'application/octet-stream'),
+  save: () => {
+    download('structure.csz', editor.serialize(), 'application/octet-stream');
+    markFileState();
+  },
   'export-svg': () => download('structure.svg', drawingSvg(), 'image/svg+xml'),
   'export-cdxml': () => void exportCdxml(),
   'export-cdx': () => void exportCdx(),
@@ -1437,9 +1828,10 @@ const commands: Record<string, () => void> = {
   'export-eps': () => download('structure.eps', toEps(drawingSvg(), 'Chemical structure', `CSZ ${__APP_VERSION__}`), 'application/postscript'),
   'export-png': () => void exportPng(300),
   'export-png-600': () => void exportPng(600),
-  'copy-inchi': () => void copyInchi(),
+  'copy-inchi': () => void copyIdentifier('inchi'),
+  'copy-smiles': () => void copyIdentifier('smiles'),
   email: () => void emailDrawing(),
-  formula: () => editor.insertFormula(labelFields()),
+  formula: () => void editor.insertFormula(labelFields()),
   hrms: () => msPanel.toggle(),
   // Group abbreviations are written out in full (needs RDKit for their layout).
   'export-mol': async () =>
@@ -1509,8 +1901,100 @@ window.addEventListener('keydown', (e) => {
   showTab(open ? 'help' : 'hotkeys');
 });
 
-// Start with a small demo so the canvas is not empty.
-editor.setMolecule(ferrocene());
+// ---------------------------------------------------------------- start, backup and closing
+
+/**
+ * Start (Leon 2026-12-13): the very first start shows an example (ferrocene); later starts
+ * bring back the drawing from the last session (backed up in this browser), or an empty
+ * page with a short hint.
+ */
+const FIRST_START_KEY = 'csz.started.v1';
+const AUTOSAVE_KEY = 'csz.autosave.v1';
+/** The drawing as last saved to or opened from a file (or started with): no warning on close while unchanged. */
+let fileState = '';
+const drawingEmpty = () => !editor.mol.atoms.size && !editor.mol.texts.size && !editor.mol.arrows.size && !editor.mol.shapes.size;
+autosave = new Autosave(indexedDbStore(), () => (drawingEmpty() ? null : editor.serialize()));
+autosave.enabled = storage?.getItem(AUTOSAVE_KEY) !== '0';
+const backups = autosave;
+function markFileState(): void {
+  fileState = editor.serialize();
+}
+function showEmptyHint(): void {
+  const hint = document.getElementById('empty-hint');
+  if (hint) hint.hidden = !drawingEmpty();
+}
+async function startDrawing(): Promise<void> {
+  const backup = backups.enabled ? await backups.restore() : null;
+  if (backup) {
+    try {
+      const { molecule, settings } = parseCsz(backup.csz);
+      if (molecule.atoms.size || molecule.texts.size || molecule.arrows.size || molecule.shapes.size) {
+        if (settings) {
+          delete settings.colorScheme; // the scheme in use was restored from this browser's own list
+          editor.updateSettings(settings);
+          syncSettingsUi();
+        }
+        editor.setMolecule(molecule);
+        editor.resetHistory();
+        markFileState();
+        statusEl.textContent = `Your last drawing (${backupAge(backup.time)}) is back · File → New for an empty page`;
+        return;
+      }
+    } catch {
+      /* unreadable backup: start as usual */
+    }
+  }
+  let first = false;
+  try {
+    first = storage?.getItem(FIRST_START_KEY) !== '1';
+    storage?.setItem(FIRST_START_KEY, '1');
+  } catch {
+    first = true;
+  }
+  if (first) editor.setMolecule(ferrocene());
+  else editor.fit();
+  editor.resetHistory();
+  markFileState();
+}
+// Backup after every change (a moment later), and when the page is hidden or closed.
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') void backups.flush();
+});
+// Closing the tab with changes that are not in a file: the browser asks first.
+window.addEventListener('beforeunload', (e) => {
+  void backups.flush();
+  if (drawingEmpty() || editor.serialize() === fileState) return;
+  e.preventDefault();
+  e.returnValue = '';
+});
+const copySvgBox = $<HTMLInputElement>('#copy-svg');
+copySvgBox.checked = copyVector();
+copySvgBox.addEventListener('change', () => {
+  try {
+    localStorage.setItem(COPY_SVG_KEY, copySvgBox.checked ? '1' : '0');
+  } catch {
+    /* not remembered */
+  }
+});
+const autosaveBox = $<HTMLInputElement>('#autosave');
+autosaveBox.checked = backups.enabled;
+autosaveBox.disabled = !backups.available;
+autosaveBox.addEventListener('change', () => {
+  backups.enabled = autosaveBox.checked;
+  try {
+    storage?.setItem(AUTOSAVE_KEY, autosaveBox.checked ? '1' : '0');
+  } catch {
+    /* not remembered */
+  }
+  if (backups.enabled) backups.changed();
+  else void backups.clear();
+  statusEl.textContent = backups.enabled ? 'The drawing is backed up in this browser and comes back on the next start.' : 'No backup: the drawing is gone when this page is closed (unless saved).';
+});
+void startDrawing();
+// The chemistry core loads while the app is idle, so the first SMILES, Clean or paste needs no wait.
+const idle = (window as { requestIdleCallback?: (f: () => void, o?: { timeout: number }) => number }).requestIdleCallback;
+if (idle) idle(() => void loadRDKit(), { timeout: 4000 });
+else setTimeout(() => void loadRDKit(), 1500);
 
 // Zoom control (top bar, right): steps of about 25 %, click on the level for 100 %, Fit.
 const ZOOM_STEPS = [0.25, 0.33, 0.5, 0.67, 0.75, 1, 1.25, 1.5, 2, 2.5, 3, 4, 5, 6, 8];
@@ -1525,7 +2009,37 @@ $('#zoom-level').addEventListener('click', () => editor.setZoom(1));
 $('#zoom-fit').addEventListener('click', () => editor.fit());
 
 // Installed app: offline copy, "Install app" in the File menu, updates, files opened with CSZ.
-initPwa({ status: (t) => (statusEl.textContent = t), openFile: (f) => void openFile(f) }, $<HTMLButtonElement>('#install-app'));
+initPwa({ status: (t) => (statusEl.textContent = t), openFile: (f) => void openFile(f).then(markFileState) }, $<HTMLButtonElement>('#install-app'));
+
+// Apple devices: key names as on their keyboard (⌘Z instead of Ctrl+Z) in every text and
+// tooltip, also in menus and status messages written later.
+if (isApple(`${navigator.platform} ${navigator.userAgent}`)) {
+  const fixNode = (n: Node) => {
+    if (n.nodeType === Node.TEXT_NODE) {
+      const t = n.textContent ?? '';
+      if (t.includes('Ctrl')) n.textContent = appleKeys(t);
+      return;
+    }
+    if (!(n instanceof Element)) return;
+    for (const el of [n, ...n.querySelectorAll('[title], [aria-label], [placeholder]')]) {
+      for (const attr of ['title', 'aria-label', 'placeholder']) {
+        const v = el.getAttribute(attr);
+        if (v?.includes('Ctrl')) el.setAttribute(attr, appleKeys(v));
+      }
+    }
+    // Text, also <kbd>Ctrl</kbd>+<kbd>Z</kbd> (becomes <kbd>⌘</kbd>+<kbd>Z</kbd>).
+    const walker = document.createTreeWalker(n, NodeFilter.SHOW_TEXT);
+    for (let t = walker.nextNode(); t; t = walker.nextNode()) if (t.textContent?.includes('Ctrl')) t.textContent = appleKeys(t.textContent);
+  };
+  fixNode(document.body);
+  new MutationObserver((records) => {
+    for (const r of records) {
+      if (r.type === 'characterData') fixNode(r.target);
+      else if (r.type === 'attributes') fixNode(r.target);
+      else r.addedNodes.forEach(fixNode);
+    }
+  }).observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['title', 'aria-label', 'placeholder'] });
+}
 
 // Show the build version so beta testers can quote it in feedback.
 const versionTag = document.getElementById('app-version');

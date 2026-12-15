@@ -1582,7 +1582,7 @@ async function exportCdx(): Promise<void> {
 
 /**
  * Copy (Ctrl+C, the Copy button): the selection, or everything, goes to the app's clipboard and
- * to the system clipboard as a picture (PNG), so it can be
+ * to the system clipboard as a picture (SVG vector and PNG), so it can be
  * pasted into Word, PowerPoint or ChemDraw, plus the drawing data in a format of its own for
  * other CSZ windows. No text and no HTML: Word and PowerPoint prefer those over a picture, and
  * show nothing for a picture embedded in HTML. SMILES and InChI have their own copy commands.
@@ -1601,13 +1601,13 @@ const pngSize = (b: Uint8Array) => (b.length > 24 ? `${(b[16] << 24) | (b[17] <<
  * at true size the picture is made at 96 dpi; otherwise at 300 dpi (sharp, about 3× too large).
  */
 const COPY_SIZE_KEY = 'csz.copyTrueSize.v1';
-/** Also an SVG (vector) on the clipboard: whether Office takes it from the browser is being tested. */
+/** Also an SVG (vector) on the clipboard: Word and PowerPoint take it (Leon 2026-12-15, Edge and Firefox). */
 const COPY_SVG_KEY = 'csz.copySvg.v1';
 const copyVector = () => {
   try {
-    return localStorage.getItem(COPY_SVG_KEY) === '1';
+    return localStorage.getItem(COPY_SVG_KEY) !== '0';
   } catch {
-    return false;
+    return true;
   }
 };
 const copyTrueSize = () => {
@@ -1631,8 +1631,8 @@ function copyToSystem(cut: boolean, data?: DataTransfer | null): boolean {
   // Right away (works everywhere): the drawing data for CSZ windows.
   if (data) data.setData(CSZ_TYPE, csz);
   // Then, where the browser allows it, the picture (replaces the above, so it carries the data too).
-  // PNG only, no SVG: Office takes an SVG from the browser first and then pastes nothing (its
-  // own SVG clipboard format differs). Vector: File → Export (SVG, PDF).
+  // SVG (vector, Office takes it) and PNG (transparent, for programs without SVG); the SVG can be
+  // switched off in the settings.
   void (async () => {
     const done = cut ? 'Cut' : 'Copied';
     if (!navigator.clipboard?.write || typeof ClipboardItem === 'undefined') {

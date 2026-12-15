@@ -128,7 +128,7 @@ export const HOTKEYS: HotkeyGroup[] = [
       { keys: ['Alt', 'Drag'], action: 'Pan (also middle mouse button, or two fingers on touch screens)' },
       { keys: ['Pinch'], action: 'Zoom with two fingers' },
       { keys: ['Shift', 'C'], action: 'Clean structure (selection, or everything)' },
-      { keys: ['Ctrl', 'C'], action: 'Copy the selection (or everything), also for other programs as a picture (PNG); SMILES and InChI: File → Export' },
+      { keys: ['Ctrl', 'C'], action: 'Copy the selection (or everything), also for other programs as a picture (SVG vector and PNG); SMILES and InChI: File → Export' },
       { keys: ['Ctrl', 'X'], action: 'Cut the selection' },
       { keys: ['Ctrl', 'V'], action: 'Paste at the mouse pointer: from CSZ, or SMILES, Molfile, CDXML text from other programs' },
       { keys: ['Ctrl', 'Z'], action: 'Undo' },

@@ -5,7 +5,8 @@ import { parseCsz, serializeCsz } from '../io/csz';
 import { formula, formulaMarkup, implicitHydrogens, newAtomHCount, valenceMessage, valenceProblems } from '../model/chemistry';
 import { setCustomElementColors } from '../model/elements';
 import { Molecule, copyArrow, ringFillHandle, bracketDistance, dist, distToSegment, type ArrowKind, type CurvedArrow, type ShapeKind, type Atom, type BracketKind, type Point, type TextBox } from '../model/molecule';
-import { PART_ANGLE, labelPartPositions, type LabelPart, bounds, partialPosition, renderBody, textBoxExtent } from '../render/render';
+import { PART_ANGLE, labelPartPositions, type LabelPart, bounds, partialPosition, renderBodyParts, RenderCache, textBoxExtent } from '../render/render';
+import { KeyedLayer } from './keyed-layer';
 import { normalizeStyle, styleById, type DrawingStyle } from '../render/style';
 import { arrowPartAt, arrowPointAt } from '../render/arrows';
 import { renumber } from './numbers';
@@ -167,6 +168,10 @@ export class Editor {
   private analysisTimer: number | undefined;
   private analysisSeq = 0;
   private bodyLayer: SVGGElement;
+  /** The drawing in bodyLayer, updated piece by piece. */
+  private body: KeyedLayer;
+  /** What each structure drew last time (reused while it does not change). */
+  private renderCache = new RenderCache();
   overlayLayer: SVGGElement;
   underLayer: SVGGElement;
 
@@ -177,6 +182,7 @@ export class Editor {
   ) {
     this.underLayer = this.layer();
     this.bodyLayer = this.layer();
+    this.body = new KeyedLayer(this.bodyLayer);
     this.overlayLayer = this.layer();
     this.badge = document.createElement('div');
     this.badge.className = 'stroke-badge';
@@ -217,7 +223,7 @@ export class Editor {
     // The context menu can be moved by its grip; each new menu opens at the pointer again.
     makeDraggable(menu, { resetOnShow: true });
     window.addEventListener('keydown', (e) => this.onKey(e));
-    window.addEventListener('resize', () => this.render());
+    window.addEventListener('resize', () => this.renderView());
     document.addEventListener('pointerdown', (e) => {
       if (!this.menu.hidden && !this.menu.contains(e.target as Node)) this.closeMenu();
     });
@@ -636,7 +642,43 @@ export class Editor {
 
   // ---------------------------------------------------------------- rendering
 
+  /** Draws the drawing again: the structures that changed (see RenderCache), then the marks over it. */
   render(): void {
+    this.setView();
+    this.body.update(
+      renderBodyParts(
+        this.mol,
+        {
+          style: this.style,
+          colors: this.settings.colors,
+          dativeArrows: this.settings.dativeArrows,
+          aromaticCircles: this.settings.aromaticCircles,
+          lonePairs: this.settings.lonePairs,
+          hapticStyle: this.settings.hapticStyle,
+          bondGradient: this.settings.bondGradient,
+          endGradient: this.settings.endGradient,
+          bondColoring: this.settings.bondColoring,
+          atomCip: this.settings.showCip ? this.atomCip : undefined,
+          bondCip: this.settings.showCip ? this.bondCip : undefined,
+          editor: true,
+        },
+        this.renderCache,
+      ),
+    );
+    this.renderOverlay();
+  }
+
+  /**
+   * After the view alone changed (panning, zooming): the visible area and the marks over the
+   * drawing, which stays as it is.
+   */
+  renderView(): void {
+    this.setView();
+    this.renderOverlay();
+  }
+
+  /** What render() and renderView() both do first: the visible area (viewBox) for the view. */
+  private setView(): void {
     setDrawingGeometry(this.style.chainAngle, this.style.snapAngle);
     const rect = this.svg.getBoundingClientRect();
     const bl = this.style.bondLength;
@@ -655,21 +697,6 @@ export class Editor {
     setSnapScale(this.fine());
     this.cb.onZoom?.(this.zoom);
     this.svg.setAttribute('viewBox', `${ox * bl} ${oy * bl} ${((rect.width || 800) / s) * bl} ${((rect.height || 600) / s) * bl}`);
-    this.bodyLayer.innerHTML = renderBody(this.mol, {
-      style: this.style,
-      colors: this.settings.colors,
-      dativeArrows: this.settings.dativeArrows,
-      aromaticCircles: this.settings.aromaticCircles,
-      lonePairs: this.settings.lonePairs,
-      hapticStyle: this.settings.hapticStyle,
-      bondGradient: this.settings.bondGradient,
-      endGradient: this.settings.endGradient,
-      bondColoring: this.settings.bondColoring,
-      atomCip: this.settings.showCip ? this.atomCip : undefined,
-      bondCip: this.settings.showCip ? this.bondCip : undefined,
-      editor: true,
-    });
-    this.renderOverlay();
   }
 
   /** Boxes of the group whose Arrange button is under the pointer (model units). */

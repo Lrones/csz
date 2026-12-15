@@ -606,7 +606,7 @@ export function onPointerMove(this: Editor, e: PointerEvent): void {
     this.view.ox -= (e.clientX - g.last.x) / this.view.s;
     this.view.oy -= (e.clientY - g.last.y) / this.view.s;
     g.last = { x: e.clientX, y: e.clientY };
-    this.render();
+    this.renderView();
   } else if (g.mode === 'select') {
     g.points.push(p);
     this.renderOverlay();

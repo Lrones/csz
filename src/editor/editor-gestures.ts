@@ -45,7 +45,7 @@ export function updatePinch(this: Editor): void {
   const s = Math.max(8, Math.min(200, (g.s0 * Math.hypot(a.x - b.x, a.y - b.y)) / g.dist0));
   const r = this.svg.getBoundingClientRect();
   this.view = { s, ox: g.anchor.x - (mid.x - r.left) / s, oy: g.anchor.y - (mid.y - r.top) / s };
-  this.render();
+  this.renderView();
 }
 
 export function screenToModel(this: Editor, q: { x: number; y: number }): Point {

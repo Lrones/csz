@@ -1,6 +1,7 @@
 import { drawnMolecule } from '../model/charge-form';
 import { isOverValent } from '../model/chemistry';
-import type { Arrow, Atom, Bond, BondColoring, CurvedArrow, Molecule, Shape, TextBox } from '../model/molecule';
+import type { Arrow, Atom, Bond, BondColoring, CurvedArrow, Haptic, Molecule, Shape, TextBox } from '../model/molecule';
+import { customElementColors } from '../model/elements';
 import { stackedLayers } from '../model/stacking';
 import { arrowExtent, arrowSvg } from './arrows';
 import { curveExtent, curveSvg } from './curves';
@@ -8,12 +9,12 @@ import { shapeExtent, shapeSvg } from './shapes';
 import { HAS_DRAWN_SIGN, outlineText } from './outline';
 import type { DrawingStyle } from './style';
 import { type LabelBox, hasLabel, labelBox, chargeAtBracket, chargeSpot, capHalf } from './labels';
-import { setCur, fmt, hapticMode, type Ctx } from './state';
+import { setCur, fmt, hapticMode, labelColorDefault, type Ctx, type Extent } from './state';
 import { placedGroupUnits, groupLabel } from './group-labels';
 import { doubleBondSide, drawMitreJoins, drawBond, drawHaptic } from './bonds';
 import { aromaticRings, ringCircleOverride, ringEllipse, drawRingCircle } from './rings';
 import { crossingGaps } from './crossings';
-import { drawValenceWarning, drawLabel, drawElectrons, drawAnnotations } from './atoms';
+import { drawValenceWarning, drawLabel, drawElectrons, drawAnnotations, isCurveSource } from './atoms';
 import { bondHighlightSvg, highlightSvg, textBoxExtent, textBoxSvg, drawBracket, bracketChargeAtoms, bracketSup, chargeSeparated } from './objects';
 
 // The renderer is split into modules; this one keeps the public API in one place.
@@ -73,15 +74,46 @@ let gapCounter = 0;
 
 /** Renders the molecule body (no <svg> wrapper) in pt coordinates: model (x, y) -> (x, y) * bondLength. */
 export function renderBody(mol: Molecule, o: RenderOptions): string {
-  return mol.indexed(() => renderIndexed(mol, o));
+  return renderBodyParts(mol, o).join('\n');
 }
 
-function renderIndexed(mol: Molecule, o: RenderOptions): string {
+/**
+ * What the structures of a drawing drew, kept between renders (the editor) so that only what
+ * changed is drawn again. Each structure (atoms joined by bonds or η bonds) is stored under a key
+ * made of everything its drawing depends on; ids of gradients and masks stay unique across renders.
+ */
+export class RenderCache {
+  parts = new Map<string, Parts>();
+  ringKey = '';
+  rings: number[][] = [];
+  grad = 0;
+}
+
+/** What one structure drew, per element (atom, bond, η bond, aromatic ring). */
+interface Parts {
+  ext: Map<number, Extent & { head: Extent }>;
+  labels: Map<number, string[]>;
+  haptics: Map<number, string[]>;
+  bonds: Map<number, string[]>;
+  mitres: Map<number, string[]>;
+  circles: Map<string, string[]>;
+  electrons: Map<number, string[]>;
+}
+
+/**
+ * The molecule body as a list of SVG pieces in drawing order (joined by newlines, the same as
+ * renderBody). With a cache, structures that did not change reuse what they drew last time.
+ */
+export function renderBodyParts(mol: Molecule, o: RenderOptions, cache?: RenderCache): string[] {
+  return mol.indexed(() => renderIndexed(mol, o, cache));
+}
+
+function renderIndexed(mol: Molecule, o: RenderOptions, cache?: RenderCache): string[] {
   setCur(o.style);
   // Groups switched to their other form (N⊕–O⊖ as N=O...) are drawn from a converted copy;
   // valence is still judged on the real structure.
   const drawn = drawnMolecule(mol);
-  if (drawn) return renderBody(drawn, { ...o, valenceOf: o.valenceOf ?? mol });
+  if (drawn) return renderBodyParts(drawn, { ...o, valenceOf: o.valenceOf ?? mol }, cache);
   if (hapticMode(o) === 'ionic') {
     const ionic = chargeSeparated(mol);
     if (ionic) {
@@ -90,14 +122,20 @@ function renderIndexed(mol: Molecule, o: RenderOptions): string {
       const minus = ionic.centres.map(
         (c) => `<text x="${fmt(c.x * k)}" y="${fmt(c.y * k + capHalf(fs))}" font-size="${fmt(fs)}" font-family="${o.style.fontFamily}" text-anchor="middle" fill="#000">−</text>`,
       );
-      return [renderBody(ionic.mol, { ...o, hapticStyle: 'dashed' }), ...minus].join('\n');
+      return [...renderBodyParts(ionic.mol, { ...o, hapticStyle: 'dashed' }, cache), ...minus];
     }
   }
   const k = o.style.bondLength;
   const boxes = new Map<number, LabelBox | null>();
   for (const a of mol.atoms.values()) boxes.set(a.id, labelBox(mol, a, o.style));
-  const rings = mol.rings();
-  const ctx: Ctx = { mol, o, pos: (a) => ({ x: a.x * k, y: a.y * k }), boxes, out: [], rings, aroBonds: new Set() };
+  let rings: number[][];
+  if (cache) {
+    // Rings depend on the bonds only: kept while no bond is added, removed or reconnected.
+    const ringKey = [...mol.bonds.values()].map((b) => `${b.id}:${b.a}-${b.b}`).join(',');
+    if (ringKey !== cache.ringKey) [cache.ringKey, cache.rings] = [ringKey, mol.rings()];
+    rings = cache.rings.map((r) => [...r]);
+  } else rings = mol.rings();
+  const ctx: Ctx = { mol, o, pos: (a) => ({ x: a.x * k, y: a.y * k }), boxes, out: [], rings, aroBonds: new Set(), grad: cache?.grad };
   // A ring too distorted for an ellipse keeps its drawn (Kekulé) double bonds instead.
   // A ring can override the global option from its context menu.
   const aro = aromaticRings(mol, rings).filter(
@@ -108,16 +146,93 @@ function renderIndexed(mol: Molecule, o: RenderOptions): string {
   // Complex ions: ionic charges inside square brackets are written once, at the bracket.
   ctx.chargeOutside = new Set();
   for (const br of mol.brackets.values()) for (const id of bracketChargeAtoms(mol, br)) ctx.chargeOutside.add(id);
-  // Labels are laid out first so that highlights (drawn first, under everything) know their size.
+  const gaps = crossingGaps(ctx);
+  // Signs the fonts lack (⊕ ⊖, arrows) are drawn as outlines, the same as in an exported SVG.
+  const outlined = (x: string) => (x.includes('<text') ? outlineText(x, HAS_DRAWN_SIGN) : x);
+  // Area of the masks that cut crossing bonds: all atoms with a margin (worked out once).
+  let maskBox: { x0: number; y0: number; w: number; h: number } | undefined;
+
+  /** Draws the atoms, bonds, η bonds and aromatic rings of one structure, element by element. */
+  const drawPart = (atoms: Atom[], bonds: Bond[], haptics: Haptic[], circles: number[][]): Parts => {
+    const parts: Parts = { ext: new Map(), labels: new Map(), haptics: new Map(), bonds: new Map(), mitres: new Map(), circles: new Map(), electrons: new Map() };
+    const take = <K>(map: Map<K, string[]>, key: K, draw: () => void) => {
+      const start = ctx.out.length;
+      draw();
+      if (ctx.out.length > start) map.set(key, ctx.out.splice(start).map(outlined));
+    };
+    // Labels are laid out first so that highlights (drawn first, under everything) know their size.
+    ctx.ext = parts.ext;
+    for (const a of atoms) if (boxes.get(a.id)) take(parts.labels, a.id, () => drawLabel(ctx, a));
+    for (const h of haptics) take(parts.haptics, h.id, () => drawHaptic(ctx, h));
+    for (const b of bonds) {
+      take(parts.bonds, b.id, () => {
+        const cut = gaps.get(b.id);
+        const start = ctx.out.length;
+        drawBond(ctx, ctx.aroBonds.has(b.id) ? { ...b, order: 1, position: undefined } : b);
+        if (!cut) return;
+        // The lower of two crossing bonds is drawn through a mask with a gap along the upper one.
+        const id = `csz-gap-${++gapCounter}`;
+        maskBox ??= atomBox(mol, k);
+        const { x0, y0, w, h } = maskBox;
+        const holes = cut.map((c) => `<line x1="${fmt(c.p.x)}" y1="${fmt(c.p.y)}" x2="${fmt(c.q.x)}" y2="${fmt(c.q.y)}" stroke="#000" stroke-width="${fmt(c.width)}" stroke-linecap="butt"/>`);
+        const body = ctx.out.splice(start);
+        ctx.out.push(
+          `<mask id="${id}" maskUnits="userSpaceOnUse" x="${fmt(x0)}" y="${fmt(y0)}" width="${fmt(w)}" height="${fmt(h)}"><rect x="${fmt(x0)}" y="${fmt(y0)}" width="${fmt(w)}" height="${fmt(h)}" fill="#fff"/>${holes.join('')}</mask>`,
+          `<g mask="url(#${id})">${body.join('')}</g>`,
+        );
+      });
+    }
+    if ((o.style.lineCap ?? 'round') === 'butt') for (const a of atoms) take(parts.mitres, a.id, () => drawMitreJoins(ctx, [a]));
+    for (const ring of circles) take(parts.circles, ring.join(','), () => drawRingCircle(ctx, ring));
+    for (const a of atoms) take(parts.electrons, a.id, () => drawElectrons(ctx, a));
+    return parts;
+  };
+
+  // The parts of each atom's structure: without a cache the whole drawing is one part.
+  const partOf = new Map<number, Parts>();
+  if (!cache) {
+    const all = drawPart([...mol.atoms.values()], [...mol.bonds.values()], [...mol.haptics.values()], aro);
+    for (const id of mol.atoms.keys()) partOf.set(id, all);
+  } else {
+    const used = new Map<string, Parts>();
+    const global = JSON.stringify([o, labelColorDefault(), customElementColors(), [...mol.brackets.values()]], (key, v) => (v instanceof Map || key === 'valenceOf' ? undefined : v));
+    for (const comp of structures(mol, aro)) {
+      const cut = comp.bonds.filter((b) => gaps.has(b.id)).map((b) => [b.id, gaps.get(b.id)]);
+      if (cut.length) maskBox ??= atomBox(mol, k);
+      const key = JSON.stringify([
+        global,
+        comp.atoms,
+        comp.bonds,
+        comp.haptics,
+        comp.circles,
+        cut,
+        cut.length ? maskBox : null,
+        comp.bonds.filter((b) => ctx.aroBonds.has(b.id)).map((b) => b.id),
+        comp.atoms.filter((a) => ctx.chargeOutside!.has(a.id) || isCurveSource(mol, a.id)).map((a) => [a.id, ctx.chargeOutside!.has(a.id), isCurveSource(mol, a.id)]),
+      ]);
+      const parts = used.get(key) ?? cache.parts.get(key) ?? drawPart(comp.atoms, comp.bonds, comp.haptics, comp.circles);
+      used.set(key, parts);
+      for (const a of comp.atoms) partOf.set(a.id, parts);
+    }
+    cache.parts = used;
+    cache.grad = ctx.grad ?? 0;
+  }
+  const get = <K>(atom: number, pick: (p: Parts) => Map<K, string[]>, key: K): string[] => pick(partOf.get(atom)!).get(key) ?? [];
   ctx.ext = new Map();
-  for (const a of mol.atoms.values()) if (boxes.get(a.id)) drawLabel(ctx, a);
-  const labels = ctx.out.splice(0);
+  for (const a of mol.atoms.values()) {
+    const e = partOf.get(a.id)!.ext.get(a.id);
+    if (e) ctx.ext.set(a.id, e);
+  }
+  const out: string[] = [];
+  const push = (xs: string[]) => {
+    for (const x of xs) out.push(x);
+  };
   // Shapes of the figure (frames, highlights, lines) under everything else, and whatever was
   // sent to the back; texts, arrows and curved arrows (and shapes brought to the front) on top.
   const layers = stackedLayers(mol, (kind, x) =>
     kind === 'shape' ? shapeSvg(x as Shape, o.style) : kind === 'text' ? textBoxSvg(x as TextBox, o.style) : kind === 'arrow' ? arrowSvg(x as Arrow, o.style) : curveSvg(mol, x as CurvedArrow, o.style),
   );
-  ctx.out.push(...layers.under);
+  push(layers.under.map(outlined));
   // Ring fills at the very bottom, under highlights and bonds. A fill whose ring was broken
   // (a bond removed) is not drawn.
   for (const f of mol.ringFills.values()) {
@@ -129,42 +244,24 @@ function renderIndexed(mol: Molecule, o: RenderOptions): string {
     const cx = raw.reduce((t, q) => t + q.x, 0) / raw.length;
     const cy = raw.reduce((t, q) => t + q.y, 0) / raw.length;
     const pts = raw.map((q) => ({ x: cx + (q.x - cx) * sc, y: cy + (q.y - cy) * sc }));
-    ctx.out.push(`<path class="ring-fill" d="M${pts.map((q) => `${fmt(q.x)} ${fmt(q.y)}`).join(' L')} Z" fill="${f.color}" stroke="none"/>`);
+    out.push(`<path class="ring-fill" d="M${pts.map((q) => `${fmt(q.x)} ${fmt(q.y)}`).join(' L')} Z" fill="${f.color}" stroke="none"/>`);
   }
   // Bond highlights first, under the atom highlights: broad bands with round ends, so the
   // highlights of neighbouring bonds join into one stroke.
   for (const b of mol.bonds.values()) {
-    if (b.highlight) ctx.out.push(bondHighlightSvg(ctx.pos(mol.atom(b.a)), ctx.pos(mol.atom(b.b)), b.highlight, o.style.bondHighlight));
+    if (b.highlight) out.push(bondHighlightSvg(ctx.pos(mol.atom(b.a)), ctx.pos(mol.atom(b.b)), b.highlight, o.style.bondHighlight));
   }
   for (const a of mol.atoms.values()) {
     const e = a.highlight && ctx.ext.get(a.id);
-    if (e) ctx.out.push(highlightSvg(a.highlightPart === 'head' ? e.head : e, a.highlight!, o.style.fontSize, o.style.atomHighlight));
+    if (e) out.push(highlightSvg(a.highlightPart === 'head' ? e.head : e, a.highlight!, o.style.fontSize, o.style.atomHighlight));
   }
-  for (const h of mol.haptics.values()) drawHaptic(ctx, h);
-  const gaps = crossingGaps(ctx);
-  // Area of the masks that cut crossing bonds: all atoms with a margin (worked out once).
-  let maskBox: { x0: number; y0: number; w: number; h: number } | undefined;
-  for (const b of mol.bonds.values()) {
-    const cut = gaps.get(b.id);
-    const start = ctx.out.length;
-    drawBond(ctx, ctx.aroBonds.has(b.id) ? { ...b, order: 1, position: undefined } : b);
-    if (cut) {
-      // The lower of two crossing bonds is drawn through a mask with a gap along the upper one.
-      const id = `csz-gap-${++gapCounter}`;
-      maskBox ??= atomBox(mol, k);
-      const { x0, y0, w, h } = maskBox;
-      const holes = cut.map((c) => `<line x1="${fmt(c.p.x)}" y1="${fmt(c.p.y)}" x2="${fmt(c.q.x)}" y2="${fmt(c.q.y)}" stroke="#000" stroke-width="${fmt(c.width)}" stroke-linecap="butt"/>`);
-      const body = ctx.out.splice(start);
-      ctx.out.push(
-        `<mask id="${id}" maskUnits="userSpaceOnUse" x="${fmt(x0)}" y="${fmt(y0)}" width="${fmt(w)}" height="${fmt(h)}"><rect x="${fmt(x0)}" y="${fmt(y0)}" width="${fmt(w)}" height="${fmt(h)}" fill="#fff"/>${holes.join('')}</mask>`,
-        `<g mask="url(#${id})">${body.join('')}</g>`,
-      );
-    }
-  }
-  if ((o.style.lineCap ?? 'round') === 'butt') drawMitreJoins(ctx);
-  for (const ring of aro) drawRingCircle(ctx, ring);
-  ctx.out.push(...labels);
-  for (const a of mol.atoms.values()) drawElectrons(ctx, a);
+  for (const h of mol.haptics.values()) push(get(h.metal, (p) => p.haptics, h.id));
+  for (const b of mol.bonds.values()) push(get(b.a, (p) => p.bonds, b.id));
+  if ((o.style.lineCap ?? 'round') === 'butt') for (const a of mol.atoms.values()) push(get(a.id, (p) => p.mitres, a.id));
+  for (const ring of aro) push(get(ring[0], (p) => p.circles, ring.join(',')));
+  for (const a of mol.atoms.values()) push(get(a.id, (p) => p.labels, a.id));
+  for (const a of mol.atoms.values()) push(get(a.id, (p) => p.electrons, a.id));
+  ctx.out = [];
   if (o.editor) {
     const vm = o.valenceOf ?? mol;
     for (const a of mol.atoms.values()) {
@@ -175,8 +272,46 @@ function renderIndexed(mol: Molecule, o: RenderOptions): string {
   drawAnnotations(ctx);
   for (const br of mol.brackets.values()) drawBracket(ctx, br);
   ctx.out.push(...layers.over);
-  // Signs the fonts lack (⊕ ⊖, arrows) are drawn as outlines, the same as in an exported SVG.
-  return outlineText(ctx.out.join('\n'), HAS_DRAWN_SIGN);
+  push(ctx.out.map(outlined));
+  return out;
+}
+
+/**
+ * The structures of a drawing (atoms joined by bonds or η bonds), in the order of their first
+ * atom, each with its bonds, η bonds and aromatic rings (in the drawing's order).
+ */
+function structures(mol: Molecule, aro: number[][]): { atoms: Atom[]; bonds: Bond[]; haptics: Haptic[]; circles: number[][] }[] {
+  const root = new Map<number, number>();
+  const find = (x: number): number => {
+    let r = x;
+    while (root.get(r) !== r) r = root.get(r)!;
+    for (let y = x; root.get(y) !== r; ) {
+      const next = root.get(y)!;
+      root.set(y, r);
+      y = next;
+    }
+    return r;
+  };
+  const join = (a: number, b: number) => {
+    if (!root.has(a) || !root.has(b)) return;
+    const [ra, rb] = [find(a), find(b)];
+    if (ra !== rb) root.set(rb, ra);
+  };
+  for (const id of mol.atoms.keys()) root.set(id, id);
+  for (const b of mol.bonds.values()) join(b.a, b.b);
+  for (const h of mol.haptics.values()) for (const x of h.atoms) join(h.metal, x);
+  const comps = new Map<number, { atoms: Atom[]; bonds: Bond[]; haptics: Haptic[]; circles: number[][] }>();
+  const of = (id: number) => {
+    const r = find(id);
+    let c = comps.get(r);
+    if (!c) comps.set(r, (c = { atoms: [], bonds: [], haptics: [], circles: [] }));
+    return c;
+  };
+  for (const a of mol.atoms.values()) of(a.id).atoms.push(a);
+  for (const b of mol.bonds.values()) if (root.has(b.a)) of(b.a).bonds.push(b);
+  for (const h of mol.haptics.values()) if (root.has(h.metal)) of(h.metal).haptics.push(h);
+  for (const r of aro) of(r[0]).circles.push(r);
+  return [...comps.values()];
 }
 
 /** All atoms (pt) with a margin of two bond lengths: the area of a crossing mask. */

@@ -44,7 +44,7 @@ export function onWheel(this: Editor, e: WheelEvent): void {
   const s = Math.max(8, Math.min(400, this.view.s * factor));
   const r = this.svg.getBoundingClientRect();
   this.view = { s, ox: p.x - (e.clientX - r.left) / s, oy: p.y - (e.clientY - r.top) / s };
-  this.render();
+  this.renderView();
 }
 
 // ---------------------------------------------------------------- placing and ghost preview

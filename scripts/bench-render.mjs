@@ -3,7 +3,9 @@
  * Drawing speed benchmark: starts the Vite development server, opens the editor in headless
  * Chromium (Playwright) and times what a user waits for on large drawings:
  *
- * - full redraw (Editor.render), split into building the SVG text and updating the page;
+ * - redraw (Editor.render) with nothing changed;
+ * - a drawing from scratch (as for an export): building the SVG text (renderBody), and putting
+ *   it into the page;
  * - dragging one atom and dragging a whole structure (select tool, pointer events);
  * - moving the pointer over the drawing (hover marks only);
  * - panning (Alt + drag).
@@ -136,13 +138,13 @@ for (const c of CASES) {
       };
       const ev = (type, q, extra = {}) =>
         svg.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 1, pointerType: 'mouse', isPrimary: true, ...screen(q), ...extra }));
-      const out = { atoms: mol.atoms.size, bonds: mol.bonds.size, full: [], build: [], dom: [], dragAtom: [], dragPart: [], hover: [], pan: [] };
+      const out = { atoms: mol.atoms.size, bonds: mol.bonds.size, redraw: [], svg: [], page: [], dragAtom: [], dragPart: [], hover: [], pan: [] };
       for (let run = 0; run < runs; run++) {
-        for (let i = 0; i < 10; i++) out.full.push(time(() => ed.render()));
+        for (let i = 0; i < 10; i++) out.redraw.push(time(() => ed.render()));
         for (let i = 0; i < 10; i++) {
           let s = '';
-          out.build.push(time(() => (s = renderBody(ed.mol, opts()))));
-          out.dom.push(time(() => (body().innerHTML = s)));
+          out.svg.push(time(() => (s = renderBody(ed.mol, opts()))));
+          out.page.push(time(() => (body().innerHTML = s)));
         }
         ed.render();
         // Drag one atom (an end atom of the first structure: a methyl group).
@@ -205,13 +207,13 @@ for (const c of CASES) {
     { c, runs },
   );
   results[c.name] = { atoms: r.atoms, bonds: r.bonds };
-  for (const k of ['full', 'build', 'dom', 'dragAtom', 'dragPart', 'hover', 'pan']) results[c.name][k] = Number(median(r[k]).toFixed(2));
+  for (const k of ['redraw', 'svg', 'page', 'dragAtom', 'dragPart', 'hover', 'pan']) results[c.name][k] = Number(median(r[k]).toFixed(2));
 }
 
 await browser.close();
 await server.close();
 
-const cols = ['full', 'build', 'dom', 'dragAtom', 'dragPart', 'hover', 'pan'];
+const cols = ['redraw', 'svg', 'page', 'dragAtom', 'dragPart', 'hover', 'pan'];
 console.log(['case', 'atoms', ...cols].join('\t'));
 for (const [name, r] of Object.entries(results)) console.log([name, r.atoms, ...cols.map((k) => r[k])].join('\t'));
 if (jsonOut) writeFileSync(jsonOut, JSON.stringify(results, null, 2));

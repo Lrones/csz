@@ -266,11 +266,11 @@ export function filledOutline(pts: Point[], fill: string, grow: number): string 
  * the corner. Each such corner is filled to a sharp mitre (bevelled when very acute), so the
  * lines join in one corner.
  */
-export function drawMitreJoins(ctx: Ctx): void {
+export function drawMitreJoins(ctx: Ctx, atoms: Iterable<Atom> = ctx.mol.atoms.values()): void {
   const { mol } = ctx;
   const h = ctx.o.style.lineWidth / 2;
   const plain = (b: Bond) => b.order === 1 && b.kind === 'covalent' && b.stereo === 'none' && b.depth !== 'back';
-  for (const at of mol.atoms.values()) {
+  for (const at of atoms) {
     if (ctx.boxes.get(at.id)) continue;
     const bonds = mol.bondsOf(at.id);
     const lines = bonds.filter((b) => plain(b) || ctx.aroBonds.has(b.id));

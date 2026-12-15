@@ -33,6 +33,10 @@ export let labelColorAll = true;
 export function setLabelColorDefault(all: boolean): void {
   labelColorAll = all;
 }
+/** The default set by setLabelColorDefault. */
+export function labelColorDefault(): boolean {
+  return labelColorAll;
+}
 export function fmt(v: number): string {
   return (Math.round(v * 100) / 100).toString();
 }

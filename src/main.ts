@@ -33,6 +33,7 @@ import { registerFonts } from './render/fonts';
 import { missingGlyphs, outlineText } from './render/outline';
 import { initStyleDialog } from './style-dialog';
 import { initMassSpectrumPanel } from './ms-panel';
+import { initQcPanel } from './qc-panel';
 import { initPwa } from './pwa/register';
 import { Autosave, backupAge, indexedDbStore } from './io/autosave';
 import { deleteTemplate, exportTemplates, importTemplates, loadTemplates, renameTemplate, saveTemplate, templateCategories, templateMolecule, userTemplates, type UserTemplate } from './io/user-templates';
@@ -77,6 +78,7 @@ const editor = new Editor($('#canvas') as unknown as SVGSVGElement, $('#context-
     $('#p-note').textContent = info.note;
     queueMicrotask(updateUndoButtons); // also fires while the editor is being constructed
     queueMicrotask(() => msPanel.refresh());
+    queueMicrotask(() => qcPanel.refresh());
     queueMicrotask(() => markToolKinds()); // a bracket's menu sets the kind for new brackets
     queueMicrotask(showEmptyHint);
     queueMicrotask(() => refreshGroupList());
@@ -105,6 +107,8 @@ const editor = new Editor($('#canvas') as unknown as SVGSVGElement, $('#context-
 if (import.meta.env.DEV) (window as { __cszBench?: unknown }).__cszBench = { editor };
 // Simulated HRMS of the selection (refreshed from onChange, which runs its microtasks after this line).
 const msPanel = initMassSpectrumPanel(editor, $('.canvas-wrap'));
+// 3D structure and Gaussian/ORCA input (built on request; the download helper is hoisted).
+const qcPanel = initQcPanel(editor, $('.canvas-wrap'), (name, content, type) => download(name, content, type));
 
 // Structure properties: a movable window, opened from the top bar; closed at start.
 const propsPanel = $('#props-panel');
@@ -1862,6 +1866,7 @@ const commands: Record<string, () => void> = {
   email: () => void emailDrawing(),
   formula: () => void editor.insertFormula(labelFields()),
   hrms: () => msPanel.toggle(),
+  qc: () => qcPanel.open(),
   // Group abbreviations are written out in full (needs RDKit for their layout).
   'export-mol': async () =>
     download('structure.mol', toMolfileV3000(await expandAbbreviations(editor.mol), 'CSZ export'), 'chemical/x-mdl-molfile'),

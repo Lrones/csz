@@ -147,6 +147,11 @@ const JMOL: Record<string, string> = {
   Tl: '#A6544D', Pb: '#575961', Bi: '#9E4FB5', U: '#008FFF',
 };
 
+/** The plain Jmol colour of an element (3D view), grey for elements without one. */
+export function jmolColor(symbol: string): string {
+  return JMOL[symbol] ?? '#C080C0';
+}
+
 /**
  * Colour for an element label/bond half on a white page. Pale Jmol colours are darkened
  * until they reach a readable contrast (WCAG ratio >= 3 against white).

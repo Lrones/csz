@@ -4,6 +4,20 @@ Firefox, Safari; PC or tablet). It is one self-contained file, works offline and
 Please read the [notes for testers](https://github.com/Lrones/csz/blob/main/docs/beta-testing.md) for a quick
 tour, known limitations and how to give feedback.
 
+New in beta 7 (quality before milestone M5):
+- Copy and paste with other programs: Ctrl+C puts the selection (or everything) on the clipboard as a vector picture (SVG, Edge and Chrome; Word and PowerPoint paste it at its true size) and as a sharp PNG (300 dpi, transparent), cut tight round the drawing; Firefox copies the PNG only. File → Export → SMILES / InChI copy the identifiers as text
+- Ctrl+V reads SMILES, Molfiles (V2000/V3000), CDXML and CSZ from other programs; a picture copied from CSZ becomes the drawing again
+- Automatic backup in this browser: the last drawing comes back after a closed tab or a crash (Settings → Drawing to switch off); a warning before closing with unsaved changes; the example drawing only at the very first start
+- Scaling: a handle at the corner of the selection or Arrange → Scale (%); Journal size sets the selection back to the style's bond length
+- Groups (Ctrl+G, Ctrl+Shift+G): grouped objects are selected and moved together; Arrange lists every group (pointer over a button marks it), a double click opens a group for single parts
+- Stacking: to front, one level forward, one level back, to back (Arrange, object menus, Page up/down, with Shift to the very front/back)
+- Esc goes back one step per press, last to the Select tool
+- Settings → Privacy → Strictly offline: no online search, every outside connection blocked
+- Fully coloured bonds between atoms of different colours fade into the other colour at its end (Settings → Bonds → Gradient (full))
+- "Snap to grid" (was Align bonds); British spelling throughout; ⌘ shown on Mac and iPad
+- Faster with large drawings: SMILES, InChI and R/S only computed while Properties is open (or R/S shown)
+- Fixed: Save no longer names the file structure.csz.json; Install app only shown where the browser offers it
+
 New in beta 6 (milestone M4, tablet, installable app and offline, and ChemDraw CDX):
 - Installable app: on the web version, File → Install app… (Chrome, Edge; Safari: Share → Add to Home Screen). After one visit it works without a connection; a bar offers to reload when a new version is ready. Installed, it opens .csz, .cdxml, .cdx and .mol files
 - ChemDraw binary CDX: export (File → Export → CDX) and open, with the same content as CDXML

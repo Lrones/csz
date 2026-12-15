@@ -511,6 +511,34 @@ export class Molecule {
   curves = new Map<number, CurvedArrow>();
   shapes = new Map<number, Shape>();
   private nextId = 1;
+  /**
+   * Adjacency (bonds of each atom, in the order of `bonds`) and rings, kept only while
+   * `indexed` runs: drawing asks for the bonds of an atom very often, and scanning all bonds each
+   * time made large drawings slow. Any change of the bonds through this class drops it.
+   */
+  private index: { bonds: Map<number, Bond[]>; rings?: number[][] } | null = null;
+
+  /**
+   * Runs `f` with an adjacency index. The bonds must not change while `f` runs (other than
+   * through addBond / removeBond / removeAtom / merge, which drop the index).
+   */
+  indexed<T>(f: () => T): T {
+    if (this.index) return f();
+    const bonds = new Map<number, Bond[]>();
+    for (const b of this.bonds.values()) {
+      for (const id of b.a === b.b ? [b.a] : [b.a, b.b]) {
+        const list = bonds.get(id);
+        if (list) list.push(b);
+        else bonds.set(id, [b]);
+      }
+    }
+    this.index = { bonds };
+    try {
+      return f();
+    } finally {
+      this.index = null;
+    }
+  }
 
   newId(): number {
     return this.nextId++;
@@ -530,6 +558,7 @@ export class Molecule {
   addBond(a: number, b: number, order: BondOrder = 1, extra: Partial<Bond> = {}): Bond {
     const existing = this.bondBetween(a, b);
     if (existing) return existing;
+    this.index = null;
     const bond: Bond = { id: this.newId(), a, b, order, kind: 'covalent', stereo: 'none', ...extra };
     this.bonds.set(bond.id, bond);
     return bond;
@@ -540,6 +569,7 @@ export class Molecule {
    * shifted by (dx, dy), under new ids. Returns the new atom ids.
    */
   merge(other: Molecule, dx = 0, dy = 0): number[] {
+    this.index = null;
     const map = new Map<number, number>();
     // Groups of the inserted part get new ids (they must not join groups of this drawing).
     const groups = new Map<number, number>();
@@ -680,6 +710,7 @@ export class Molecule {
     for (const f of [...this.ringFills.values()]) if (f.atoms.includes(id)) this.ringFills.delete(f.id);
     for (const h of [...this.haptics.values()]) if (h.metal === id) this.removeHaptic(h.id);
     this.atoms.delete(id);
+    this.index = null;
     for (const b of [...this.bonds.values()]) if (b.a === id || b.b === id) this.bonds.delete(b.id);
     for (const h of [...this.haptics.values()]) {
       if (h.metal === id) this.haptics.delete(h.id);
@@ -726,11 +757,16 @@ export class Molecule {
   }
 
   removeBond(id: number): void {
+    this.index = null;
     this.bonds.delete(id);
     this.pruneCurves();
   }
 
   bondBetween(a: number, b: number): Bond | undefined {
+    if (this.index) {
+      for (const bond of this.index.bonds.get(a) ?? []) if ((bond.a === a && bond.b === b) || (bond.a === b && bond.b === a)) return bond;
+      return undefined;
+    }
     for (const bond of this.bonds.values()) {
       if ((bond.a === a && bond.b === b) || (bond.a === b && bond.b === a)) return bond;
     }
@@ -738,6 +774,7 @@ export class Molecule {
   }
 
   bondsOf(id: number): Bond[] {
+    if (this.index) return [...(this.index.bonds.get(id) ?? [])];
     return [...this.bonds.values()].filter((b) => b.a === id || b.b === id);
   }
 
@@ -818,6 +855,11 @@ export class Molecule {
 
   /** Smallest set of smallest rings (simple approach: shortest cycle through each bond). */
   rings(): number[][] {
+    if (this.index) return (this.index.rings ??= this.findRings()).map((r) => [...r]);
+    return this.findRings();
+  }
+
+  private findRings(): number[][] {
     const rings: number[][] = [];
     const seen = new Set<string>();
     for (const bond of this.bonds.values()) {

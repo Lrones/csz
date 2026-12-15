@@ -357,8 +357,7 @@ export class Editor {
   private onMenuClose: (() => void) | null = null;
   /** Last press with the select/lasso tool, to recognise a double click or double tap. */
   private lastSelectTap: { time: number; x: number; y: number; count: number } | null = null;
-  /** Draw tool: the last click on a bond (for its double click) and the atom selected by a click (for the next one). */
-  private lastDrawTap: { time: number; x: number; y: number; bond: number } | null = null;
+  /** Draw tool: the atom selected by a click (for the next one). */
   private drawAnchor: number | null = null;
   /** First atom id of the gesture or key press under way: atoms from it on are newly drawn. */
   private drawFrom: number | null = null;
@@ -3897,19 +3896,14 @@ export class Editor {
   }
 
   /**
-   * Draw tool, a click without movement (Leon 2026-12-14): on an atom or bond it selects it. A
-   * click on another atom while one atom is selected bonds the two directly; a second click on
-   * the selected atom adds a bond in its best free direction (the old click). A double click on
-   * a bond changes it as the old click did (order 1 → 2 → 3, or the bond tool). Clicks from a
-   * bond, or onto a bond, never bond anything: they only select. On a touch screen the element
-   * bubble appears for a selected atom. Returns false when the click is for the old behaviour
-   * (an empty spot: a new bond).
+   * Draw tool, a click without movement (Leon 2026-12-14): on an atom it selects it. A click on
+   * another atom while one atom is selected bonds the two directly; a second click on the selected
+   * atom adds a bond in its best free direction (the old click). A click on a bond changes it with
+   * the current bond tool, as before (Leon 2026-12-15). On a touch screen the element bubble
+   * appears for a selected atom. Returns false when the click is for the old behaviour (an empty
+   * spot: a new bond).
    */
   private drawTap(h: Hover, e: PointerEvent): boolean {
-    const now = performance.now();
-    const last = this.lastDrawTap;
-    const again = !!last && now - last.time < DOUBLE_TAP_MS && Math.hypot(e.clientX - last.x, e.clientY - last.y) < 12;
-    this.lastDrawTap = null;
     const anchor = this.drawAnchor;
     this.drawAnchor = null;
     if (h?.type !== 'atom' && h?.type !== 'bond') {
@@ -3917,16 +3911,11 @@ export class Editor {
       return false;
     }
     if (h.type === 'bond') {
+      // A click on a bond changes it with the current bond tool, as before (Leon 2026-12-15:
+      // with every bond tool a single click, no double click).
       const b = this.mol.bonds.get(h.id)!;
-      if (again && last!.bond === h.id) {
-        // Double click: the bond changes as with the old click (order, stereo or the bond tool).
-        this.click({ x: (this.mol.atom(b.a).x + this.mol.atom(b.b).x) / 2, y: (this.mol.atom(b.a).y + this.mol.atom(b.b).y) / 2 });
-        this.selectBond(b);
-        return true;
-      }
-      this.selectBond(b);
-      this.lastDrawTap = { time: now, x: e.clientX, y: e.clientY, bond: h.id };
-      this.cb.onStatus?.('Bond selected · double-click or keys 1/2/3 change it · drag from an atom to draw · Esc deselects');
+      if (this.anySelected()) this.clearSelections();
+      this.click({ x: (this.mol.atom(b.a).x + this.mol.atom(b.b).x) / 2, y: (this.mol.atom(b.a).y + this.mol.atom(b.b).y) / 2 });
       return true;
     }
     const id = h.id;

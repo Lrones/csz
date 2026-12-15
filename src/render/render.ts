@@ -1472,8 +1472,18 @@ function drawMitreJoins(ctx: Ctx): void {
 }
 
 /** Whether another bond at `atom` is a bold single bond (perspective front edge). */
+/**
+ * A bond drawn with a bold band on its axis: a bold single bond, and the axis line of a bold
+ * triple or off-centre bold double bond. Lines and bands meet such a band in mitred corners.
+ */
+function boldBand(ctx: Ctx, b: Bond): boolean {
+  if (b.stereo !== 'bold' || b.kind !== 'covalent') return false;
+  if (b.order === 1 || b.order === 3) return true;
+  return b.order === 2 && doubleBondSide(ctx, b) !== 0;
+}
+
 function meetsBold(ctx: Ctx, atom: number, bondId: number): boolean {
-  return ctx.mol.bondsOf(atom).some((b) => b.id !== bondId && b.stereo === 'bold' && b.order === 1);
+  return ctx.mol.bondsOf(atom).some((b) => b.id !== bondId && boldBand(ctx, b));
 }
 
 function drawBond(ctx: Ctx, bond: Bond): void {
@@ -1678,7 +1688,7 @@ function drawBondLines(ctx: Ctx, bond: Bond, fade?: { atom: number; color: strin
         const m = { x: -(q.y - p.y) / l, y: (q.x - p.x) / l };
         const side = [{ x: p.x + m.x * h, y: p.y + m.y * h }, { x: p.x - m.x * h, y: p.y - m.y * h }];
         if (!joint) return side;
-        const bold = ctx.mol.bondsOf(at.id).find((x) => x.id !== bond.id && x.stereo === 'bold' && x.order === 1)!;
+        const bold = ctx.mol.bondsOf(at.id).find((x) => x.id !== bond.id && boldBand(ctx, x))!;
         const other = ctx.mol.atom(bold.a === at.id ? bold.b : bold.a);
         const [c1, c2] = boldEnd(ctx, at, other, p, bold.id, w, sh);
         // Only the band's corner on this line's side belongs to its outline: the corner on the
@@ -2315,7 +2325,7 @@ function boldEnd(ctx: Ctx, at: Atom, to: Atom, p: Point, bondId: number | null, 
       const ld = Math.hypot(o.x - p0.x, o.y - p0.y) || 1;
       const d = { x: (o.x - p0.x) / ld, y: (o.y - p0.y) / ld };
       // A side edge of a perspective ring is a wedge, as wide as the band where they meet.
-      const wide = (nb.stereo === 'bold' && nb.order === 1) || perspectiveSide(ctx, nb);
+      const wide = boldBand(ctx, nb) || perspectiveSide(ctx, nb);
       const half = wide ? w : ctx.o.style.lineWidth / 2 - shrink;
       if (Math.abs(cross(u, d)) > 0.05) dirs.push({ ...d, half, wide, far: perspectiveSide(ctx, nb) ? o : null });
     }

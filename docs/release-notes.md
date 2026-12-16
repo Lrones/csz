@@ -1,8 +1,17 @@
-**CSZ beta for testers.** Open it at https://lrones.github.io/csz/ or download `csz-<version>.html` below and open it in a current browser (Chrome, Edge,
+**CSZ 1.0 release candidate.** Open it at https://lrones.github.io/csz/ or download `csz-<version>.html` below and open it in a current browser (Chrome, Edge,
 Firefox, Safari; PC or tablet). It is one self-contained file, works offline and never uploads your drawings.
 
 Please read the [notes for testers](https://github.com/Lrones/csz/blob/main/docs/beta-testing.md) for a quick
 tour, known limitations and how to give feedback.
+
+New in 1.0.0-rc.1 (version 1.0: confidentiality check, help and examples):
+- **Help** (top bar, F1): getting started, drawing, labels and stereo, schemes and mechanisms, styles and colours, files and formats, tablet and offline use, privacy, and About (version, licence, sources)
+- **Examples** (Help or File → Examples…): a reaction scheme with conditions, an SN2 mechanism with curved arrows, metal complexes (ferrocene, Zeise's anion, cisplatin, Wilkinson's catalyst), stereochemistry with R/S and E/Z, colours and filled rings
+- **Confidentiality check**: the single-file version now runs only its own script (checked by hash), so even a manipulated file could not run code; every value read from .csz, SVG, PNG, CDXML, CDX and Molfile files is checked or escaped; a browser check confirms that a whole session makes no request to any other host ([privacy](https://github.com/Lrones/csz/blob/main/docs/privacy.md))
+- Settings → Privacy → **Delete data in this browser**: removes the backup, your templates, styles, colour schemes, the CAS token and all settings (e.g. on a shared computer)
+- **.csz version 1**: the file format is now fixed and [described](https://github.com/Lrones/csz/blob/main/docs/csz-format.md); files of all betas keep opening. Files saved with 1.0 cannot be opened by the betas
+- Prepared for more languages: every text of the interface is collected for translators ([localisation](https://github.com/Lrones/csz/blob/main/docs/localization.md)); the interface stays English
+- Acceptance list: every Muss requirement has a test or a documented check ([acceptance](https://github.com/Lrones/csz/blob/main/docs/acceptance-1.0.md))
 
 New in beta 8 (milestone M5, 3D and input for Gaussian and ORCA, and the backlog after beta 7):
 - File → Export → 3D, Gaussian, ORCA… (also "3D / QC" in Properties): 3D coordinates of the selection or the drawing, pre-optimised with a force field, in a 3D view (drag turns, wheel zooms)

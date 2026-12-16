@@ -1,3 +1,7 @@
+import { STRICT_OFFLINE_POLICY } from './pwa/csp';
+import { initLocale } from './i18n/locales';
+import { helpWindowHtml, quickHelpHtml } from './help';
+import { exampleCsz } from './examples/gallery';
 import './style.css';
 import { analyse, expandAbbreviations, loadRDKit, molblockToMolecule, smilesToMolecule } from './chem/rdkit';
 import { appleKeys, cszFromHtml, isApple, pastedKind, smilesWord } from './io/clipboard';
@@ -60,13 +64,15 @@ function lockConnections(): void {
   connectionsLocked = true;
   const meta = document.createElement('meta');
   meta.httpEquiv = 'Content-Security-Policy';
-  meta.content = "connect-src 'self'";
+  meta.content = STRICT_OFFLINE_POLICY;
   document.head.prepend(meta);
 }
 if (strictOffline) lockConnections();
 const recent = new RecentElements(storage);
 /** Backup of the drawing in this browser (set up further down, before the drawing starts). */
 let autosave: Autosave | null = null;
+// Language (English unless a catalogue for another one is chosen, see docs/localization.md).
+void initLocale();
 registerFonts();
 const editor = new Editor($('#canvas') as unknown as SVGSVGElement, $('#context-menu'), {
   onChange: (info) => {
@@ -1452,6 +1458,23 @@ fileInput.addEventListener('change', async () => {
   }
 });
 
+/** Shows a .csz document (from a file, an SVG or PNG made by CSZ, or an example) with its settings. */
+function openCszText(text: string): void {
+  const { molecule, settings } = parseCsz(text);
+  if (settings) {
+    // A colour scheme saved with the drawing is used for it and kept in this browser.
+    const scheme = cleanScheme(settings.colorScheme);
+    if (scheme) {
+      settings.colorScheme = { ...adoptScheme(schemes, scheme) };
+      saveSchemes(storage, schemes);
+    } else delete settings.colorScheme;
+    editor.updateSettings(settings);
+    rememberActiveScheme();
+  }
+  syncSettingsUi();
+  editor.setMolecule(molecule);
+}
+
 /** Opens a drawing file (read in this browser only): .csz, CSZ-SVG/PNG, CDXML, CDX or Molfile. */
 async function openFile(file: File): Promise<void> {
   try {
@@ -1481,23 +1504,7 @@ async function openFile(file: File): Promise<void> {
       if (!embedded) throw new Error('This SVG contains no CSZ data.');
       text = embedded;
     }
-    const { molecule, settings } = parseCsz(text);
-    // Files from before the separate η setting: η rings followed the aromatic circles option.
-    if (settings && settings.hapticStyle === undefined && 'aromaticCircles' in settings) {
-      settings.hapticStyle = settings.aromaticCircles === false ? 'ionic' : 'circle';
-    }
-    if (settings) {
-      // A colour scheme saved with the drawing is used for it and kept in this browser.
-      const scheme = cleanScheme(settings.colorScheme);
-      if (scheme) {
-        settings.colorScheme = { ...adoptScheme(schemes, scheme) };
-        saveSchemes(storage, schemes);
-      } else delete settings.colorScheme;
-      editor.updateSettings(settings);
-      rememberActiveScheme();
-    }
-    syncSettingsUi();
-    editor.setMolecule(molecule);
+    openCszText(text);
   } catch (err) {
     statusEl.textContent = `Could not open file: ${(err as Error).message}`;
   }
@@ -1894,6 +1901,7 @@ const commands: Record<string, () => void> = {
   clean: () => void editor.clean(),
   collapse: () => void editor.toggleLabel(),
   new: () => editor.setMolecule(new Molecule()),
+  examples: () => openHelp('examples'),
   open: () => fileInput.click(),
   save: () => {
     download('structure.csz', editor.serialize(), 'application/octet-stream');
@@ -1955,6 +1963,51 @@ window.addEventListener('keydown', (e) => {
 // ---------------------------------------------------------------- side bar tabs (How to draw / Hotkeys)
 
 $('#hotkeys-pane').innerHTML = hotkeysHtml();
+$('#quick-help').innerHTML = quickHelpHtml();
+
+// ---------------------------------------------------------------- Help window (top bar, F1)
+
+const helpDialog = $<HTMLDialogElement>('#help-dialog');
+/** Opens the Help window, at a section (start, examples, draw, files, privacy, about…). */
+function openHelp(section = 'start'): void {
+  if (!helpDialog.childElementCount) helpDialog.innerHTML = helpWindowHtml(__APP_VERSION__);
+  for (const d of document.querySelectorAll<HTMLDetailsElement>('details.menu[open]')) d.open = false;
+  if (!helpDialog.open) helpDialog.showModal();
+  const target = helpDialog.querySelector<HTMLElement>(`#help-${section}`);
+  target?.scrollIntoView({ block: 'start' });
+  helpDialog.querySelector<HTMLElement>('.help-content')?.focus({ preventScroll: true });
+}
+$('#help-open').addEventListener('click', () => openHelp());
+helpDialog.addEventListener('click', (e) => {
+  const el = e.target as HTMLElement;
+  if (el === helpDialog || el.closest('[data-help-close]')) return helpDialog.close();
+  const go = el.closest<HTMLElement>('[data-help-goto]');
+  if (go) {
+    e.preventDefault();
+    helpDialog.querySelector(`#help-${go.dataset.helpGoto}`)?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    return;
+  }
+  const ex = el.closest<HTMLElement>('[data-example]');
+  if (ex) {
+    const text = exampleCsz(ex.dataset.example!);
+    if (!text) return;
+    openCszText(text);
+    helpDialog.close();
+    statusEl.textContent = 'Example opened · Ctrl+Z brings back your drawing';
+  }
+});
+document.querySelectorAll<HTMLElement>('[data-open-help]').forEach((a) =>
+  a.addEventListener('click', (e) => {
+    e.preventDefault();
+    openHelp(a.dataset.openHelp);
+  }),
+);
+window.addEventListener('keydown', (e) => {
+  if (e.key !== 'F1') return;
+  e.preventDefault();
+  if (helpDialog.open) helpDialog.close();
+  else openHelp();
+});
 
 function showTab(name: string): void {
   if (name === 'hotkeys') setSidePanelHidden(false, !overlayPanel.matches);
@@ -2068,6 +2121,27 @@ autosaveBox.addEventListener('change', () => {
   if (backups.enabled) backups.changed();
   else void backups.clear();
   statusEl.textContent = backups.enabled ? 'The drawing is backed up in this browser and comes back on the next start.' : 'No backup: the drawing is gone when this page is closed (unless saved).';
+});
+// Settings → Privacy: remove everything CSZ keeps in this browser (shared computers).
+$('#forget-data').addEventListener('click', async () => {
+  const ok = window.confirm(
+    'Delete everything CSZ keeps in this browser?\n\nThe backup of the drawing, your templates, styles and colour schemes, the CAS token and all settings are removed. This cannot be undone. The drawing on screen stays open until you close the page; save it first if you need it.',
+  );
+  if (!ok) return;
+  backups.enabled = false; // no new backup of the drawing still on screen
+  autosaveBox.checked = false;
+  await backups.clear().catch(() => undefined);
+  try {
+    const keys: string[] = [];
+    for (let i = 0; i < (storage?.length ?? 0); i++) {
+      const k = storage!.key(i);
+      if (k?.startsWith('csz.')) keys.push(k);
+    }
+    for (const k of keys) storage!.removeItem(k);
+  } catch {
+    /* storage blocked: nothing was kept */
+  }
+  statusEl.textContent = 'All CSZ data in this browser was deleted. The next start begins with the default settings.';
 });
 void startDrawing();
 // The chemistry core loads while the app is idle, so the first SMILES, Clean or paste needs no wait.

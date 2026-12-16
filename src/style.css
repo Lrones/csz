@@ -2257,3 +2257,120 @@ details.menu .menu-form .search-hits button {
   border-radius: 6px;
   background: #fff;
 }
+
+/* Help window (top bar → Help, F1): contents on the left, all sections in one scrolling column. */
+.help-dialog {
+  margin: auto;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  width: min(880px, calc(100vw - 32px));
+  height: min(680px, calc(100vh - 48px));
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: 0 12px 40px rgb(0 0 0 / 20%);
+  overflow: hidden;
+}
+.help-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+.help-dialog::backdrop {
+  background: rgb(0 0 0 / 25%);
+}
+.help-head {
+  display: flex;
+  align-items: center;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border);
+  font-size: 15px;
+}
+.help-body {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+}
+.help-toc {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 8px;
+  border-right: 1px solid var(--border);
+  min-width: 170px;
+  overflow-y: auto;
+}
+.help-toc a {
+  color: inherit;
+  text-decoration: none;
+  padding: 5px 8px;
+  border-radius: 6px;
+  font-size: 13px;
+}
+.help-toc a:hover {
+  background: rgb(0 0 0 / 6%);
+}
+.help-content {
+  flex: 1;
+  overflow-y: auto;
+  padding: 4px 22px 24px;
+  font-size: 13.5px;
+  line-height: 1.55;
+  outline: none;
+}
+.help-section h2 {
+  font-size: 16px;
+  margin: 18px 0 6px;
+}
+.help-section p,
+.help-section li {
+  margin: 6px 0;
+}
+.help-section ul {
+  padding-left: 18px;
+}
+.help-content kbd {
+  font: 12px/1 ui-monospace, monospace;
+  padding: 1px 5px;
+  border: 1px solid var(--border);
+  border-bottom-width: 2px;
+  border-radius: 4px;
+  background: #fff;
+}
+.example-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 10px;
+  margin-top: 10px;
+}
+.example-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  text-align: left;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #fff;
+  cursor: pointer;
+  font: inherit;
+  color: inherit;
+}
+.example-card:hover {
+  border-color: var(--accent, #2563eb);
+}
+.example-card span {
+  font-size: 12.5px;
+  opacity: 0.8;
+}
+/* Narrow screens: contents above the text. */
+@media (max-width: 640px) {
+  .help-body {
+    flex-direction: column;
+  }
+  .help-toc {
+    flex-direction: row;
+    flex-wrap: wrap;
+    border-right: none;
+    border-bottom: 1px solid var(--border);
+  }
+}

@@ -1,6 +1,6 @@
 {
   "name": "csz",
-  "version": "0.1.0-beta.8",
+  "version": "1.0.0-rc.1",
   "private": true,
   "description": "Browser-based editor for correct, beautiful chemical structures.",
   "license": "Apache-2.0",
@@ -28,6 +28,7 @@
   },
   "devDependencies": {
     "chemical-elements": "^2.3.3",
+    "happy-dom": "^21.0.4",
     "typescript": "^7.0.2",
     "vite": "^8.4.0",
     "vite-plugin-singlefile": "^2.3.4",

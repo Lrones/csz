@@ -2,33 +2,50 @@ import { defineConfig, type Plugin } from 'vite';
 import { viteSingleFile } from 'vite-plugin-singlefile';
 import pkg from './package.json' with { type: 'json' };
 import { PUBLIC_FILES, serviceWorkerSource, webManifest } from './src/pwa/sw-source.ts';
+import { contentSecurityPolicy, inlineScripts, SCRIPT_HASH_PLACEHOLDER } from './src/pwa/csp.ts';
 
-/**
- * Content Security Policy for production builds. connect-src allows only the two structure
- * databases used by the online structure search (PubChem, CAS Common Chemistry), which runs on an explicit
- * click and sends only the text the user typed; everything else (beacons, WebSockets, other hosts) is blocked. WebAssembly needs 'wasm-unsafe-eval'.
- * The single-file build has to allow inline scripts/styles because everything is inlined.
- */
+/** Writes the Content Security Policy (src/pwa/csp.ts) into the page. */
 function csp(single: boolean): Plugin {
-  const script = single ? "'unsafe-inline' 'wasm-unsafe-eval'" : "'self' 'wasm-unsafe-eval'";
-  const policy = [
-    "default-src 'none'",
-    `script-src ${script}`,
-    "style-src 'self' 'unsafe-inline'",
-    "img-src 'self' data: blob:",
-    "font-src 'self'",
-    `connect-src ${single ? '' : "'self' "}https://pubchem.ncbi.nlm.nih.gov https://commonchemistry.cas.org`,
-    // The installed app (PWA): its manifest and its offline service worker, both from this site.
-    ...(single ? [] : ["manifest-src 'self'", "worker-src 'self'"]),
-    "object-src 'none'",
-    "base-uri 'none'",
-    "form-action 'none'",
-  ].join('; ');
+  const policy = contentSecurityPolicy(single);
   return {
     name: 'csz-csp',
     apply: 'build',
     transformIndexHtml: (html) =>
       html.replace('<meta charset="UTF-8" />', `<meta charset="UTF-8" />\n    <meta http-equiv="Content-Security-Policy" content="${policy}" />`),
+  };
+}
+
+/**
+ * Single-file build: once everything is inlined, the SHA-256 hashes of the inline scripts take
+ * the place of the placeholder in script-src, so no other inline script or event handler runs.
+ */
+function cspScriptHashes(): Plugin {
+  const sha256 = async (text: string) => {
+    const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)));
+    let bin = '';
+    for (const b of digest) bin += String.fromCharCode(b);
+    return `'sha256-${btoa(bin)}'`;
+  };
+  let outDir = '';
+  return {
+    name: 'csz-csp-hashes',
+    apply: 'build',
+    enforce: 'post',
+    configResolved(config) {
+      outDir = `${config.root}/${config.build.outDir}`;
+    },
+    // After vite-plugin-singlefile has inlined the scripts (it does so while the bundle is written).
+    async closeBundle() {
+      // Node's fs without @types/node: the module name as a plain string keeps tsc out of it.
+      const fsName: string = 'node:fs/promises';
+      const fs = (await import(/* @vite-ignore */ fsName)) as { readFile(p: string, e: string): Promise<string>; writeFile(p: string, d: string): Promise<void> };
+      const file = `${outDir}/index.html`;
+      const html = await fs.readFile(file, 'utf8');
+      if (!html.includes(SCRIPT_HASH_PLACEHOLDER)) return;
+      const hashes = await Promise.all(inlineScripts(html).map(sha256));
+      if (!hashes.length) throw new Error('csz-csp-hashes: no inline script found for the script hashes');
+      await fs.writeFile(file, html.replace(SCRIPT_HASH_PLACEHOLDER, hashes.join(' ')));
+    },
   };
 }
 
@@ -90,7 +107,7 @@ export default defineConfig(({ mode }) => {
     publicDir: single ? false : 'public',
     // OpenChemLib's data tables (torsion statistics, MMFF94 parameters); the package does not export the file.
     resolve: { alias: { '@ocl-resources': filePath('./node_modules/openchemlib/dist/resources.json') } },
-    plugins: [oclNoResourceUrl(), csp(single), ...(single ? [viteSingleFile({ removeViteModuleLoader: true })] : [pwa()])],
+    plugins: [oclNoResourceUrl(), csp(single), ...(single ? [viteSingleFile({ removeViteModuleLoader: true }), cspScriptHashes()] : [pwa()])],
     build: {
       outDir: single ? 'dist-single' : 'dist',
       target: 'es2022',

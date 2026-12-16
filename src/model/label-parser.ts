@@ -25,6 +25,8 @@ export interface Seg {
   kind: 'normal' | 'sub' | 'sup' | 'italic';
   /** Part of the head symbol: the bond to the label points at it. */
   anchor?: boolean;
+  /** Rest of the group name the anchor letter belongs to (the P of a reversed Ph): same atom, same colour. */
+  head?: boolean;
   /** Bold (free text only: **3a**, compound numbers inside notes). */
   bold?: boolean;
 }

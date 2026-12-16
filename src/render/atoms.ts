@@ -29,7 +29,7 @@ export function segTspans(runs: Run[], fs: number, anchorFill?: string): string 
         r.kind === 'sub' || r.kind === 'sup' ? `font-size="${fmt(subOf(fs))}"` : '',
         r.kind === 'italic' ? 'font-style="italic"' : '',
         r.bold ? 'font-weight="bold"' : '',
-        anchorFill && r.anchor ? `fill="${anchorFill}"` : r.fill ? `fill="${r.fill}"` : '',
+        anchorFill && (r.anchor || r.head) ? `fill="${anchorFill}"` : r.fill ? `fill="${r.fill}"` : '',
       ].filter(Boolean);
       return `<tspan${attrs.length ? ' ' + attrs.join(' ') : ''}>${esc(r.text)}</tspan>`;
     })

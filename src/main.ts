@@ -3,6 +3,7 @@ import { analyse, expandAbbreviations, loadRDKit, molblockToMolecule, smilesToMo
 import { appleKeys, cszFromHtml, isApple, pastedKind, smilesWord } from './io/clipboard';
 import { Editor, LABEL_FIELDS, type LabelField, type Tool } from './editor/editor';
 import type { BondTool } from './editor/sketch';
+import { BOND_GROUPS, BOND_GROUP_ORDER, BOND_GROUP_TITLES, BOND_ICONS, BOND_NAMES, BOND_TITLES, LAST_BONDS_KEY, bondGroupOf, parseLastBonds, withLastBond, type BondGroup, type LastBonds } from './editor/bond-tools';
 import { arrangeWilkinson, ferrocene, SMILES_EXAMPLES, zeise } from './examples';
 import { buildGeometry, GEOMETRIES, geometryIcon } from './templates';
 import { hotkeysHtml } from './hotkeys';
@@ -642,6 +643,18 @@ function fillKindPop(): void {
         kindPop.hidden = true;
       }),
     );
+  } else if (kindPopFor?.dataset.bondGroup !== undefined) {
+    const g = kindPopFor.dataset.bondGroup as BondGroup;
+    const kinds = BOND_GROUPS[g];
+    kindPop.innerHTML = `<div class="kind-grid bond-kinds ${kinds.length === 4 ? 'four' : 'three'}">${kinds
+      .map((k) => `<button data-bt="${k}" class="bond-kind ${editor.bondTool === k ? 'active' : ''}" title="${BOND_TITLES[k]}">${BOND_ICONS[k]}<span>${BOND_NAMES[k]}</span></button>`)
+      .join('')}</div>`;
+    kindPop.querySelectorAll<HTMLButtonElement>('[data-bt]').forEach((b) =>
+      b.addEventListener('click', () => {
+        useBondTool(b.dataset.bt as BondTool);
+        kindPop.hidden = true;
+      }),
+    );
   } else if (kindPopFor?.dataset.ring !== undefined) {
     const rb = kindPopFor;
     const n = Number(rb.dataset.n);
@@ -747,13 +760,45 @@ document.querySelectorAll<HTMLButtonElement>('[data-tool]').forEach((btn) =>
   }),
 );
 
-document.querySelectorAll<HTMLButtonElement>('[data-bond]').forEach((btn) =>
+// Bond buttons: three groups like the arrow buttons (order, stereo, other). Each shows the bond
+// of its group used last; a click picks that bond and opens the group's pop-up, a second click
+// closes it.
+const bondButtons = $('#bond-buttons');
+let lastBonds: LastBonds = parseLastBonds(localStorage.getItem(LAST_BONDS_KEY));
+bondButtons.innerHTML = BOND_GROUP_ORDER.map((g) => `<button data-bond-group="${g}" data-bond="${lastBonds[g]}" aria-haspopup="true"></button>`).join('');
+function markBondButtons(): void {
+  bondButtons.querySelectorAll<HTMLButtonElement>('[data-bond-group]').forEach((b) => {
+    const g = b.dataset.bondGroup as BondGroup;
+    const k = lastBonds[g];
+    b.dataset.bond = k;
+    b.innerHTML = BOND_ICONS[k];
+    b.title = `${BOND_TITLES[k]} bond. Click again for the other ${BOND_GROUP_TITLES[g].charAt(0).toLowerCase()}${BOND_GROUP_TITLES[g].slice(1)}.`;
+    b.setAttribute('aria-label', `${BOND_NAMES[k]} bond`);
+  });
+}
+/** Makes `tool` the bond tool: its group's button shows it and is marked. */
+function useBondTool(tool: BondTool): void {
+  editor.bondTool = tool;
+  lastBonds = withLastBond(lastBonds, tool);
+  try {
+    localStorage.setItem(LAST_BONDS_KEY, JSON.stringify(lastBonds));
+  } catch {
+    /* storage full or blocked: only this session remembers it */
+  }
+  markBondButtons();
+  editor.template = { kind: 'bond' };
+  clearTemplates();
+  activate('[data-bond]', bondButtons.querySelector(`[data-bond-group="${bondGroupOf(tool)}"]`)!);
+  selectDraw();
+}
+markBondButtons();
+bondButtons.querySelector('[data-bond-group="order"]')!.classList.add('active');
+bondButtons.querySelectorAll<HTMLButtonElement>('[data-bond-group]').forEach((btn) =>
   btn.addEventListener('click', () => {
-    editor.bondTool = btn.dataset.bond as BondTool;
-    editor.template = { kind: 'bond' };
-    clearTemplates();
-    activate('[data-bond]', btn);
-    selectDraw();
+    const open = !kindPop.hidden && kindPopFor === btn;
+    useBondTool(btn.dataset.bond as BondTool);
+    if (open) kindPop.hidden = true;
+    else openKindPop(btn);
   }),
 );
 

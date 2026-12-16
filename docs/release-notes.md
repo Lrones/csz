@@ -4,12 +4,20 @@ Firefox, Safari; PC or tablet). It is one self-contained file, works offline and
 Please read the [notes for testers](https://github.com/Lrones/csz/blob/main/docs/beta-testing.md) for a quick
 tour, known limitations and how to give feedback.
 
-New in the next beta (milestone M5, 3D and input for Gaussian and ORCA):
+New in beta 8 (milestone M5, 3D and input for Gaussian and ORCA, and the backlog after beta 7):
 - File → Export → 3D, Gaussian, ORCA… (also "3D / QC" in Properties): 3D coordinates of the selection or the drawing, pre-optimised with a force field, in a 3D view (drag turns, wheel zooms)
 - Organic molecules: conformers from OpenChemLib, relaxed with MMFF94s, the lowest kept; R/S and E/Z stay as drawn
 - Metal complexes, η ligands (ferrocene), dative bonds, boron and other elements without MMFF94 parameters: UFF, with the polyhedron at each metal taken from the drawing (square planar, octahedral, cis/trans as drawn)
 - Input files for ORCA (.inp) and Gaussian (.gjf): job (optimisation, frequencies, single point), method, basis set, dispersion, solvent (SMD, CPCM), charge and multiplicity from the drawing (editable), cores and memory; the file can be edited before saving. Also XYZ and a 3D Molfile
 - Everything is computed in the browser; nothing leaves the device
+- Draw tool: a click on an atom or bond selects it; a click on another atom then bonds the two, a second click on the same atom adds a bond in its free direction; a double click on a bond changes its order
+- Ring tool: press on an atom and drag to place a new ring bonded to it in the drag direction; press on an empty spot and drag onto an atom to bond the ring to that atom
+- Bold double and triple bonds (B on the bond or the bold tool keeps the order), also in CDXML and CDX
+- Settings: automatic H on new carbon atoms and on new hetero atoms can be switched off separately; group labels coloured for all elements or the head atom only
+- Labels: charges, mass numbers, H and the units of group labels keep an even gap measured at the letter outlines; bonds end at the letter and keep a white gap to charges
+- Reference structures: morphinan template after the Blue Book drawing; small counterions placed next to the opposite charge; complexes from SMILES without stereo come out as the most symmetric isomer (trans), @SP and @OH read
+- ChemDraw: groups (Ctrl+G) and the stacking order (to front, to back…) are now written to and read from CDXML and CDX. **Testers with ChemDraw:** please check whether ChemDraw shows grouped objects as one group and objects in front or behind as in CSZ (see the [ChemDraw check](https://github.com/Lrones/csz/blob/main/docs/chemdraw-check.md), part E)
+- Much faster with large drawings: only the parts that changed are drawn again (dragging and panning in a drawing with 700 atoms went from about 0.6 s to under 10 ms)
 
 New in beta 7 (quality before milestone M5):
 - Copy and paste with other programs: Ctrl+C puts the selection (or everything) on the clipboard as a vector picture (SVG, Edge and Chrome; Word and PowerPoint paste it at its true size) and as a sharp PNG (300 dpi, transparent), cut tight round the drawing; Firefox copies the PNG only. File → Export → SMILES / InChI copy the identifiers as text

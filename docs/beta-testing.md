@@ -46,7 +46,11 @@ that are not confidential if you send them along.
 11. **Save and reopen.** Save as `.csz`, reload the page, open the file again. Is everything still there?
 12. **Tablet** (if you have one): tap an atom to pick an element, long press for the menu, draw with the pen.
 13. **ChemDraw** (if you have it): export **CDXML** and **CDX** and open them in ChemDraw, and open one of your
-    ChemDraw files in CSZ. For a thorough check, follow the [ChemDraw check](chemdraw-check.md).
+    ChemDraw files in CSZ. Try grouped objects (Ctrl+G) and objects sent to the front or back too. For a thorough
+    check, follow the [ChemDraw check](chemdraw-check.md).
+14. **3D and quantum chemistry** (if you use Gaussian or ORCA): select a structure, File → Export → **3D, Gaussian,
+    ORCA…**. Turn the 3D view: does the geometry look sensible (also for a metal complex)? Save an input file and
+    start it in your program. Did it run without editing?
 
 At the end, three short questions help a lot:
 - What were the three most annoying things?
@@ -62,8 +66,10 @@ blocks every other connection.
 
 ## Known limitations of this beta
 
-- Not yet available: name → structure, pasting from other programs through the system clipboard, automatic saving.
-  CDXML and CDX files have not been checked in ChemDraw itself yet (task 13 helps).
+- Not yet available: name → structure. CDXML and CDX files, including groups and the stacking order, have not been
+  checked in ChemDraw itself yet (task 13 helps).
+- The 3D structures are a force-field starting point for an optimisation, not a final geometry. The Gaussian and
+  ORCA files have not yet been run in the real programs (task 14 helps).
 - The layout is made for PC and tablet; phones only get a basic layout.
 - Files saved with a beta may need to be opened again in a later version if the `.csz` format changes; keep your
   important structures also as Molfile.
@@ -81,6 +87,7 @@ Two ways, whichever is easier for you:
 CSZ version (next to the CSZ logo):
 Browser and device:
 ChemDraw version (only for task 13):
+Gaussian / ORCA version (only for task 14):
 
 Task | worked / worked, but… / stuck | what happened
 1    |                              |

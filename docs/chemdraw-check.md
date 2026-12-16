@@ -57,6 +57,16 @@ Open `scheme-test.cdxml` in ChemDraw: are arrows, conditions and compound number
    special characters ₂, °, Δ). Older ChemDraw versions without UTF-8 text may show them as "?".
 2. Save a drawing of your own in ChemDraw as **CDX**, open it in CSZ and compare.
 
+## Part E: groups and stacking order (beta 8)
+
+1. In CSZ, draw a structure with a label under it and an arrow next to it, select all three and group them (Ctrl+G).
+   Draw a filled rectangle over part of a structure and send it to the back (Page down with Shift), and put a text
+   behind a coloured shape (to front / to back in the object menu).
+2. Export as CDXML and as CDX and open both in ChemDraw. Does a click select the group as one object? Are the
+   rectangle and the text in front of or behind the other objects as in CSZ?
+3. In ChemDraw, group some objects and change their order (Object → Bring to Front / Send to Back), save as CDXML
+   and CDX and open the files in CSZ. Are the group (Arrange lists it) and the order the same?
+
 ## Known not to transfer
 
 CDXML has no equilibrium position (shifted half arrows), automatically shown lone pairs or highlights. Dotted lines

@@ -28,6 +28,7 @@
   },
   "devDependencies": {
     "chemical-elements": "^2.3.3",
+    "happy-dom": "^21.0.4",
     "typescript": "^7.0.2",
     "vite": "^8.4.0",
     "vite-plugin-singlefile": "^2.3.4",

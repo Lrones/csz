@@ -54,7 +54,7 @@ describe('network access in the source', () => {
     [/\bXMLHttpRequest\b|\bWebSocket\b|\bEventSource\b|\bsendBeacon\b|\bRTCPeerConnection\b|\bWebTransport\b/, []],
     [/\bwindow\.open\s*\(|\blocation\.(href|assign|replace)\b/, []],
     [/\bnew\s+(Shared)?Worker\s*\(/, []],
-    [/https?:\/\/(?!www\.w3\.org\/|www\.cambridgesoft\.com\/xml\/cdxml\.dtd|github\.com\/lrones\/csz\/ns\/)/, ['../src/io/structure-search.ts', '../src/pwa/csp.ts']],
+    [/https?:\/\/(?!www\.w3\.org\/|www\.cambridgesoft\.com\/xml\/cdxml\.dtd|github\.com\/lrones\/csz\/ns\/)/, ['../src/io/structure-search.ts', '../src/pwa/csp.ts', '../src/help.ts']], // help.ts: links the user can click (new tab, no data)
   ];
   it('the source files were found', () => {
     expect(Object.keys(sources).length).toBeGreaterThan(50);

@@ -1526,6 +1526,21 @@ section.collapsed > :not(h3) {
 .kind-grid button {
   padding: 3px 4px;
 }
+/* Bond kind pop-ups: pictogram above its name, one row per group (wide enough for a pen). */
+.kind-grid.bond-kinds.three {
+  grid-template-columns: repeat(3, minmax(64px, auto));
+}
+.kind-grid.bond-kinds.four {
+  grid-template-columns: repeat(4, minmax(64px, auto));
+}
+.kind-grid button.bond-kind {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 5px 6px;
+  font-size: 11px;
+}
 
 /* Drop-down menu in the top bar (Export). */
 details.menu {

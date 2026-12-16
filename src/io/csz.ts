@@ -1,11 +1,15 @@
+import { cleanScheme } from './color-schemes';
+import { normalizeStyle } from '../render/style';
 import { ARROW_KINDS, HEAD_STYLES, isPair, partsOf, type HeadStyle, BRACKET_KINDS, Molecule, type Arrow, type CurveEnd, type CurvedArrow, type Shape, SHAPE_KINDS, legacyRadius, type Atom, type Bond, type BondColoring, type Bracket, type Haptic, type RingFill, type Stacked, type TextBox } from '../model/molecule';
 
 /**
- * The .csz format: plain JSON, the source of truth for every drawing.
- * Version 0 is the prototype schema and may still change before 1.0.
+ * The .csz format: plain JSON, the source of truth for every drawing. Described in
+ * docs/csz-format.md. Version 1 is the format of CSZ 1.0; files of the prototype and the betas
+ * (version 0) are brought up to date by migrateCsz() and keep opening. Readers stay tolerant:
+ * unknown fields are dropped, invalid values fall back to their defaults.
  */
 export const CSZ_FORMAT = 'csz';
-export const CSZ_VERSION = 0;
+export const CSZ_VERSION = 1;
 
 export interface CszDocument {
   format: typeof CSZ_FORMAT;
@@ -39,6 +43,15 @@ function coloring(v: unknown): BondColoring | undefined {
 }
 
 const round = (v: number) => Math.round(v * 1e4) / 1e4;
+/** A coordinate: a finite number (anything else is refused, the file is invalid). */
+function coord(v: unknown): number {
+  if (typeof v !== 'number' || !Number.isFinite(v)) throw new Error('Invalid coordinate');
+  return round(v);
+}
+/** A whole number in [lo, hi], or undefined. */
+function int(v: unknown, lo: number, hi: number): number | undefined {
+  return typeof v === 'number' && Number.isInteger(v) && v >= lo && v <= hi ? v : undefined;
+}
 
 /** Group and stacking order (optional on atoms, texts, arrows, shapes, curved arrows). */
 function layerOut<T extends Stacked>(src: Stacked, out: T, order = true): T {
@@ -57,17 +70,19 @@ function validCollapsed(c: unknown): c is NonNullable<Atom['collapsed']> {
 
 /** Canonical key order so that saved files diff cleanly. Optional fields are omitted when unset. */
 function atomOut(a: Atom): Atom {
-  const out: Atom = { id: a.id, el: a.el, x: round(a.x), y: round(a.y), charge: a.charge ?? 0 };
+  const out: Atom = { id: a.id, el: String(a.el), x: coord(a.x), y: coord(a.y), charge: int(a.charge, -20, 20) ?? 0 };
   if (typeof a.z === 'number' && Number.isFinite(a.z) && Math.abs(a.z) > 1e-4) out.z = round(a.z);
-  if (a.abbr !== undefined) out.abbr = a.abbr;
-  if (a.isotope !== undefined) out.isotope = a.isotope;
+  if (typeof a.abbr === 'string') out.abbr = a.abbr;
+  const iso = int(a.isotope, 1, 400);
+  if (iso !== undefined) out.isotope = iso;
   if (a.chargeKind === 'formal' || a.chargeKind === 'ionic') out.chargeKind = a.chargeKind;
-  if (a.partial !== undefined) out.partial = a.partial;
-  if (a.partial !== undefined && typeof a.partialAngle === 'number' && Number.isFinite(a.partialAngle)) out.partialAngle = Math.round(a.partialAngle * 10) / 10;
-  if (a.radical) out.radical = a.radical;
-  if (a.lonePairs !== undefined) out.lonePairs = a.lonePairs;
+  if (a.partial === 'δ+' || a.partial === 'δ−') out.partial = a.partial;
+  if (out.partial !== undefined && typeof a.partialAngle === 'number' && Number.isFinite(a.partialAngle)) out.partialAngle = Math.round(a.partialAngle * 10) / 10;
+  if (a.radical === 1 || a.radical === 2) out.radical = a.radical;
+  if (typeof a.lonePairs === 'boolean') out.lonePairs = a.lonePairs;
   if (typeof a.showLabel === 'boolean' && a.el === 'C') out.showLabel = a.showLabel;
-  if (a.hCount !== undefined) out.hCount = a.hCount;
+  const h = int(a.hCount, 0, 12);
+  if (h !== undefined) out.hCount = h;
   for (const k of ['hAngle', 'chargeAngle', 'isoAngle'] as const) {
     const v = a[k];
     if (typeof v === 'number' && Number.isFinite(v)) out[k] = Math.round(v * 10) / 10;
@@ -93,8 +108,15 @@ function atomOut(a: Atom): Atom {
 }
 
 function bondOut(b: Bond): Bond {
-  const out: Bond = { id: b.id, a: b.a, b: b.b, order: b.order ?? 1, kind: b.kind ?? 'covalent', stereo: b.stereo ?? 'none' };
-  if (b.position !== undefined && out.order === 2) out.position = b.position;
+  const out: Bond = {
+    id: b.id,
+    a: b.a,
+    b: b.b,
+    order: b.order === 2 || b.order === 3 ? b.order : 1,
+    kind: (['covalent', 'dative', 'dashed', 'dotted'] as const).includes(b.kind) ? b.kind : 'covalent',
+    stereo: (['none', 'wedge', 'hash', 'wavy', 'bold'] as const).includes(b.stereo) ? b.stereo : 'none',
+  };
+  if ((b.position === -1 || b.position === 0 || b.position === 1) && out.order === 2) out.position = b.position;
   const col = coloring(b.colored);
   if (col !== undefined) out.colored = col;
   if (col === 'full' && (b.colorFrom === b.a || b.colorFrom === b.b)) out.colorFrom = b.colorFrom;
@@ -107,18 +129,18 @@ function bondOut(b: Bond): Bond {
 }
 
 function bracketOut(b: Bracket): Bracket {
-  const out: Bracket = { id: b.id, kind: BRACKET_KINDS.includes(b.kind) ? b.kind : 'square', x1: round(b.x1), y1: round(b.y1), x2: round(b.x2), y2: round(b.y2) };
+  const out: Bracket = { id: b.id, kind: BRACKET_KINDS.includes(b.kind) ? b.kind : 'square', x1: coord(b.x1), y1: coord(b.y1), x2: coord(b.x2), y2: coord(b.y2) };
   if (b.sup) out.sup = String(b.sup);
   if (b.sub) out.sub = String(b.sub);
   return out;
 }
 
 function textOut(t: TextBox): TextBox {
-  const out: TextBox = { id: t.id, x: round(t.x), y: round(t.y), text: String(t.text) };
+  const out: TextBox = { id: t.id, x: coord(t.x), y: coord(t.y), text: String(t.text) };
   if (t.kind === 'number') {
     out.kind = 'number';
     if (t.auto === true) out.auto = true;
-    if (typeof t.anchor === 'number') out.anchor = t.anchor;
+    if (typeof t.anchor === 'number' && Number.isInteger(t.anchor)) out.anchor = t.anchor;
   }
   if (Array.isArray(t.describes)) {
     const ids = t.describes.filter((v) => typeof v === 'number' && Number.isInteger(v));
@@ -217,10 +239,58 @@ export function serializeCsz(mol: Molecule, settings?: Record<string, unknown>):
   return JSON.stringify(toCsz(mol, settings), null, 1);
 }
 
+/**
+ * Migration layer: one step per format version, each taking a document of version n to n + 1.
+ * A step may only add or rename; it never drops data the user drew.
+ */
+const MIGRATIONS: ((doc: CszDocument) => void)[] = [
+  // 0 → 1 (CSZ 1.0). The prototype and betas had no separate setting for η-bound rings: they
+  // followed the aromatic circles option.
+  (doc) => {
+    const s = doc.settings;
+    if (s && s.hapticStyle === undefined && 'aromaticCircles' in s) s.hapticStyle = s.aromaticCircles === false ? 'ionic' : 'circle';
+  },
+];
+
+/** Brings a parsed document of any older version up to CSZ_VERSION (in place). */
+export function migrateCsz(doc: CszDocument): CszDocument {
+  let v = typeof doc.version === 'number' && Number.isInteger(doc.version) && doc.version >= 0 ? doc.version : 0;
+  if (v > CSZ_VERSION) throw new Error(`CSZ version ${doc.version} is newer than this app supports`);
+  for (; v < CSZ_VERSION; v++) MIGRATIONS[v](doc);
+  doc.version = CSZ_VERSION;
+  return doc;
+}
+
+const bool = (v: unknown) => (typeof v === 'boolean' ? v : undefined);
+const oneOf = <T extends string>(v: unknown, opts: readonly T[]) => (opts.includes(v as T) ? (v as T) : undefined);
+
+/**
+ * The view settings saved with a drawing, checked one by one: only known keys with valid
+ * values are kept (a manipulated file cannot smuggle anything else into the page).
+ */
+export function cleanSettings(raw: unknown): Record<string, unknown> | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const s = raw as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  const put = (k: string, v: unknown) => {
+    if (v !== undefined) out[k] = v;
+  };
+  put('style', typeof s.style === 'string' && s.style.length <= 80 && !/[<>"&\u0000-\u001f]/.test(s.style) ? s.style : undefined);
+  put('colors', oneOf(s.colors, ['mono', 'jmol'] as const));
+  for (const k of ['dativeArrows', 'showCip', 'aromaticCircles', 'bondGradient', 'endGradient']) put(k, bool(s[k]));
+  put('lonePairs', oneOf(s.lonePairs, ['off', 'dots', 'bar'] as const));
+  put('bondColoring', coloring(s.bondColoring));
+  put('hapticStyle', oneOf(s.hapticStyle, ['circle', 'dashed', 'ionic'] as const));
+  if (s.customStyle && typeof s.customStyle === 'object') put('customStyle', normalizeStyle(s.customStyle));
+  if (typeof s.exportScale === 'number' && Number.isFinite(s.exportScale)) put('exportScale', Math.min(1000, Math.max(10, s.exportScale)));
+  put('colorScheme', cleanScheme(s.colorScheme) ?? undefined);
+  return Object.keys(out).length ? out : undefined;
+}
+
 export function parseCsz(text: string): { molecule: Molecule; settings?: Record<string, unknown> } {
   const doc = JSON.parse(text) as CszDocument;
-  if (doc.format !== CSZ_FORMAT) throw new Error('Not a CSZ document');
-  if (doc.version > CSZ_VERSION) throw new Error(`CSZ version ${doc.version} is newer than this app supports`);
+  if (!doc || doc.format !== CSZ_FORMAT || !doc.molecule || typeof doc.molecule !== 'object') throw new Error('Not a CSZ document');
+  migrateCsz(doc);
   const mol = new Molecule();
   for (const a of doc.molecule.atoms) {
     if (typeof a.id !== 'number' || typeof a.el !== 'string') throw new Error('Invalid atom');
@@ -262,5 +332,5 @@ export function parseCsz(text: string): { molecule: Molecule; settings?: Record<
     mol.curves.set(out.id, out);
   }
   mol.syncNextId();
-  return { molecule: mol, settings: doc.settings };
+  return { molecule: mol, settings: cleanSettings(doc.settings) };
 }

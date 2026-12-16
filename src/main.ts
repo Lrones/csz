@@ -1,3 +1,4 @@
+import { STRICT_OFFLINE_POLICY } from './pwa/csp';
 import './style.css';
 import { analyse, expandAbbreviations, loadRDKit, molblockToMolecule, smilesToMolecule } from './chem/rdkit';
 import { appleKeys, cszFromHtml, isApple, pastedKind, smilesWord } from './io/clipboard';
@@ -59,7 +60,7 @@ function lockConnections(): void {
   connectionsLocked = true;
   const meta = document.createElement('meta');
   meta.httpEquiv = 'Content-Security-Policy';
-  meta.content = "connect-src 'self'";
+  meta.content = STRICT_OFFLINE_POLICY;
   document.head.prepend(meta);
 }
 if (strictOffline) lockConnections();
@@ -1437,10 +1438,6 @@ async function openFile(file: File): Promise<void> {
       text = embedded;
     }
     const { molecule, settings } = parseCsz(text);
-    // Files from before the separate η setting: η rings followed the aromatic circles option.
-    if (settings && settings.hapticStyle === undefined && 'aromaticCircles' in settings) {
-      settings.hapticStyle = settings.aromaticCircles === false ? 'ionic' : 'circle';
-    }
     if (settings) {
       // A colour scheme saved with the drawing is used for it and kept in this browser.
       const scheme = cleanScheme(settings.colorScheme);
@@ -2023,6 +2020,27 @@ autosaveBox.addEventListener('change', () => {
   if (backups.enabled) backups.changed();
   else void backups.clear();
   statusEl.textContent = backups.enabled ? 'The drawing is backed up in this browser and comes back on the next start.' : 'No backup: the drawing is gone when this page is closed (unless saved).';
+});
+// Settings → Privacy: remove everything CSZ keeps in this browser (shared computers).
+$('#forget-data').addEventListener('click', async () => {
+  const ok = window.confirm(
+    'Delete everything CSZ keeps in this browser?\n\nThe backup of the drawing, your templates, styles and colour schemes, the CAS token and all settings are removed. This cannot be undone. The drawing on screen stays open until you close the page; save it first if you need it.',
+  );
+  if (!ok) return;
+  backups.enabled = false; // no new backup of the drawing still on screen
+  autosaveBox.checked = false;
+  await backups.clear().catch(() => undefined);
+  try {
+    const keys: string[] = [];
+    for (let i = 0; i < (storage?.length ?? 0); i++) {
+      const k = storage!.key(i);
+      if (k?.startsWith('csz.')) keys.push(k);
+    }
+    for (const k of keys) storage!.removeItem(k);
+  } catch {
+    /* storage blocked: nothing was kept */
+  }
+  statusEl.textContent = 'All CSZ data in this browser was deleted. The next start begins with the default settings.';
 });
 void startDrawing();
 // The chemistry core loads while the app is idle, so the first SMILES, Clean or paste needs no wait.

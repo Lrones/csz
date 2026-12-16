@@ -74,7 +74,7 @@ Automated, in CI (`npm test`):
   structure search and the service worker; the search sends only the typed text and the CAS token
   goes only to CAS; the service worker handles only GET requests to the app itself.
 - [test/privacy-injection.test.ts](../test/privacy-injection.test.ts): a markup payload is put
-  into every single value of a CSZ document (about 150 values, replaced and appended), every
+  into every single value of a CSZ document that uses every kind of object (each value replaced and appended), every
   attribute and text of a CDXML file and the atoms of a Molfile; the drawing, the SVG export and
   the CDXML export never contain it as an element or attribute.
 
@@ -90,5 +90,5 @@ other hosts, 0 policy violations; both controls refused.
 ## Third-party code
 
 All libraries are bundled and run locally: RDKit.js (BSD-3-Clause), OpenChemLib (BSD-3-Clause),
-opentype.js (MIT), the Arimo and Tinos fonts (Apache-2.0). None of them is allowed to connect
+opentype.js (MIT), the Arimo and Tinos fonts (SIL Open Font License 1.1). None of them is allowed to connect
 anywhere by the policy above. See [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).

@@ -1,6 +1,6 @@
-# CSZ beta: notes for testers
+# CSZ: notes for testers
 
-Thank you for trying CSZ! This is an early beta. Things will break, and your feedback decides what gets fixed first.
+Thank you for trying CSZ! This is the release candidate of version 1.0. Things may still break, and your feedback decides what gets fixed first.
 
 ## Getting started
 
@@ -8,7 +8,8 @@ Thank you for trying CSZ! This is an early beta. Things will break, and your fee
    [latest release](https://github.com/Lrones/csz/releases) to use it offline.
 2. Open the file in a current Chrome, Edge, Firefox or Safari (desktop or tablet). Double-click is enough: it is one
    self-contained file and works offline. The web version is the same app; it also runs entirely in your browser. The first chemistry action may take a second while the chemistry engine loads.
-3. Press `?` or open the **Hotkeys** tab for all shortcuts.
+3. Press `?` or open the **Hotkeys** tab for all shortcuts. **Help** in the top bar (F1) explains everything and has
+   example drawings to start from.
 
 Quick tour:
 - Draw bonds by dragging, chains by zigzag strokes, rings by drawing a closed shape.
@@ -62,17 +63,18 @@ At the end, three short questions help a lot:
 Everything runs in your browser. Your drawings are never uploaded. The only network access is the optional
 structure search: when you click *Search*, only the text you typed is sent to PubChem (or to CAS Common Chemistry
 if you entered your own CAS token, which is stored only in your browser). The page's Content Security Policy
-blocks every other connection.
+blocks every other connection. Settings → Privacy → *Strictly offline* switches the search off too, and *Delete data in
+this browser* removes everything CSZ keeps there. Details: [privacy](privacy.md).
 
-## Known limitations of this beta
+## Known limitations
 
 - Not yet available: name → structure. CDXML and CDX files, including groups and the stacking order, have not been
   checked in ChemDraw itself yet (task 13 helps).
 - The 3D structures are a force-field starting point for an optimisation, not a final geometry. The Gaussian and
   ORCA files have not yet been run in the real programs (task 14 helps).
 - The layout is made for PC and tablet; phones only get a basic layout.
-- Files saved with a beta may need to be opened again in a later version if the `.csz` format changes; keep your
-  important structures also as Molfile.
+- The `.csz` format is fixed since 1.0 (version 1, [described here](csz-format.md)): files of the betas open in 1.0,
+  but files saved with 1.0 do not open in the old betas.
 
 ## Giving feedback
 

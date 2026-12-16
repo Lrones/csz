@@ -72,7 +72,7 @@
  "Bond menu",
  "Bonds",
  "Brackets: drag a rectangle or tap a structure. The pop-up picks [ ], ( ) or { }; right-click a bracket for charge or n.",
- "Built with RDKit.js and OpenChemLib (BSD licences), opentype.js (MIT) and the fonts Arimo and Tinos (Apache 2.0); all of them run locally. Details: [third-party notices](https://github.com/Lrones/csz/blob/main/THIRD_PARTY_NOTICES.md).",
+ "Built with RDKit.js and OpenChemLib (BSD licences), opentype.js (MIT) and the fonts Arimo and Tinos (SIL Open Font License); all of them run locally. Details: [third-party notices](https://github.com/Lrones/csz/blob/main/THIRD_PARTY_NOTICES.md).",
  "CAS API token",
  "CAS Common Chemistry API token",
  "CAS Common Chemistry API token for the online structure search (File menu)",

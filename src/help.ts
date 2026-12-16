@@ -140,7 +140,7 @@ function aboutHtml(version: string): string {
   const p = [
     t('CSZ {version} · chemical structure drawing in the browser.', { version }),
     N_('Free software under the [Apache License 2.0](https://github.com/Lrones/csz/blob/main/LICENSE). Source code, documentation and releases: [github.com/Lrones/csz](https://github.com/Lrones/csz).'),
-    N_('Built with RDKit.js and OpenChemLib (BSD licences), opentype.js (MIT) and the fonts Arimo and Tinos (Apache 2.0); all of them run locally. Details: [third-party notices](https://github.com/Lrones/csz/blob/main/THIRD_PARTY_NOTICES.md).'),
+    N_('Built with RDKit.js and OpenChemLib (BSD licences), opentype.js (MIT) and the fonts Arimo and Tinos (SIL Open Font License); all of them run locally. Details: [third-party notices](https://github.com/Lrones/csz/blob/main/THIRD_PARTY_NOTICES.md).'),
     N_('Found a mistake or missing something? Tell us in the [issue tracker](https://github.com/Lrones/csz/issues) and mention the version above. Please do not attach confidential structures there.'),
     N_('More: [privacy](https://github.com/Lrones/csz/blob/main/docs/privacy.md) · [the .csz format](https://github.com/Lrones/csz/blob/main/docs/csz-format.md).'),
   ];

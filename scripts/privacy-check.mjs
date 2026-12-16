@@ -74,8 +74,11 @@ async function session(browser, url, label) {
     await page.waitForTimeout(1500);
   });
   await step('examples', async () => {
+    await page.evaluate(() => document.querySelector('#help-open').click());
     const keys = await page.evaluate(() => [...document.querySelectorAll('[data-example]')].map((b) => b.dataset.example));
+    if (keys.length < 5) throw new Error(`only ${keys.length} examples found`);
     for (const k of keys) {
+      await page.evaluate(() => document.querySelector('#help-open').click());
       await page.evaluate((k) => document.querySelector(`[data-example="${k}"]`).click(), k);
       await page.waitForTimeout(400);
     }

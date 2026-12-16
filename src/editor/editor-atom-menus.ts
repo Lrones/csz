@@ -7,6 +7,7 @@ import { defaultHighlight, elementColor, genericFromTyped, isElementSymbol, show
 import { sameRing, type Atom, type Bond, type BondColoring, type Point } from '../model/molecule';
 import { hydrogenPosition, labelPartPositions, colorsWholeLabel, aromaticRings, hasLabel, ringCircleOverride } from '../render/render';
 import { applyBondTool, combineDativeWedge, type BondTool } from './sketch';
+import { BOND_ICONS } from './bond-tools';
 import { esc, BOND_HIGHLIGHT, RING_FILLS, isBlack, coloringButtons, FLIP_ICON, DELETE_BOND_ICON, pointInPolygon } from './editor-shared';
 import type { Editor } from './editor';
 
@@ -480,7 +481,7 @@ export function bondMenu(this: Editor, id: number): void {
   // The same pictograms as the bond buttons of the tool bar; the current type is marked.
   const current: BondTool =
     bd.kind !== 'covalent' ? (bd.kind as BondTool) : bd.stereo === 'wedge' || bd.stereo === 'hash' || bd.stereo === 'wavy' || bd.stereo === 'bold' ? bd.stereo : bd.order === 3 ? 'triple' : bd.order === 2 ? 'double' : 'single';
-  const icon = (k: string, l: string) => document.querySelector(`[data-bond="${k}"]`)?.innerHTML ?? esc(l);
+  const icon = (k: string, l: string) => BOND_ICONS[k as BondTool] ?? esc(l);
   const own = this.bondOwnColorControls(bd);
   this.menu.innerHTML =
     `<div class="bond-menu"><div class="bond-menu-main">` +

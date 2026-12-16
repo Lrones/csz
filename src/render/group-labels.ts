@@ -12,6 +12,8 @@ export interface Run {
   kind: 'normal' | 'sub' | 'sup' | 'italic';
   /** The symbol of the atom the bonds attach to. */
   anchor?: boolean;
+  /** Rest of the group name the anchor letter belongs to (Ph's P when reversed): coloured like the anchor. */
+  head?: boolean;
   width: number;
   /** Own colour of this piece (element colours of the other atoms in a label). */
   fill?: string;
@@ -29,7 +31,7 @@ export function colorRuns(runs: Run[], colors: 'mono' | 'jmol', colorH: boolean)
   const out: Run[] = [];
   let last = '#000';
   for (const r of runs) {
-    if (r.anchor) {
+    if (r.anchor || r.head) {
       out.push(r);
       last = '#000';
       continue;
@@ -68,6 +70,31 @@ export function colorRuns(runs: Run[], colors: 'mono' | 'jmol', colorH: boolean)
       else out.push({ text: piece, kind: 'normal', width: 0, fill });
       i += piece.length;
     }
+  }
+  return out;
+}
+
+/**
+ * Pieces of a known group's first run (or last run, reversed) round its anchor letter. Letters
+ * that belong to the same name as the anchor (the h of Ph, or the P before the h when the bond
+ * comes from the right and attaches at the h) are marked as head: they are the same atom, never an
+ * element of their own (P, B in Bn, Bu).
+ */
+function anchorPieces(t: string, kind: Seg['kind'], reversed: boolean): Seg[] {
+  const out: Seg[] = [];
+  const push = (text: string, extra: Partial<Seg> = {}) => text && out.push({ text, kind, ...extra });
+  if (reversed) {
+    const a = t.length - 1;
+    // The anchor letter is small (Ph, Bn, Bu): the name starts at the capital before it.
+    const cap = /[a-z]/.test(t[a]) ? Math.max(0, t.slice(0, a).search(/[A-Z][a-z]*$/)) : a;
+    push(t.slice(0, cap));
+    push(t.slice(cap, a), { head: true });
+    push(t[a], { anchor: true });
+  } else {
+    const small = /^[a-z]*/.exec(t.slice(1))![0].length;
+    push(t[0], { anchor: true });
+    push(t.slice(1, 1 + small), { head: true });
+    push(t.slice(1 + small));
   }
   return out;
 }
@@ -150,8 +177,8 @@ export function labelUnits(segs: Seg[]): Seg[][] {
       if (!units.length || start) units.push([]);
       const u = units[units.length - 1];
       const last = u[u.length - 1];
-      if (last && last.kind === sg.kind && !!last.anchor === !!sg.anchor) last.text += ch;
-      else u.push({ text: ch, kind: sg.kind, anchor: sg.anchor });
+      if (last && last.kind === sg.kind && !!last.anchor === !!sg.anchor && !!last.head === !!sg.head) last.text += ch;
+      else u.push({ text: ch, kind: sg.kind, anchor: sg.anchor, ...(sg.head ? { head: true } : {}) });
       if (sg.anchor) headDone = true;
     }
   }
@@ -172,8 +199,7 @@ export function placedGroupUnits(_mol: Molecule, atom: Atom, style: DrawingStyle
   if (isParsed(group)) segs = group.forward;
   else {
     const runs = labelRuns(group.label, fs).map((r) => ({ text: r.text, kind: r.kind }) as Seg);
-    const t = runs[0].text;
-    segs = [{ text: t[0], kind: runs[0].kind, anchor: true }, ...(t.length > 1 ? [{ text: t.slice(1), kind: runs[0].kind }] : []), ...runs.slice(1)];
+    segs = [...anchorPieces(runs[0].text, runs[0].kind, false), ...runs.slice(1)];
   }
   const units = labelUnits(segs);
   if (units.length < 2) return null;
@@ -224,10 +250,7 @@ export function groupLabel(mol: Molecule, atom: Atom, style: DrawingStyle): Grou
     segs = labelRuns(text, fs).map((r) => ({ text: r.text, kind: r.kind }));
     const k = reversed ? segs.length - 1 : 0;
     const t = segs[k].text;
-    const anchorCh = reversed ? t[t.length - 1] : t[0];
-    const rest = reversed ? t.slice(0, -1) : t.slice(1);
-    const parts: Seg[] = [{ text: anchorCh, kind: segs[k].kind, anchor: true }];
-    if (rest) parts[reversed ? 'unshift' : 'push']({ text: rest, kind: segs[k].kind });
+    const parts = anchorPieces(t, segs[k].kind, reversed);
     segs.splice(k, 1, ...parts);
   }
   return layoutSegs(segs, fs);
@@ -273,7 +296,7 @@ export function layoutSegs(segs: Seg[], fs: number): GroupLabel {
       anchorW = width;
       seen = true;
     }
-    runs.push({ text: sg.text, kind: sg.kind, width, anchor: sg.anchor, ...(sg.bold ? { bold: true } : {}) });
+    runs.push({ text: sg.text, kind: sg.kind, width, anchor: sg.anchor, ...(sg.head ? { head: true } : {}), ...(sg.bold ? { bold: true } : {}) });
     x += width;
   }
   if (!seen && runs.length) anchorW = runs[0].width;

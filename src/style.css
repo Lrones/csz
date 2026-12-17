@@ -2374,3 +2374,92 @@ details.menu .menu-form .search-hits button {
     border-bottom: 1px solid var(--border);
   }
 }
+
+/* Analysis window (elemental analysis, properties, duplicates) */
+.analysis-panel {
+  width: min(540px, calc(100% - 20px));
+  overflow: auto;
+}
+.an-section h4 {
+  margin: 4px 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+.an-table-wrap {
+  overflow-x: auto;
+}
+.an-table td {
+  white-space: nowrap;
+  vertical-align: middle;
+}
+.an-table tbody tr {
+  cursor: default;
+}
+.an-table input[type='text'] {
+  font: inherit;
+  padding: 1px 3px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+.an-table select {
+  font: inherit;
+  font-size: 11px;
+  padding: 0 2px;
+  width: auto;
+}
+.an-table .an-found {
+  width: 5.5em;
+}
+.an-table .an-tol-value {
+  width: 3.6em;
+}
+.an-tol {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.an-ok {
+  color: #15803d;
+  font-weight: 700;
+}
+.an-bad {
+  color: #b91c1c;
+  font-weight: 700;
+}
+.an-sentence-row {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  margin-top: 4px;
+}
+.an-sentence {
+  flex: 1;
+  margin: 0;
+  font-size: 12px;
+  user-select: text;
+}
+.an-props {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 1px 10px;
+  margin: 0;
+  font-size: 12px;
+}
+.an-props dt {
+  color: var(--muted);
+}
+.an-props dd {
+  margin: 0;
+  cursor: copy;
+}
+.an-dups {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 12px;
+}
+.an-dups li[data-group] {
+  cursor: default;
+}
+.an-dups li[data-group]:hover {
+  background: #fff3d6;
+}

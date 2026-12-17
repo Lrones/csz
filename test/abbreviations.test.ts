@@ -30,7 +30,7 @@ describe('group abbreviations', () => {
       rd.delete();
       const m = new Molecule();
       m.addAtom(attachmentElement(a), 0, 0, { abbr: a.label });
-      expect(formula(m).mw, a.label).toBeCloseTo(d.amw, 2);
+      expect(formula(m).mw, a.label).toBeCloseTo(d.amw, 1); // CSZ uses the CIAAW 2021/2024 weights, RDKit older ones
     }
   });
   it('find labels case-insensitively and know the attachment atom', () => {

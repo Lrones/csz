@@ -214,6 +214,21 @@ export function renderOverlay(this: Editor): void {
       over += `<line x1="${p.x * bl}" y1="${p.y * bl}" x2="${q.x * bl}" y2="${q.y * bl}" stroke="#1d4ed8" stroke-opacity="0.9" stroke-width="${lw * 1.5}" stroke-linecap="round"/>`;
     }
   }
+  // Atoms and bonds a panel row points at (analysis, fragments, NMR signals).
+  const pm = this.panelMarks;
+  if (pm) {
+    for (const id of pm.bonds) {
+      const b = this.mol.bonds.get(id);
+      if (!b) continue;
+      const p = this.mol.atom(b.a);
+      const q = this.mol.atom(b.b);
+      over += `<line x1="${p.x * bl}" y1="${p.y * bl}" x2="${q.x * bl}" y2="${q.y * bl}" stroke="#f59e0b" stroke-opacity="0.45" stroke-width="${0.26 * bl}" stroke-linecap="round" pointer-events="none"/>`;
+    }
+    for (const id of pm.atoms) {
+      const a = this.mol.atoms.get(id);
+      if (a) over += `<circle cx="${a.x * bl}" cy="${a.y * bl}" r="${0.24 * bl}" fill="#f59e0b" fill-opacity="0.4" pointer-events="none"/>`;
+    }
+  }
   over += this.ghostSvg();
   this.overlayLayer.innerHTML = over;
 }

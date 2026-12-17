@@ -1,4 +1,4 @@
-import { relieveCrowding } from '../model/layout';
+import { components, relieveCrowding } from '../model/layout';
 import { applyCollapse, expandLabel, planCollapse } from '../chem/collapse';
 import { analyse, cleanStructure, isRDKitLoaded, loadRDKit } from '../chem/rdkit';
 import { parseCsz, serializeCsz } from '../io/csz';
@@ -701,6 +701,31 @@ export class Editor {
 
   /** Boxes of the group whose Arrange button is under the pointer (model units). */
   groupPreview: { x1: number; y1: number; x2: number; y2: number }[] = [];
+
+  /** Atoms and bonds a panel points at (an analysis row under the pointer); drawn over the drawing. */
+  panelMarks: { atoms: number[]; bonds: number[] } | null = null;
+
+  /** Marks atoms and bonds for a panel (null clears); does not change the drawing or the selection. */
+  setPanelMarks(marks: { atoms: Iterable<number>; bonds?: Iterable<number> } | null): void {
+    this.panelMarks = marks ? { atoms: [...marks.atoms], bonds: [...(marks.bonds ?? [])] } : null;
+    this.renderOverlay();
+  }
+
+  /**
+   * The separate structures of the drawing (connected pieces, η bonds included), each with its
+   * atom ids, its bond ids and a copy of it. Single atoms (counter-ions, free labels) are left out.
+   */
+  structurePieces(): { atoms: number[]; bonds: number[]; mol: Molecule }[] {
+    return components(this.mol, this.mol.atoms.keys())
+      .filter((ids) => ids.length > 1)
+      .map((ids) => {
+        const keep = new Set(ids);
+        const bonds = [...this.mol.bonds.values()].filter((b) => keep.has(b.a) && keep.has(b.b)).map((b) => b.id);
+        const mol = this.mol.subset(ids);
+        mol.brackets.clear();
+        return { atoms: ids, bonds, mol };
+      });
+  }
 
   emitChange(): void {
     this.emitInfoOnly();

@@ -17,7 +17,7 @@ describe('RDKit chemistry core', () => {
       const rd = R.get_mol(smi)!;
       const d = JSON.parse(rd.get_descriptors());
       rd.delete();
-      expect(formula(m).mw, smi).toBeCloseTo(d.amw, 2);
+      expect(formula(m).mw, smi).toBeCloseTo(d.amw, 1); // CSZ uses the CIAAW 2021/2024 weights, RDKit older ones
       expect(formula(m).exactMass, smi).toBeCloseTo(d.exactmw, 3);
     }
   });

@@ -443,3 +443,104 @@ function metalShell(mol: Molecule, part: number[]): Set<number> {
   }
   return out;
 }
+
+/** The drawing as RDKit sees it (groups expanded, hydrogen and partial bonds left out), or null. */
+async function rdkitMol(mol: Molecule): Promise<{ R: RDKitModule; rd: NonNullable<ReturnType<RDKitModule['get_mol']>> } | null> {
+  if (!mol.atoms.size || mol.haptics.size) return null;
+  if ([...mol.atoms.values()].some((a) => !a.abbr && isPlaceholder(a.el))) return null;
+  const R = await loadRDKit();
+  const full = (await expandAbbreviations(mol)).clone();
+  for (const b of [...full.bonds.values()]) if (b.kind === 'dashed' || b.kind === 'dotted') full.removeBond(b.id);
+  const rd = R.get_mol(toMolfileV3000(full));
+  return rd ? { R, rd } : null;
+}
+
+/** Molecular properties from RDKit (Crippen logP and MR, TPSA, H-bond donors and acceptors...). */
+export interface Descriptors {
+  logP: number;
+  mr: number;
+  tpsa: number;
+  hbd: number;
+  hba: number;
+  lipinskiHbd: number;
+  lipinskiHba: number;
+  rotatable: number;
+  heavyAtoms: number;
+  fsp3: number;
+  rings: number;
+  aromaticRings: number;
+  stereocentres: number;
+  unspecifiedStereocentres: number;
+  amw: number;
+}
+
+/** RDKit descriptors of the structure, or null where RDKit cannot take it (η bonds, placeholders). */
+export async function descriptors(mol: Molecule): Promise<Descriptors | null> {
+  const got = await rdkitMol(mol);
+  if (!got) return null;
+  try {
+    const d = JSON.parse(got.rd.get_descriptors()) as Record<string, number>;
+    return {
+      logP: d.CrippenClogP,
+      mr: d.CrippenMR,
+      tpsa: d.tpsa,
+      hbd: d.NumHBD,
+      hba: d.NumHBA,
+      lipinskiHbd: d.lipinskiHBD,
+      lipinskiHba: d.lipinskiHBA,
+      rotatable: d.NumRotatableBonds,
+      heavyAtoms: d.NumHeavyAtoms,
+      fsp3: d.FractionCSP3,
+      rings: d.NumRings,
+      aromaticRings: d.NumAromaticRings,
+      stereocentres: d.NumAtomStereoCenters,
+      unspecifiedStereocentres: d.NumUnspecifiedAtomStereoCenters,
+      amw: d.amw,
+    };
+  } finally {
+    got.rd.delete();
+  }
+}
+
+/** Identity keys of one structure, for finding duplicates, stereoisomers and tautomers. */
+export interface StructureKeys {
+  /** Canonical isomeric SMILES: equal = the same compound. */
+  smiles: string;
+  /** Canonical SMILES without stereo: equal = stereoisomers (or the same compound). */
+  flat: string;
+  /** Standard InChI (mobile H for heteroatom tautomers). */
+  inchi: string;
+  /** Non-standard InChI with keto-enol and 1,5-tautomerism (-KET -15T). */
+  inchiTaut: string;
+  /** Canonical SMILES of the heavy-atom skeleton with single bonds: equal + same formula = H and double bonds moved. */
+  skeleton: string;
+}
+
+export async function structureKeys(mol: Molecule): Promise<StructureKeys | null> {
+  const got = await rdkitMol(mol);
+  if (!got) return null;
+  const { R, rd } = got;
+  try {
+    const keys: StructureKeys = { smiles: rd.get_smiles(), flat: rd.get_smiles(JSON.stringify({ doIsomericSmiles: false })), inchi: '', inchiTaut: '', skeleton: '' };
+    try {
+      keys.inchi = rd.get_inchi();
+      keys.inchiTaut = rd.get_inchi('-KET -15T');
+    } catch {
+      /* no InChI for this structure */
+    }
+    const flatMol = (await expandAbbreviations(mol)).clone();
+    for (const b of [...flatMol.bonds.values()]) {
+      if (b.kind === 'dashed' || b.kind === 'dotted') flatMol.removeBond(b.id);
+      else (b.order = 1), (b.stereo = 'none');
+    }
+    for (const a of flatMol.atoms.values()) (a.hCount = undefined), (a.radical = undefined);
+    const sk = R.get_mol(toMolfileV3000(flatMol));
+    if (sk) {
+      keys.skeleton = sk.get_smiles(JSON.stringify({ doIsomericSmiles: false }));
+      sk.delete();
+    }
+    return keys;
+  } finally {
+    rd.delete();
+  }
+}

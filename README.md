@@ -33,7 +33,7 @@ convert. It is made for research and publications in organic, organometallic and
 - **Help** is in the app (top bar → Help, or F1), with example drawings. Testers: [notes for testers](docs/beta-testing.md).
   What is new: [release notes](docs/release-notes.md).
 
-Status: release candidate of version 1.0 (`1.0.0-rc.1`). Every Muss requirement has a test or a documented check:
+Status: release candidate of version 1.0 (`1.0.0-rc.2`). Every Muss requirement has a test or a documented check:
 [acceptance list](docs/acceptance-1.0.md).
 
 ## Documentation

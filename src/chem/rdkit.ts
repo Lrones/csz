@@ -477,6 +477,36 @@ async function rdkitMol(mol: Molecule): Promise<{ R: RDKitModule; rd: NonNullabl
   return rd ? { R, rd } : null;
 }
 
+/**
+ * Substructure matches of each SMARTS pattern, as atom ids of the drawing (atoms added by
+ * expanding group labels are left out); null where RDKit cannot take the structure.
+ */
+export async function substructureMatches(mol: Molecule, patterns: string[]): Promise<number[][][] | null> {
+  if (!mol.atoms.size || mol.haptics.size) return null;
+  if ([...mol.atoms.values()].some((a) => !a.abbr && isPlaceholder(a.el))) return null;
+  const R = await loadRDKit();
+  const full = (await expandAbbreviations(mol)).clone();
+  for (const b of [...full.bonds.values()]) if (b.kind === 'dashed' || b.kind === 'dotted') full.removeBond(b.id);
+  const rd = R.get_mol(toMolfileV3000(full));
+  if (!rd) return null;
+  const ids = [...full.atoms.keys()];
+  try {
+    return patterns.map((smarts) => {
+      const qm = R.get_qmol(smarts);
+      if (!qm) return [];
+      try {
+        const raw = JSON.parse(rd.get_substruct_matches(qm)) as { atoms: number[] }[] | Record<string, never>;
+        if (!Array.isArray(raw)) return [];
+        return raw.map((m) => m.atoms.map((i) => ids[i]).filter((id) => id !== undefined && mol.atoms.has(id))).filter((m) => m.length);
+      } finally {
+        qm.delete();
+      }
+    });
+  } finally {
+    rd.delete();
+  }
+}
+
 /** Molecular properties from RDKit (Crippen logP and MR, TPSA, H-bond donors and acceptors...). */
 export interface Descriptors {
   logP: number;

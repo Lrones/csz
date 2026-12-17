@@ -39,3 +39,11 @@ The HRMS window simulates only the selection (a structure or part of one); witho
 - **Int. %** adds the fragment's isotope pattern to the simulated spectrum at that height, in % of the parent ion's most abundant peak (0 = not shown, the default; above 100 the fragment becomes the base peak). There are no predicted intensities. Fragment peaks are labelled in orange; with fragments shown the peak list gets a Species column.
 - **Clear** removes the marks in the selection (bonds with a selected end), or all marks when nothing is selected.
 - The marks are not saved with the drawing. Closing the window hides them; when it is opened again in the same session, the marks of bonds that still exist come back, with the intensities and ion types of the fragments. Hovering a peak row (or the parent ion line above the plot) puts the plot marker on that peak, for the parent ion too. The whole intact structure is not listed again (it is the parent ion).
+
+## IR bands
+
+The Analysis window lists typical IR ranges (cm⁻¹, textbook values) of the functional groups
+found in the structure by SMARTS (`src/chem/ir-bands.ts`), as a guide for assigning a measured
+spectrum without a calculation. A more specific group hides a more general one on the same
+atoms (ester C=O instead of ketone C=O). Hover a row to see the atoms. For calculated spectra
+open a Gaussian or ORCA frequency job (`qc-output.md`).

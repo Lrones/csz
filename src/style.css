@@ -2540,3 +2540,9 @@ details.menu .menu-form .search-hits button {
 .qo-plot .profile {
   fill: none;
 }
+.an-ir-wrap {
+  max-height: 180px;
+}
+.an-ir tbody tr:hover {
+  background: #fff3d6;
+}

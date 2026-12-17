@@ -40,6 +40,7 @@ import { initStyleDialog } from './style-dialog';
 import { initMassSpectrumPanel } from './ms-panel';
 import { initQcPanel } from './qc-panel';
 import { initAnalysisPanel } from './analysis-panel';
+import { initFragmentPanel } from './fragment-panel';
 import { initPwa } from './pwa/register';
 import { Autosave, backupAge, indexedDbStore } from './io/autosave';
 import { deleteTemplate, exportTemplates, importTemplates, loadTemplates, renameTemplate, saveTemplate, templateCategories, templateMolecule, userTemplates, type UserTemplate } from './io/user-templates';
@@ -88,6 +89,7 @@ const editor = new Editor($('#canvas') as unknown as SVGSVGElement, $('#context-
     queueMicrotask(() => msPanel.refresh());
     queueMicrotask(() => qcPanel.refresh());
     queueMicrotask(() => analysisPanel.refresh());
+    queueMicrotask(() => fragmentPanel.refresh());
     queueMicrotask(() => markToolKinds()); // a bracket's menu sets the kind for new brackets
     queueMicrotask(showEmptyHint);
     queueMicrotask(() => refreshGroupList());
@@ -120,6 +122,8 @@ const msPanel = initMassSpectrumPanel(editor, $('.canvas-wrap'));
 const qcPanel = initQcPanel(editor, $('.canvas-wrap'), (name, content, type) => download(name, content, type));
 // Elemental analysis, RDKit properties, duplicates and tautomers.
 const analysisPanel = initAnalysisPanel(editor, $('.canvas-wrap'));
+// HRMS fragments from bonds marked as cleavage sites.
+const fragmentPanel = initFragmentPanel(editor, $('.canvas-wrap'));
 
 // Structure properties: a movable window, opened from the top bar; closed at start.
 const propsPanel = $('#props-panel');
@@ -1925,6 +1929,7 @@ const commands: Record<string, () => void> = {
   hrms: () => msPanel.toggle(),
   qc: () => qcPanel.open(),
   analysis: () => analysisPanel.toggle(),
+  fragments: () => fragmentPanel.toggle(),
   // Group abbreviations are written out in full (needs RDKit for their layout).
   'export-mol': async () =>
     download('structure.mol', toMolfileV3000(await expandAbbreviations(editor.mol), 'CSZ export'), 'chemical/x-mdl-molfile'),

@@ -214,6 +214,20 @@ export function renderOverlay(this: Editor): void {
       over += `<line x1="${p.x * bl}" y1="${p.y * bl}" x2="${q.x * bl}" y2="${q.y * bl}" stroke="#1d4ed8" stroke-opacity="0.9" stroke-width="${lw * 1.5}" stroke-linecap="round"/>`;
     }
   }
+  // Cleavage sites for HRMS fragments: a red cut across the middle of the bond.
+  for (const id of this.cutMarks) {
+    const b = this.mol.bonds.get(id);
+    if (!b) continue;
+    const p = this.mol.atom(b.a);
+    const q = this.mol.atom(b.b);
+    const len = Math.hypot(q.x - p.x, q.y - p.y) || 1;
+    const nx = -(q.y - p.y) / len;
+    const ny = (q.x - p.x) / len;
+    const mx = (p.x + q.x) / 2;
+    const my = (p.y + q.y) / 2;
+    const h = 0.28;
+    over += `<line x1="${(mx - nx * h) * bl}" y1="${(my - ny * h) * bl}" x2="${(mx + nx * h) * bl}" y2="${(my + ny * h) * bl}" stroke="#dc2626" stroke-width="${lw * 1.6}" stroke-dasharray="${lw * 2.5} ${lw * 1.5}" stroke-linecap="round" pointer-events="none"/>`;
+  }
   // Atoms and bonds a panel row points at (analysis, fragments, NMR signals).
   const pm = this.panelMarks;
   if (pm) {

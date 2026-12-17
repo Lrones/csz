@@ -159,6 +159,12 @@ export function onPointerDown(this: Editor, e: PointerEvent): void {
     }
   }
   const p = this.toModel(e);
+  if (this.bondPicker) {
+    // Marking cleavage sites: a bond toggles, anything else is ignored (nothing is drawn).
+    const hit = this.hitTest(p);
+    if (hit?.type === 'bond') this.bondPicker(hit.id);
+    return;
+  }
   if (e.pointerType !== 'mouse') {
     // Touch / pen: there is no hover, so hit-test here; a long press opens the context menu.
     this.setHover(this.hitTest(p));

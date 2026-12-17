@@ -705,6 +705,15 @@ export class Editor {
   /** Atoms and bonds a panel points at (an analysis row under the pointer); drawn over the drawing. */
   panelMarks: { atoms: number[]; bonds: number[] } | null = null;
 
+  /** Bonds marked as cleavage sites (HRMS fragments); drawn as a red cut across the bond. */
+  cutMarks = new Set<number>();
+
+  /**
+   * While set, a click on a bond calls it instead of drawing (the fragment window marks
+   * cleavage sites this way); other clicks do nothing.
+   */
+  bondPicker: ((bondId: number) => void) | null = null;
+
   /** Marks atoms and bonds for a panel (null clears); does not change the drawing or the selection. */
   setPanelMarks(marks: { atoms: Iterable<number>; bonds?: Iterable<number> } | null): void {
     this.panelMarks = marks ? { atoms: [...marks.atoms], bonds: [...(marks.bonds ?? [])] } : null;

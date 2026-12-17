@@ -2463,3 +2463,21 @@ details.menu .menu-form .search-hits button {
 .an-dups li[data-group]:hover {
   background: #fff3d6;
 }
+
+/* MS fragments window */
+.fragment-panel {
+  width: min(440px, calc(100% - 20px));
+}
+.fr-controls {
+  flex-wrap: wrap;
+}
+.fr-mark.active {
+  background: #fde2e2;
+  border-color: #dc2626;
+}
+.fr-table tbody tr {
+  cursor: default;
+}
+.fr-table tbody tr:hover {
+  background: #fff3d6;
+}

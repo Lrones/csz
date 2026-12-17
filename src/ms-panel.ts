@@ -108,6 +108,7 @@ export function initMassSpectrumPanel(editor: Editor, host: HTMLElement): { togg
     <div class="ms-tools">
       <button type="button" class="ms-full" title="Show the whole isotope pattern">Whole pattern</button>
       <span class="ms-hint">Click a peak to zoom in · wheel zooms</span>
+      <button type="button" data-cmd="fragments" title="Fragments: mark bonds that may break and get the m/z of every fragment">Fragments</button>
       <button type="button" class="ms-copy" title="Copy the peak list as a table (tab separated)">Copy list</button>
     </div>
     <div class="ms-table-wrap"><table class="ms-table"><thead><tr><th>m/z</th><th>Rel. %</th><th>Isotopes</th></tr></thead><tbody></tbody></table></div>

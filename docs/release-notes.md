@@ -4,6 +4,10 @@ Firefox, Safari; PC or tablet). It is one self-contained file, works offline and
 Please read the [notes for testers](https://github.com/Lrones/csz/blob/main/docs/beta-testing.md) for a quick
 tour, known limitations and how to give feedback.
 
+New in 1.0.0-rc.2 (updates of the installed app):
+- The online version and the installed app (PWA) now pick up a new version reliably: it is fetched past the browser's cache and taken at the next start when nothing would be lost (otherwise the "Reload" bar asks as before). When the app comes back from the background it looks for a new version too
+- If your browser or installed app still shows an older version (e.g. beta 6): open https://lrones.github.io/csz/, wait for the bar "A new version of CSZ is ready" and choose **Reload** once; from then on updates arrive by themselves
+
 New in 1.0.0-rc.1 (version 1.0: confidentiality check, help and examples):
 - **Help** (top bar, F1): getting started, drawing, labels and stereo, schemes and mechanisms, styles and colours, files and formats, tablet and offline use, privacy, and About (version, licence, sources)
 - **Examples** (Help or File → Examples…): a reaction scheme with conditions, an SN2 mechanism with curved arrows, metal complexes (ferrocene, Zeise's anion, cisplatin, Wilkinson's catalyst), stereochemistry with R/S and E/Z, colours and filled rings

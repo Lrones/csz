@@ -2162,7 +2162,16 @@ $('#zoom-level').addEventListener('click', () => editor.setZoom(1));
 $('#zoom-fit').addEventListener('click', () => editor.fit());
 
 // Installed app: offline copy, "Install app" in the File menu, updates, files opened with CSZ.
-initPwa({ status: (t) => (statusEl.textContent = t), openFile: (f) => void openFile(f).then(markFileState) }, $<HTMLButtonElement>('#install-app'));
+initPwa(
+  {
+    status: (t) => (statusEl.textContent = t),
+    openFile: (f) => void openFile(f).then(markFileState),
+    // An update reloads the page: fine for an empty drawing, or an unchanged one the autosave brings back.
+    canReloadNow: () => drawingEmpty() || (backups.enabled && backups.available && editor.serialize() === fileState),
+    beforeReload: () => backups.flush(),
+  },
+  $<HTMLButtonElement>('#install-app'),
+);
 
 // Apple devices: key names as on their keyboard (⌘Z instead of Ctrl+Z) in every text and
 // tooltip, also in menus and status messages written later.

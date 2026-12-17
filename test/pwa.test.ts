@@ -18,6 +18,11 @@ describe('installable app (PWA)', () => {
     expect(sw).toContain('csz-1.2.3-');
   });
 
+  it('new version is fetched past the HTTP cache (no stale page in the new cache)', () => {
+    const sw = serviceWorkerSource('1.2.3', ['index.html']);
+    expect(sw).toContain("new Request(f, { cache: 'reload' })");
+  });
+
   it('cache name changes with the file list (new build = new cache)', () => {
     expect(hashFiles(['a', 'b'])).toBe(hashFiles(['b', 'a']));
     expect(hashFiles(['a', 'b'])).not.toBe(hashFiles(['a', 'c']));

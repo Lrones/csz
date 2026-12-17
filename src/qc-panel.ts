@@ -91,6 +91,7 @@ export function initQcPanel(
         ['opt', 'Optimisation'],
         ['sp', 'Single point'],
         ['freq', 'Frequencies'],
+        ['nmr', 'NMR shielding (GIAO)'],
       ])}</select></label>
       <label>Method <select data-k="method">${opts(METHODS.map((m) => [m.id, m.label]))}</select></label>
       <label>Basis set <select data-k="basis">${opts(BASIS_SETS.map((b) => [b.id, b.id]))}</select></label>
@@ -119,6 +120,7 @@ export function initQcPanel(
       <button type="button" class="qc-copy" title="Copy the input file shown above">Copy</button>
       <button type="button" class="qc-xyz" title="Save the 3D coordinates as XYZ (Å)">XYZ</button>
       <button type="button" class="qc-mol" title="Save the 3D structure as Molfile (with bonds)">MOL 3D</button>
+      <button type="button" data-cmd="open" title="Open a Gaussian (.log, .out) or ORCA (.out) output file: energies, final structure, IR/Raman spectrum, NMR shieldings">Open output…</button>
     </div>
     <p class="note qc-note">Computed in this browser; nothing leaves this device. The force-field geometry is a starting point for the optimisation.</p>`;
   host.appendChild(el);

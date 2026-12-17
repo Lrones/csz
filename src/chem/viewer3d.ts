@@ -40,6 +40,8 @@ function shade(hex: string, f: number): string {
 
 export interface Viewer3D {
   show(g: Geometry3D | null): void;
+  /** Draws a changed geometry of the same molecule without turning or zooming (animation). */
+  frame(g: Geometry3D): void;
   resize(): void;
 }
 
@@ -188,6 +190,10 @@ export function createViewer(canvas: HTMLCanvasElement): Viewer3D {
       geom = g;
       if (!same) rot = [...IDENTITY];
       fit();
+      draw();
+    },
+    frame(g) {
+      geom = g;
       draw();
     },
     resize: draw,

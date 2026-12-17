@@ -6,7 +6,7 @@ import type { Geometry3D } from '../chem/geometry3d';
 import { isotopeMass } from '../model/elements';
 
 export type Program = 'gaussian' | 'orca';
-export type JobType = 'opt' | 'opt-freq' | 'sp' | 'freq';
+export type JobType = 'opt' | 'opt-freq' | 'sp' | 'freq' | 'nmr';
 export type Dispersion = 'none' | 'D3BJ' | 'D3' | 'D4';
 export type SolventModel = 'CPCM' | 'SMD';
 
@@ -152,8 +152,8 @@ export function electrons(g: Geometry3D, charge: number): number {
   return g.atoms.reduce((n, a) => n + atomicNumber(a.el), 0) - charge;
 }
 
-const JOB_GAUSSIAN: Record<JobType, string> = { opt: 'Opt', 'opt-freq': 'Opt Freq', sp: 'SP', freq: 'Freq' };
-const JOB_ORCA: Record<JobType, string> = { opt: 'Opt', 'opt-freq': 'Opt Freq', sp: 'SP', freq: 'Freq' };
+const JOB_GAUSSIAN: Record<JobType, string> = { opt: 'Opt', 'opt-freq': 'Opt Freq', sp: 'SP', freq: 'Freq', nmr: 'NMR=GIAO' };
+const JOB_ORCA: Record<JobType, string> = { opt: 'Opt', 'opt-freq': 'Opt Freq', sp: 'SP', freq: 'Freq', nmr: 'NMR' };
 
 export function toGaussian(g: Geometry3D, s: QcSettings): string {
   const method = METHODS.find((m) => m.id === s.method);

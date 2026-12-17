@@ -2516,4 +2516,27 @@ details.menu .menu-form .search-hits button {
 }
 .ms-plot .peak-label.frag {
   fill: #b45309;
+
+/* QC output window */
+.qcout-panel {
+  width: min(500px, calc(100% - 20px));
+}
+.qcout-panel .qc-view-wrap {
+  height: 200px;
+}
+.qo-table tbody tr {
+  cursor: pointer;
+}
+.qo-table tbody tr.active {
+  background: var(--accent-soft);
+}
+.qo-nmr-table tbody tr {
+  cursor: default;
+}
+.qo-refs input {
+  font: inherit;
+  width: 5em;
+}
+.qo-plot .profile {
+  fill: none;
 }

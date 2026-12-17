@@ -86,7 +86,7 @@ export const HELP_SECTIONS: HelpSection[] = [
       N_('**.csz** is CSZ’s own file (open JSON, described in the documentation): it keeps everything exactly as drawn, and files of older versions keep opening.'),
       N_('**Open**: .csz, SVG and PNG made by CSZ, ChemDraw CDXML and CDX, Molfile (V2000 and V3000) and SDF. **Export**: SVG (vector, editable in CSZ), PNG at 300 or 600 dpi (editable in CSZ), PDF and EPS (vector), CDXML and CDX for ChemDraw, Molfile V3000, SMILES and InChI.'),
       N_('**Clipboard**: [[Ctrl]]+[[C]] copies the selection (or everything) as a picture (SVG and PNG) for Word, PowerPoint and other programs, and as data for CSZ. [[Ctrl]]+[[V]] reads SMILES, Molfiles, CDXML and CSZ.'),
-      N_('**3D and quantum chemistry**: File → Export → 3D, Gaussian, ORCA… makes force-field pre-optimised 3D coordinates and input files (.gjf, .inp, XYZ), computed in the browser.'),
+      N_('**3D and quantum chemistry**: File → Export → 3D, Gaussian, ORCA… makes force-field pre-optimised 3D coordinates and input files (.gjf, .inp, XYZ), computed in the browser. File → Open reads Gaussian and ORCA output (.log, .out): energies, final structure with stereo, animated normal modes, IR/Raman spectrum and NMR shifts.'),
       N_('**Backup**: the last drawing is kept in this browser and comes back after a closed tab or a crash (Settings → Drawing). It is a safety net, not a replacement for saving files.'),
     ],
   },

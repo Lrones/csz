@@ -217,33 +217,55 @@ export async function smilesToMolecule(smiles: string): Promise<Molecule | null>
   const rd = R.get_mol(smiles.trim());
   if (!rd) return null;
   try {
-    const mol = freshLayout(rd);
-    layoutCages(mol);
-    metallacyclopropanesToEta2(mol);
-    straightenCumulated(mol);
-    const laidOut = layoutCoordinationCentres(mol, undefined, false, centreStereo(mol, smiles));
-    clearMassNumbers(mol);
-    straightenCumulated(mol);
-    // Nearly vertical or horizontal bonds become exactly so (centres laid out on their template
-    // already are).
-    // Organic parts too (CoordGen sets fused rings such as caffeine's slightly askew).
-    for (const part of components(mol, mol.atoms.keys())) {
-      // Branches that run into each other (phenyls of neighbouring PPh3) are turned apart; the
-      // metals and their donor atoms keep the template geometry.
-      resolveOverlaps(mol, part, metalShell(mol, part));
-      relieveCrowding(mol, part, metalShell(mol, part), 30, true);
-      if (part.some((id) => laidOut.has(id))) continue;
-      rotateAtoms(mol, part, straightenAngle(mol, part));
-    }
-    // Salts and mixtures: CoordGen packs the parts tightly, so that ions touch; they are
-    // set side by side in the order written.
-    const parts = components(mol, mol.atoms.keys()).sort((a, b) => Math.min(...a) - Math.min(...b));
-    lineUpParts(mol, parts);
-    placeCounterions(mol, parts);
-    return mol;
+    return layoutRd(rd, smiles);
   } finally {
     rd.delete();
   }
+}
+
+/**
+ * A 3D structure (V3000 Molfile with all atoms, e.g. from perceive.ts) as a drawing: stereo
+ * taken from the 3D coordinates, hydrogens folded into their atoms, new 2D layout. Atom ids
+ * follow the order of the non-hydrogen atoms of the Molfile. Null when RDKit refuses it.
+ */
+export async function molblock3DToMolecule(molblock: string): Promise<Molecule | null> {
+  const R = await loadRDKit();
+  const rd = R.get_mol(molblock);
+  if (!rd) return null;
+  try {
+    rd.remove_hs_in_place();
+    return layoutRd(rd);
+  } finally {
+    rd.delete();
+  }
+}
+
+/** New 2D layout of an RDKit molecule with CSZ's rules (coordination centres, cages, salts). */
+function layoutRd(rd: NonNullable<ReturnType<RDKitModule['get_mol']>>, smiles = ''): Molecule {
+  const mol = freshLayout(rd);
+  layoutCages(mol);
+  metallacyclopropanesToEta2(mol);
+  straightenCumulated(mol);
+  const laidOut = layoutCoordinationCentres(mol, undefined, false, smiles ? centreStereo(mol, smiles) : undefined);
+  clearMassNumbers(mol);
+  straightenCumulated(mol);
+  // Nearly vertical or horizontal bonds become exactly so (centres laid out on their template
+  // already are).
+  // Organic parts too (CoordGen sets fused rings such as caffeine's slightly askew).
+  for (const part of components(mol, mol.atoms.keys())) {
+    // Branches that run into each other (phenyls of neighbouring PPh3) are turned apart; the
+    // metals and their donor atoms keep the template geometry.
+    resolveOverlaps(mol, part, metalShell(mol, part));
+    relieveCrowding(mol, part, metalShell(mol, part), 30, true);
+    if (part.some((id) => laidOut.has(id))) continue;
+    rotateAtoms(mol, part, straightenAngle(mol, part));
+  }
+  // Salts and mixtures: CoordGen packs the parts tightly, so that ions touch; they are
+  // set side by side in the order written.
+  const parts = components(mol, mol.atoms.keys()).sort((a, b) => Math.min(...a) - Math.min(...b));
+  lineUpParts(mol, parts);
+  placeCounterions(mol, parts);
+  return mol;
 }
 
 /** @SP / @OH stereo of the SMILES, by atom id (atoms come in SMILES order, ids in that order). */

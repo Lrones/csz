@@ -2464,20 +2464,32 @@ details.menu .menu-form .search-hits button {
   background: #fff3d6;
 }
 
-/* MS fragments window */
-.fragment-panel {
-  width: min(440px, calc(100% - 20px));
-}
-.fr-controls {
+/* HRMS fragments (marked cleavage sites) */
+.ms-frag-tools {
   flex-wrap: wrap;
 }
-.fr-mark.active {
+.ms-mark.active {
   background: #fde2e2;
   border-color: #dc2626;
 }
-.fr-table tbody tr {
+.ms-table tbody th {
+  position: static;
+  padding-top: 6px;
+}
+.ms-table tbody.ms-frags tr {
   cursor: default;
 }
-.fr-table tbody tr:hover {
+.ms-table tbody.ms-frags tr:hover,
+.ms-table tbody.ms-peaks tr.frag:hover {
   background: #fff3d6;
+}
+.ms-table tbody.ms-frags select {
+  font-size: 11px;
+  max-width: 120px;
+}
+.ms-plot .stick.frag {
+  stroke: #d97706;
+}
+.ms-plot .peak-label.frag {
+  fill: #b45309;
 }

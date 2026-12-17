@@ -93,3 +93,18 @@ describe('fragments', () => {
     expect(monoisotopicMz(acylium)).toBeCloseTo(12 + 15.994915 + 34.968853 - 0.000549, 5);
   });
 });
+
+describe('combined spectra (fragments)', () => {
+  it('keeps the species of each peak and counts merged isotopologues per species', () => {
+    const a = isotopePattern(makeIon(compositionOf([['C', 6], ['H', 6]]), 0, ADDUCTS.find((x) => x.id === 'M+H')!) as Ion).map((s) => ({ ...s, species: 0 }));
+    const b = isotopePattern(makeIon(compositionOf([['C', 3], ['H', 3]]), 0, ADDUCTS.find((x) => x.id === 'F+')!) as Ion).map((s) => ({ ...s, p: s.p * 0.5, species: 1 }));
+    const sticks = [...a, ...b].sort((x, y) => x.mz - y.mz);
+    for (const r of [60000, Infinity]) {
+      const spec = simulate(sticks, r);
+      const top = (k: number) => spec.peaks.filter((p) => p.species === k).sort((x, y) => y.rel - x.rel)[0];
+      expect(top(0).mz).toBeCloseTo(79.0542, 3);
+      expect(top(1).mz).toBeCloseTo(39.0229, 3);
+      expect(top(1).rel).toBeGreaterThan(30);
+    }
+  });
+});

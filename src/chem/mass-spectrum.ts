@@ -150,6 +150,8 @@ export interface Stick {
   p: number;
   /** Heavy or light isotopes relative to the most abundant isotope of each element, e.g. "13C2 37Cl". Empty = monoisotopic. */
   label: string;
+  /** Which species of a combined spectrum the stick belongs to (0 = the parent ion). */
+  species?: number;
 }
 
 interface Partial {
@@ -272,6 +274,8 @@ export interface Peak {
   label: string;
   /** Other isotopologues merged into this peak at the given resolution. */
   merged: number;
+  /** Species of the stick that contributes most (see Stick.species). */
+  species?: number;
 }
 
 export interface Spectrum {
@@ -293,7 +297,7 @@ export function simulate(sticks: Stick[], resolution: number, minRel = 0.01): Sp
   const pMax = Math.max(...sticks.map((s) => s.p));
   if (!Number.isFinite(resolution)) {
     const peaks = sticks
-      .map((s) => ({ mz: s.mz, rel: (100 * s.p) / pMax, label: s.label, merged: 0 }))
+      .map((s) => ({ mz: s.mz, rel: (100 * s.p) / pMax, label: s.label, merged: 0, species: s.species }))
       .filter((s) => s.rel >= minRel);
     return { profile: [], peaks, stickScale: 100 / pMax };
   }
@@ -341,7 +345,9 @@ export function simulate(sticks: Stick[], resolution: number, minRel = 0.01): Sp
     const fwhm = mz / resolution;
     const near = sticks.filter((s) => Math.abs(s.mz - mz) <= fwhm);
     const top = near.reduce<Stick | null>((b, s) => (!b || s.p > b.p ? s : b), null);
-    peaks.push({ mz, rel, label: top?.label ?? '', merged: Math.max(0, near.filter((s) => s.p >= pMax * 1e-4).length - 1) });
+    // Merged count within the same species only (a fragment next to the parent is not an isotopologue of it).
+    const sp = top?.species;
+    peaks.push({ mz, rel, label: top?.label ?? '', merged: Math.max(0, near.filter((s) => s.p >= pMax * 1e-4 && s.species === sp).length - 1), species: sp });
   }
   return { profile, peaks, stickScale: 100 / yMax };
 }

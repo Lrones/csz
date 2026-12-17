@@ -30,10 +30,11 @@ Hovering a line marks the structures in the drawing.
 
 # MS fragments (M6, block 2)
 
-HRMS window → **Fragments** (or the button in the HRMS window). "Mark bonds" turns the pointer into a marker: a click on a bond marks it as a possible cleavage site (red cut), a second click removes the mark; "Done marking" or Esc ends marking. At most 12 sites (4096 combinations).
+In the HRMS window, **Mark bonds** turns the pointer into a marker: a click on a bond marks it as a possible cleavage site (red cut), a second click removes the mark; "Done marking" or Esc ends marking. At most 12 sites (4096 combinations). **Mode** (+ or −) at the top sets the polarity for the structure and its fragments.
 
 - Every combination of the marked bonds is cut; the pieces are the fragments. Only structures with a marked bond take part. One cut in a ring changes nothing; two cuts open it.
 - Fragments keep the hydrogens their atoms have in the structure (no H added at a cut). Option **±H**: each fragment also with one hydrogen more and one less at a cleavage site (H transfer such as the McLafferty rearrangement).
-- Pieces with the same formula are listed once; "Sites" counts the places they come from. Hovering a row marks the atoms of all of them.
-- m/z: monoisotopic, electron mass included, for the chosen ion type ([M]⁺ fragment cation, [M+H]⁺, [M+Na]⁺, [M−H]⁻ …). Pieces that carry a drawn charge are taken as they are. No intensities.
-- The marks are not saved with the drawing and disappear when the window is closed.
+- The fragments are listed under the peak list, in the same table. Pieces with the same formula are listed once; the number in brackets counts the places they come from. Hovering a row (or a fragment peak in the plot) marks the atoms of all of them.
+- Each row has its own ion type for the chosen mode: the fragment ion itself ([F]⁺ / [F]⁻) or an adduct ([F+H]⁺, [F+Na]⁺, [F−H]⁻ …); the select in the heading sets it for all neutral fragments. Pieces that carry a drawn charge are taken as they are. m/z is monoisotopic, electron mass included.
+- **In spectrum** adds the fragment's isotope pattern to the simulated spectrum. There are no intensities: every fragment is drawn at 50 % of the parent ion's most abundant peak (arbitrary, the same for all). Off by default. Fragment peaks are labelled in orange; with fragments shown the peak list gets a Species column.
+- The marks are not saved with the drawing and disappear when the window is closed. The whole intact structure is not listed again (it is the parent ion).

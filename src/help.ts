@@ -29,7 +29,7 @@ export const QUICK_HELP: string[] = [
   N_('**Figures**: **1, 2** numbers the structures in bold (consecutively, renumbered on their own), **+** places plus signs, **Arrange** (top bar) lines up a row of structures, arrows and + signs and aligns, spaces or mirrors the selected objects. With the arrow tool, drag an arrow’s body to bend it. Frames, ellipses and lines are under Scheme too.'),
   N_('**Mechanisms**: with a curved arrow (Scheme), drag from the electrons (an atom with its lone pair, or a bond) to where they go. It stays attached; drag it to bend it.'),
   N_('**Tools and actions**: buttons under Tool (including Ring), Scheme, Bond and Element stay on until you pick another; Actions run once on the selection (or everything).'),
-  N_('**Properties** (top bar): formula, masses, SMILES and InChI of the selection or drawing, click a value to copy it; Label writes the ticked properties under the structure; MS opens the mass spectrum.'),
+  N_('**Properties** (top bar): formula, masses, SMILES and InChI of the selection or drawing, click a value to copy it; Label writes the ticked properties under the structure; MS opens the mass spectrum; Analysis gives the elemental analysis (calculated and found, tolerance per element, % or ppm, journal sentence), logP, TPSA and the rule of five, and finds duplicates, stereoisomers and tautomers.'),
   N_('[[Del]] deletes, right-click for more, [[Ctrl]]+[[Z]]/[[Y]] undo/redo, wheel zooms.'),
 ];
 

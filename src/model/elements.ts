@@ -1,16 +1,17 @@
 import { ELEMENT_ROWS, ISOTOPE_ROWS } from './element-data';
+import { STANDARD_ATOMIC_WEIGHTS } from './atomic-weights';
 
 export interface ElementInfo {
   symbol: string;
   number: number;
-  /** Standard atomic weight. */
+  /** Standard atomic weight (IUPAC CIAAW, see atomic-weights.ts; RDKit's value where CIAAW gives none). */
   weight: number;
   /** Mass of the most abundant isotope. */
   monoisotopic: number;
 }
 
 const BY_SYMBOL = new Map<string, ElementInfo>(
-  ELEMENT_ROWS.map(([symbol, number, weight, monoisotopic]) => [symbol, { symbol, number, weight, monoisotopic }]),
+  ELEMENT_ROWS.map(([symbol, number, weight, monoisotopic]) => [symbol, { symbol, number, weight: STANDARD_ATOMIC_WEIGHTS[symbol] ?? weight, monoisotopic }]),
 );
 
 const ISOTOPE_MASS = new Map<string, number>(ISOTOPE_ROWS.map(([s, a, m]) => [`${a}${s}`, m]));

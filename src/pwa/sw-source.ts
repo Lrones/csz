@@ -5,7 +5,8 @@
  * WebAssembly binary, icons) so that CSZ starts and works without internet. It handles only
  * GET requests to the app's own origin: drawings are never sent anywhere or stored by it, and
  * requests to other hosts (the online structure search on an explicit click) pass through
- * untouched. A new version is fetched in the background and used after the user reloads.
+ * untouched. A new version is fetched in the background; it takes over at the next start
+ * (when nothing would be lost) or when the user chooses "Reload" in the update bar.
  */
 /** Files in public/ (copied as they are into the build), kept for offline use too. */
 export const PUBLIC_FILES = ['icons/apple-touch-icon.png', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png', 'icons/icon.svg'];
@@ -17,7 +18,9 @@ const CACHE = ${JSON.stringify(cache)};
 const FILES = ${JSON.stringify(['./', ...files.filter((f) => f !== 'index.html')])};
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)));
+  // cache: 'reload' skips the browser's HTTP cache: GitHub Pages lets it keep index.html for
+  // 10 minutes, and a stale page in the new cache would start the old version for good.
+  event.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: 'reload' })))));
 });
 
 self.addEventListener('activate', (event) => {

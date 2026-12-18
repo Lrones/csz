@@ -348,6 +348,13 @@ export function initMassSpectrumPanel(editor: Editor, host: HTMLElement): MassSp
       clearAll('<span class="note">Draw or select a structure.</span>');
       return;
     }
+    // Only the selection is simulated (Leon 2026-12-18): the sum of a whole scheme means little
+    // and costs time on every change. Fragments of marked bonds are still listed.
+    if (target.scope === 'drawing') {
+      computeFragments();
+      clearAll('<span class="note">Select a structure (or part of one) to simulate its spectrum. Fragments of marked bonds are listed below.</span>');
+      return;
+    }
     const f = formula(target.mol);
     charge = f.charge;
     // A drawn ion switches the mode to its own sign.
@@ -913,9 +920,17 @@ export function initMassSpectrumPanel(editor: Editor, host: HTMLElement): MassSp
     }
   }
 
+  // Changes in the drawing are simulated once the editing pauses, so a large structure does not slow drawing down.
+  let pending = 0;
+  const later = () => {
+    if (el.hidden) return;
+    window.clearTimeout(pending);
+    pending = window.setTimeout(refresh, 150);
+  };
+
   return {
     toggle: () => toggle(),
-    refresh,
+    refresh: later,
     fragments: () => {
       if (el.hidden) toggle(true);
       setMarking(true);

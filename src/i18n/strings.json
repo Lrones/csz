@@ -323,7 +323,7 @@
  "Show or hide the lone pairs of this atom",
  "Show or hide the tools",
  "Show or hide this overview",
- "Simulate the high-resolution mass spectrum of the selected atoms (a fragment keeps its hydrogens as drawn) or the whole drawing: isotope pattern, fine structure, adducts, resolving power. Computed locally.",
+ "Simulate the high-resolution mass spectrum of the selected structure or atoms (a fragment keeps its hydrogens as drawn): isotope pattern, fine structure, adducts, resolving power. Computed locally.",
  "Single bond",
  "Single selected atom: swing its bond to the next angle-grid direction",
  "Sketch over a bond = higher order; a small circle inside a ring = aromatic.",

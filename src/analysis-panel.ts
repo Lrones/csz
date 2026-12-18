@@ -17,6 +17,7 @@ import {
 } from './chem/elemental-analysis';
 import { findRelations, RELATION_TEXT, type Item } from './chem/duplicates';
 import { descriptors, structureKeys, type Descriptors, type StructureKeys } from './chem/rdkit';
+import { irBands, type BandHit } from './chem/ir-bands';
 import { templateMolecule, userTemplates } from './io/user-templates';
 
 /**
@@ -112,6 +113,10 @@ export function initAnalysisPanel(editor: Editor, host: HTMLElement): { toggle: 
       <dl class="an-props"></dl>
     </section>
     <section class="an-section">
+      <h4>IR bands <span class="note">(typical ranges of the groups found; no calculation)</span></h4>
+      <div class="ms-table-wrap an-ir-wrap"><table class="ms-table an-ir"><thead><tr><th>Group</th><th>ν̃ / cm⁻¹</th><th title="s strong, m medium, w weak, var variable">Int.</th></tr></thead><tbody></tbody></table></div>
+    </section>
+    <section class="an-section">
       <h4>Duplicates and tautomers <span class="note">(whole drawing and your templates)</span></h4>
       <ul class="an-dups"></ul>
     </section>
@@ -123,6 +128,32 @@ export function initAnalysisPanel(editor: Editor, host: HTMLElement): { toggle: 
   const sentenceEl = q<HTMLParagraphElement>('.an-sentence');
   const propsEl = q<HTMLDListElement>('.an-props');
   const dupsEl = q<HTMLUListElement>('.an-dups');
+  const irBody = q<HTMLTableSectionElement>('.an-ir tbody');
+  let irHits: BandHit[] = [];
+  let irSeq = 0;
+
+  async function fillIr(target: ReturnType<Editor['massSpectrumTarget']>): Promise<void> {
+    const seq = ++irSeq;
+    let hits: BandHit[] | null = null;
+    try {
+      hits = target ? await irBands(target.mol) : [];
+    } catch {
+      hits = null;
+    }
+    if (seq !== irSeq) return;
+    irHits = hits ?? [];
+    irBody.innerHTML = !hits
+      ? '<tr><td colspan="3" class="note">Not available for structures with η bonds or placeholders.</td></tr>'
+      : !hits.length
+        ? '<tr><td colspan="3" class="note">No functional groups from the table.</td></tr>'
+        : hits.map((h, i) => `<tr data-i="${i}"${h.band.note ? ` title="${esc(h.band.note)}"` : ''}><td>${esc(h.band.name)}${h.band.note ? ' <span class="note">*</span>' : ''}</td><td class="mono">${h.band.range}</td><td>${h.band.strength}</td></tr>`).join('');
+  }
+  irBody.addEventListener('pointerover', (e) => {
+    const tr = (e.target as HTMLElement).closest('tr');
+    const h = tr?.dataset.i !== undefined ? irHits[Number(tr.dataset.i)] : undefined;
+    editor.setPanelMarks(h ? { atoms: h.matches.flat() } : null);
+  });
+  irBody.addEventListener('pointerleave', () => editor.setPanelMarks(null));
   const noteEl = q<HTMLParagraphElement>('.an-note');
 
   /** Measured values (mass fractions) by formula and element, for this session only. */
@@ -394,6 +425,7 @@ export function initAnalysisPanel(editor: Editor, host: HTMLElement): { toggle: 
       tbody.innerHTML = '';
       sentenceEl.textContent = '';
       propsEl.innerHTML = '';
+      irBody.innerHTML = '';
       dupsEl.innerHTML = '<li class="note">Draw or select a structure.</li>';
       noteEl.textContent = '';
       return;
@@ -417,6 +449,7 @@ export function initAnalysisPanel(editor: Editor, host: HTMLElement): { toggle: 
     window.clearTimeout(timer);
     timer = window.setTimeout(() => {
       void fillProperties(target);
+      void fillIr(target);
       void fillDuplicates();
     }, 300);
   }

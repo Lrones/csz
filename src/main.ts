@@ -40,6 +40,8 @@ import { initStyleDialog } from './style-dialog';
 import { initMassSpectrumPanel } from './ms-panel';
 import { initQcPanel } from './qc-panel';
 import { initAnalysisPanel } from './analysis-panel';
+import { initQcOutputPanel } from './qc-output-panel';
+import { parseQcOutput } from './io/qc-output';
 import { initPwa } from './pwa/register';
 import { Autosave, backupAge, indexedDbStore } from './io/autosave';
 import { deleteTemplate, exportTemplates, importTemplates, loadTemplates, renameTemplate, saveTemplate, templateCategories, templateMolecule, userTemplates, type UserTemplate } from './io/user-templates';
@@ -120,6 +122,8 @@ const msPanel = initMassSpectrumPanel(editor, $('.canvas-wrap'));
 const qcPanel = initQcPanel(editor, $('.canvas-wrap'), (name, content, type) => download(name, content, type));
 // Elemental analysis, RDKit properties, duplicates and tautomers.
 const analysisPanel = initAnalysisPanel(editor, $('.canvas-wrap'));
+// Gaussian and ORCA output files (opened with File → Open).
+const qcOutputPanel = initQcOutputPanel(editor, $('.canvas-wrap'), (text) => (statusEl.textContent = text));
 
 // Structure properties: a movable window, opened from the top bar; closed at start.
 const propsPanel = $('#props-panel');
@@ -1491,6 +1495,13 @@ async function openFile(file: File): Promise<void> {
     if (lower.endsWith('.cdxml')) {
       editor.setMolecule(parseCdxml(await file.text(), editor.style));
       statusEl.textContent = `Opened ${file.name} (ChemDraw XML).`;
+      return;
+    }
+    if (lower.endsWith('.log') || lower.endsWith('.out')) {
+      const out = parseQcOutput(await file.text());
+      if (!out) throw new Error('Not a Gaussian or ORCA output file.');
+      qcOutputPanel.open(out, file.name);
+      statusEl.textContent = `Opened ${file.name} (${out.program === 'gaussian' ? 'Gaussian' : 'ORCA'} output).`;
       return;
     }
     if (lower.endsWith('.mol') || lower.endsWith('.sdf')) {

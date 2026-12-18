@@ -301,6 +301,78 @@ interface Built {
   depth: Set<number>;
 }
 
+interface TypeContext {
+  adj: number[][];
+  /** Hydrogens not in adj (implicit ones of the drawing). */
+  hCount: number[];
+  doubles: number[];
+  triples: number[];
+  /** Sum of the drawn bond orders to the atoms in adj. */
+  valence: number[];
+  aromatic: Set<number>;
+  inHaptic: Set<number>;
+  isSp2: (i: number) => boolean;
+  isMetalAt: (i: number) => boolean;
+}
+
+/** UFF atom type of atom i from its element, neighbours and bond orders. */
+function uffType(el: string, i: number, c: TypeContext): FFAtom {
+  const coord = c.adj[i].length + c.hCount[i];
+  let type: string;
+  if (isMetal(el)) return { el, type: metalType(el), metal: true };
+  switch (el) {
+    case 'H':
+      type = 'H_';
+      break;
+    case 'C':
+      type = c.triples[i] || c.doubles[i] >= 2 ? 'C_1' : c.aromatic.has(i) || c.inHaptic.has(i) ? 'C_R' : c.doubles[i] || coord === 3 ? 'C_2' : 'C_3';
+      break;
+    case 'N':
+      if (c.triples[i] || (c.doubles[i] && coord === 1 && c.doubles[i] >= 2)) type = 'N_1';
+      else if (c.aromatic.has(i)) type = 'N_R';
+      else if (c.doubles[i]) type = 'N_2';
+      else if (coord <= 3 && c.adj[i].some((j) => c.isSp2(j) && !c.isMetalAt(j))) type = 'N_R';
+      else type = 'N_3';
+      break;
+    case 'O':
+      type = c.doubles[i] ? 'O_2' : c.aromatic.has(i) ? 'O_R' : 'O_3';
+      break;
+    case 'S':
+      type = c.aromatic.has(i) ? 'S_R' : c.valence[i] >= 6 ? 'S_3+6' : c.valence[i] >= 4 ? 'S_3+4' : c.doubles[i] && c.adj[i].length === 1 ? 'S_2' : 'S_3+2';
+      break;
+    case 'P':
+      type = c.valence[i] + c.hCount[i] >= 5 ? 'P_3+5' : 'P_3+3';
+      break;
+    case 'B':
+      type = coord >= 4 ? 'B_3' : 'B_2';
+      break;
+    case 'F':
+      type = 'F_';
+      break;
+    case 'I':
+      type = 'I_';
+      break;
+    case 'Cl':
+    case 'Br':
+      type = el;
+      break;
+    case 'Si':
+    case 'Ge':
+      type = `${el}3`;
+      break;
+    case 'As':
+      type = 'As3+3';
+      break;
+    case 'Se':
+    case 'Te':
+      type = `${el}3+2`;
+      break;
+    default:
+      type = metalType(el);
+  }
+  return { el, type, metal: false };
+}
+
 /** Atom typing, hydrogens and the start geometry lifted from the drawing. */
 function build(mol: Molecule, rand: () => number): Built {
   const ids = [...mol.atoms.keys()];
@@ -364,63 +436,7 @@ function build(mol: Molecule, rand: () => number): Built {
   for (const b of bonds) if (aromaticBond.has(`${Math.min(b.a, b.b)},${Math.max(b.a, b.b)}`)) b.order = 1.5;
 
   const isSp2 = (i: number) => doubles[i] > 0 || aromatic.has(i) || inHaptic.has(i);
-  const types: FFAtom[] = heavy.map((a, i) => {
-    const el = a.el;
-    const coord = adj[i].length + hCount[i];
-    let type: string;
-    if (isMetal(el)) return { el, type: metalType(el), metal: true };
-    switch (el) {
-      case 'H':
-        type = 'H_';
-        break;
-      case 'C':
-        type = triples[i] || doubles[i] >= 2 ? 'C_1' : aromatic.has(i) || inHaptic.has(i) ? 'C_R' : doubles[i] || coord === 3 ? 'C_2' : 'C_3';
-        break;
-      case 'N':
-        if (triples[i] || (doubles[i] && coord === 1 && doubles[i] >= 2)) type = 'N_1';
-        else if (aromatic.has(i)) type = 'N_R';
-        else if (doubles[i]) type = 'N_2';
-        else if (coord <= 3 && adj[i].some((j) => isSp2(j) && !isMetal(heavy[j].el))) type = 'N_R';
-        else type = 'N_3';
-        break;
-      case 'O':
-        type = doubles[i] ? 'O_2' : aromatic.has(i) ? 'O_R' : 'O_3';
-        break;
-      case 'S':
-        type = aromatic.has(i) ? 'S_R' : valence[i] >= 6 ? 'S_3+6' : valence[i] >= 4 ? 'S_3+4' : doubles[i] && adj[i].length === 1 ? 'S_2' : 'S_3+2';
-        break;
-      case 'P':
-        type = valence[i] + hCount[i] >= 5 ? 'P_3+5' : 'P_3+3';
-        break;
-      case 'B':
-        type = coord >= 4 ? 'B_3' : 'B_2';
-        break;
-      case 'F':
-        type = 'F_';
-        break;
-      case 'I':
-        type = 'I_';
-        break;
-      case 'Cl':
-      case 'Br':
-        type = el;
-        break;
-      case 'Si':
-      case 'Ge':
-        type = `${el}3`;
-        break;
-      case 'As':
-        type = 'As3+3';
-        break;
-      case 'Se':
-      case 'Te':
-        type = `${el}3+2`;
-        break;
-      default:
-        type = metalType(el);
-    }
-    return { el, type, metal: false };
-  });
+  const types: FFAtom[] = heavy.map((a, i) => uffType(a.el, i, { adj, hCount, doubles, triples, valence, aromatic, inHaptic, isSp2, isMetalAt: (j) => isMetal(heavy[j].el) }));
 
   // η ligands face their metal: turn each ring (with what hangs on it) so that its plane is
   // perpendicular to the metal direction, at the usual distance.
@@ -546,4 +562,114 @@ function uffGeometry(mol: Molecule, opts: Options): Geometry3D {
 export function uffSetup(mol: Molecule, seed = 1): { ff: UFF; x: Float64Array } {
   const b = build(mol, rng(seed));
   return { ff: new UFF(b.atoms, b.bonds, b.haptics, b.x, (m) => b.depth.has(m)), x: Float64Array.from(b.x) };
+}
+
+// ------------------------------------------------------------------- relaxing an edited geometry
+
+/** UFF set up on a 3D geometry itself (atoms moved by hand), typed from its bonds. */
+function uffForGeometry(g: Geometry3D): { ff: UFF; x: Float64Array } {
+  const n = g.atoms.length;
+  const isH = g.atoms.map((a) => a.el === 'H');
+  const adj: number[][] = g.atoms.map(() => []);
+  const hCount = g.atoms.map(() => 0);
+  const doubles = g.atoms.map(() => 0);
+  const triples = g.atoms.map(() => 0);
+  const valence = g.atoms.map(() => 0);
+  const aromatic = new Set<number>();
+  const bonds: FFBond[] = [];
+  const hapticPairs: [number, number][] = [];
+  for (const b of g.bonds) {
+    if (b.order === 0) {
+      const [m, a] = isMetal(g.atoms[b.a].el) ? [b.a, b.b] : [b.b, b.a];
+      hapticPairs.push([m, a]);
+      continue;
+    }
+    bonds.push({ a: b.a, b: b.b, order: b.aromatic ? 1.5 : b.order });
+    if (b.aromatic) (aromatic.add(b.a), aromatic.add(b.b));
+    for (const [p, q] of [
+      [b.a, b.b],
+      [b.b, b.a],
+    ]) {
+      if (isH[q] && !isH[p]) hCount[p]++;
+      else adj[p].push(q);
+      if (!isH[q]) valence[p] += b.order;
+      if (b.order === 2) doubles[p]++;
+      if (b.order === 3) triples[p]++;
+    }
+  }
+  // η ligands: the atoms bound to one metal by η bonds, split into connected pieces.
+  const haptics: FFHaptic[] = [];
+  for (const m of new Set(hapticPairs.map(([x]) => x))) {
+    const left = new Set(hapticPairs.filter(([x]) => x === m).map(([, a]) => a));
+    while (left.size) {
+      const first = left.values().next().value as number;
+      const piece = [first];
+      left.delete(first);
+      for (let k = 0; k < piece.length; k++)
+        for (const nb of adj[piece[k]])
+          if (left.has(nb)) {
+            left.delete(nb);
+            piece.push(nb);
+          }
+      haptics.push({ metal: m, atoms: piece });
+    }
+  }
+  const inHaptic = new Set(haptics.flatMap((h) => h.atoms));
+  const isSp2 = (i: number) => doubles[i] > 0 || aromatic.has(i) || inHaptic.has(i);
+  const ctx = { adj, hCount, doubles, triples, valence, aromatic, inHaptic, isSp2, isMetalAt: (j: number) => isMetal(g.atoms[j].el) };
+  const atoms = g.atoms.map((a, i) => uffType(a.el, i, ctx));
+  const x = new Float64Array(n * 3);
+  g.atoms.forEach((a, i) => x.set([a.x, a.y, a.z], 3 * i));
+  // The polyhedron at each metal follows the present 3D geometry.
+  return { ff: new UFF(atoms, bonds, haptics, x, () => true), x };
+}
+
+export interface RelaxResult {
+  geometry: Geometry3D;
+  /** The force field that relaxed the structure. */
+  method: 'MMFF94s' | 'UFF';
+}
+
+/**
+ * Relaxes a geometry after atoms were moved by hand. The atoms in `held` keep their place
+ * (UFF: OpenChemLib's MMFF94s cannot hold atoms); with none held, a MMFF94s geometry is relaxed
+ * with MMFF94s again. Atom order, bonds and the other fields stay as they are.
+ */
+export async function relaxGeometry(g: Geometry3D, held: Iterable<number> = []): Promise<RelaxResult> {
+  const fixed = [...new Set(held)].filter((i) => i >= 0 && i < g.atoms.length);
+  if (!fixed.length && g.method === 'MMFF94s') {
+    const r = await relaxMMFF(g);
+    if (r) return { geometry: r, method: 'MMFF94s' };
+  }
+  const { ff, x } = uffForGeometry(g);
+  const r = ff.minimise(x, 3000, 0.05, fixed);
+  const atoms = g.atoms.map((a, i) => ({ ...a, x: x[3 * i], y: x[3 * i + 1], z: x[3 * i + 2] }));
+  // Without held atoms the structure may drift; with them it stays where the user put it.
+  if (!fixed.length) centre(atoms);
+  return { geometry: { ...g, atoms, method: 'UFF', energy: r.energy, centres: ff.centres.map((c) => `${g.atoms[c.metal].el}: ${c.shape}`) }, method: 'UFF' };
+}
+
+async function relaxMMFF(g: Geometry3D): Promise<Geometry3D | null> {
+  const OCL = await loadOCL();
+  const f = (v: number) => v.toFixed(4).padStart(10);
+  const n3 = (v: number) => String(v).padStart(3);
+  const bonds = g.bonds.filter((b) => b.order > 0);
+  const lines = ['', '  CSZ       3D', '', `${n3(g.atoms.length)}${n3(bonds.length)}  0  0  0  0  0  0  0  0999 V2000`];
+  for (const a of g.atoms) lines.push(`${f(a.x)}${f(a.y)}${f(a.z)} ${a.el.padEnd(3)} 0  0  0  0  0  0  0  0  0  0  0  0`);
+  for (const b of bonds) lines.push(`${n3(b.a + 1)}${n3(b.b + 1)}${n3(b.order)}  0`);
+  for (const [i, a] of g.atoms.entries()) if (a.charge) lines.push(`M  CHG  1 ${n3(i + 1)} ${n3(a.charge)}`);
+  lines.push('M  END', '');
+  try {
+    const m = OCL.Molecule.fromMolfile(lines.join('\n'));
+    if (m.getAllAtoms() !== g.atoms.length) return null;
+    const ff = new OCL.ForceFieldMMFF94(m, OCL.ForceFieldMMFF94.MMFF94S);
+    // Only a finished minimisation writes its coordinates back.
+    if (ff.minimise({ maxIts: 20000 }) !== 0) return null;
+    const atoms = g.atoms.map((a, i) => ({ ...a, x: m.getAtomX(i), y: m.getAtomY(i), z: m.getAtomZ(i) }));
+    if (atoms.some((a, i) => a.el !== m.getAtomLabel(i) || !Number.isFinite(a.x))) return null;
+    centre(atoms);
+    return { ...g, atoms, method: 'MMFF94s', energy: ff.getTotalEnergy() };
+  } catch {
+    return null;
+  }
 }

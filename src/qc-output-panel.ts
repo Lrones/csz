@@ -246,7 +246,7 @@ export function initQcOutputPanel(editor: Editor, host: HTMLElement, status: (te
     const i = modeSel.value === '' ? -1 : Number(modeSel.value);
     const v = out?.vibrations[i];
     if (!geom || !v?.mode || el.hidden) {
-      if (geom) viewer.frame(geom);
+      if (geom) viewer.update(geom);
       return;
     }
     const base = geom;
@@ -256,7 +256,7 @@ export function initQcOutputPanel(editor: Editor, host: HTMLElement, status: (te
     const step = (now: number) => {
       if (el.hidden || modeSel.value !== String(i)) return;
       const s = Math.sin(((now - start) / 900) * 2 * Math.PI) * amp * 0.5;
-      viewer.frame({ ...base, atoms: base.atoms.map((a, k) => ({ ...a, x: a.x + mode[k][0] * s, y: a.y + mode[k][1] * s, z: a.z + mode[k][2] * s })) });
+      viewer.update({ ...base, atoms: base.atoms.map((a, k) => ({ ...a, x: a.x + mode[k][0] * s, y: a.y + mode[k][1] * s, z: a.z + mode[k][2] * s })) });
       anim = requestAnimationFrame(step);
     };
     anim = requestAnimationFrame(step);

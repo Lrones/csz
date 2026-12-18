@@ -449,15 +449,21 @@ export class UFF {
     return this.evaluate(x, new Float64Array(x.length));
   }
 
-  /** L-BFGS minimisation in place. */
-  minimise(x: Float64Array, maxIterations = 2000, gradTol = 0.05): MinimiseResult {
+  /** L-BFGS minimisation in place. Atoms in `fixed` keep their coordinates. */
+  minimise(x: Float64Array, maxIterations = 2000, gradTol = 0.05, fixed?: Iterable<number>): MinimiseResult {
     const n = x.length;
+    const held = fixed ? [...fixed] : [];
+    const evaluate = (p: Float64Array, grad: Float64Array) => {
+      const en = this.evaluate(p, grad);
+      for (const i of held) grad[3 * i] = grad[3 * i + 1] = grad[3 * i + 2] = 0;
+      return en;
+    };
     const m = 8;
     const S: Float64Array[] = [];
     const Y: Float64Array[] = [];
     const rho: number[] = [];
     let g = new Float64Array(n);
-    let e = this.evaluate(x, g);
+    let e = evaluate(x, g);
     let it = 0;
     for (; it < maxIterations; it++) {
       let gmax = 0;
@@ -500,7 +506,7 @@ export class UFF {
       let eNew = Infinity;
       for (let tries = 0; tries < 30; tries++) {
         for (let i = 0; i < n; i++) xNew[i] = x[i] - step * q[i];
-        eNew = this.evaluate(xNew, gNew);
+        eNew = evaluate(xNew, gNew);
         if (eNew <= e + 1e-4 * step * slope) break;
         step *= 0.5;
       }

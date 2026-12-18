@@ -193,7 +193,7 @@ export function initMassSpectrumPanel(editor: Editor, host: HTMLElement): MassSp
     </div>
     <div class="ms-tools ms-frag-tools">
       <button type="button" class="ms-mark" aria-pressed="false" title="Fragments: click bonds in the drawing to mark or unmark them as possible cleavage sites; click this button again (or Esc) to finish">Mark bonds</button>
-      <button type="button" class="ms-clear" title="Remove all cleavage marks">Clear</button>
+      <button type="button" class="ms-clear" title="Remove the cleavage marks in the selection, or all of them when nothing is selected">Clear</button>
       <label title="Also list each fragment with one hydrogen more and one less at a cleavage site (H transfer, e.g. McLafferty rearrangement)"><input type="checkbox" class="ms-hshift" /> ±H</label>
       <span class="ms-frag-summary ms-hint"></span>
     </div>
@@ -759,9 +759,18 @@ export function initMassSpectrumPanel(editor: Editor, host: HTMLElement): MassSp
     refresh();
   });
   markBtn.addEventListener('click', () => setMarking(!editor.bondPicker));
+  // Clear: with a selection only the marks on selected bonds (one end selected), otherwise all.
   q<HTMLButtonElement>('.ms-clear').addEventListener('click', () => {
-    editor.cutMarks.clear();
-    fragState.clear();
+    const sel = editor.selection;
+    if (sel.size) {
+      for (const id of [...editor.cutMarks]) {
+        const b = editor.mol.bonds.get(id);
+        if (!b || sel.has(b.a) || sel.has(b.b)) editor.cutMarks.delete(id);
+      }
+    } else {
+      editor.cutMarks.clear();
+      fragState.clear();
+    }
     editor.renderView();
     refresh();
   });

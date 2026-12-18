@@ -116,6 +116,20 @@ const charged = (a: Adduct, charge: number, z: number) => (charge === 0 && charg
 /** "[M+H]+" → "[F+H]+" for fragment rows. */
 const fragmentLabel = (a: Adduct, charge: number) => adductLabel(a, charge).replace(/^\[M/, '[F');
 
+/**
+ * Short entry for the adduct lists (Leon 2026-12-18): M or F and the charge are always there,
+ * so only what is added or removed is shown: "+H", "+2Na", "−H", "2M+H"; "–" for the ion itself.
+ */
+function adductShort(a: Adduct, charge: number): string {
+  if (a.id === 'M') return 'as drawn';
+  const inner = a.label.replace(/^\[/, '').replace(/\]•?$/, '');
+  const rest = inner.replace(/^M/, '');
+  const radical = a.label.endsWith('•') ? ' •' : '';
+  if (inner.startsWith('2M')) return inner + radical;
+  void charge;
+  return (rest || '–') + radical;
+}
+
 interface FragmentRow {
   key: string;
   fragment: Fragment;
@@ -178,7 +192,7 @@ export function initMassSpectrumPanel(editor: Editor, host: HTMLElement): MassSp
     </div>
     <div class="ms-controls">
       <label title="Polarity: positive or negative ions, for the structure and its fragments">Mode <select class="ms-mode"><option value="+">+ (positive)</option><option value="-">− (negative)</option></select></label>
-      <label>Ion <select class="ms-adduct" title="Ion type: adduct or the drawn ion"></select></label>
+      <label title="Adduct of the selected structure M (the charge follows from the mode and z)">Adduct <select class="ms-adduct"></select></label>
       <label title="Charge number z: the ion type is taken z times ([M+2H]2+, [M−2H]2−, [M]2+)">z <input type="number" class="ms-z" min="1" max="${MAX_Z}" step="1" /></label>
       <label title="Resolving power R = m/Δm (FWHM), taken as constant across the pattern">R <select class="ms-res">${RESOLUTIONS.map(
         ([r, t]) => `<option value="${Number.isFinite(r) ? r : 'inf'}">${t}</option>`,
@@ -375,7 +389,7 @@ export function initMassSpectrumPanel(editor: Editor, host: HTMLElement): MassSp
     const optKey = options.map((a) => a.id).join() + charge + '|' + zWant;
     if (adductSel.dataset.key !== optKey) {
       adductSel.innerHTML = options
-        .map((a) => `<option value="${a.id}">${esc(adductLabel(charged(a, charge, zWant), charge))}${a.id === 'M' ? ' (as drawn)' : a.fragmentOnly ? ' (fragment ion)' : ''}</option>`)
+        .map((a) => `<option value="${a.id}" title="${esc(adductLabel(charged(a, charge, zWant), charge))}">${esc(adductShort(charged(a, charge, zWant), charge))}</option>`)
         .join('');
       adductSel.dataset.key = optKey;
     }
@@ -573,11 +587,7 @@ export function initMassSpectrumPanel(editor: Editor, host: HTMLElement): MassSp
       fragBody.innerHTML = '';
       return;
     }
-    const m = mode();
-    const defaults = fragmentAdducts(0, m);
-    const head = `<tr class="ms-subhead"><th>Fragment m/z</th><th title="Height in the spectrum in % of the parent ion's most abundant peak; 0 = not shown">Int. %</th><th><select class="ms-frag-ion-all" title="Ion type of all neutral fragments">${defaults
-      .map((a) => `<option value="${a.id}"${a.id === prefs.fragIon[m] ? ' selected' : ''}>${esc(fragmentLabel(a, 0))}</option>`)
-      .join('')}</select></th><th title="Fragments of the same composition from different places in the structure: their number, shown one after the other while you hover the row">Fragment (sites)</th></tr>`;
+    const head = `<tr class="ms-subhead"><th>Fragment m/z</th><th title="Height in the spectrum in % of the parent ion's most abundant peak; 0 = not shown">Int. %</th><th title="Adduct and charge number z of each fragment">Adduct, z</th><th title="Fragments of the same composition from different places in the structure: their number, shown one after the other while you hover the row">Fragment (sites)</th></tr>`;
     fragBody.innerHTML =
       head +
       fragRows
@@ -586,7 +596,7 @@ export function initMassSpectrumPanel(editor: Editor, host: HTMLElement): MassSp
           const shift = f.hShift ? ` <span class="note">(${f.hShift > 0 ? '+H' : '−H'})</span>` : '';
           const sel = r.options.length
             ? `<select class="ms-frag-ion" title="Ion type of this fragment">${r.options
-                .map((a) => `<option value="${a.id}"${a.id === r.adduct?.id ? ' selected' : ''}>${esc(fragmentLabel(charged(a, f.charge, r.zAsked), f.charge))}</option>`)
+                .map((a) => `<option value="${a.id}"${a.id === r.adduct?.id ? ' selected' : ''} title="${esc(fragmentLabel(charged(a, f.charge, r.zAsked), f.charge))}">${esc(adductShort(charged(a, f.charge, r.zAsked), f.charge))}</option>`)
                 .join('')}</select>`
             : '';
           const zField = r.options.length
@@ -595,7 +605,7 @@ export function initMassSpectrumPanel(editor: Editor, host: HTMLElement): MassSp
           const n = f.places.length;
           return `<tr data-f="${i}" class="frag-row${r.pct > 0 ? ' in-spectrum' : ''}"><td class="mono">${r.ion ? r.mz.toFixed(4) : '–'}</td><td><input type="number" class="ms-frag-pct" min="0" max="1000" step="5" value="${r.pct}"${
             r.ion ? '' : ' disabled'
-          } aria-label="Intensity in % of the parent ion"/></td><td>${sel}${zField}${r.error ? ` <span class="note">${esc(r.error)}</span>` : ''}</td><td>${formulaHtml(f.formula)}${shift} <span class="note ms-sites" title="${n} place${n === 1 ? '' : 's'} in the structure with this composition">${n > 1 ? `×${n}` : ''}</span></td></tr>`;
+          } aria-label="Intensity in % of the parent ion"/></td><td class="ms-ion-cell">${sel}${zField}${r.error ? ` <span class="note">${esc(r.error)}</span>` : ''}</td><td>${formulaHtml(f.formula)}${shift} <span class="note ms-sites" title="${n} place${n === 1 ? '' : 's'} in the structure with this composition">${n > 1 ? `×${n}` : ''}</span></td></tr>`;
         })
         .join('');
   }
@@ -709,11 +719,7 @@ export function initMassSpectrumPanel(editor: Editor, host: HTMLElement): MassSp
   fragBody.addEventListener('change', (e) => {
     const t = e.target as HTMLInputElement | HTMLSelectElement;
     const state = (r: FragmentRow) => ({ pct: 0, ...fragState.get(r.key) });
-    if (t.classList.contains('ms-frag-ion-all')) {
-      prefs.fragIon[mode()] = t.value;
-      savePrefs(prefs);
-      for (const r of fragRows) if (!r.fragment.charge) fragState.set(r.key, { ...state(r), adduct: undefined });
-    } else {
+    {
       const tr = t.closest('tr');
       const r = tr?.dataset.f !== undefined ? fragRows[Number(tr.dataset.f)] : undefined;
       if (!r) return;

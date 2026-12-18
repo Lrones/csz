@@ -2496,7 +2496,11 @@ details.menu .menu-form .search-hits button {
 }
 .ms-table tbody.ms-frags select {
   font-size: 11px;
-  max-width: 120px;
+  max-width: 84px;
+}
+/* Adduct and charge stay on one line (Leon 2026-12-18). */
+.ms-table td.ms-ion-cell {
+  white-space: nowrap;
 }
 .ms-z {
   width: 44px;

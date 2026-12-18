@@ -65,6 +65,8 @@ export interface Ctx {
   ext?: Map<number, Extent & { head: Extent }>;
   /** Atoms whose (ionic) charge is written at the square bracket around their complex instead. */
   chargeOutside?: Set<number>;
+  /** Set to probe a bond: the first place where its colour changes from one half to the other. */
+  split?: { at: Point | null };
 }
 
 /** How η-bound rings are drawn (see RenderOptions.hapticStyle). */

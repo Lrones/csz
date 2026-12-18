@@ -1,6 +1,6 @@
 /** Editor: hover and selection marks, previews and handles drawn over the drawing (no structure). */
 import { ringFillHandle, dist, type Arrow, type Bracket, type Point, type TextBox } from '../model/molecule';
-import { labelPartPositions, bracketSvg, hasLabel, renderBody } from '../render/render';
+import { labelPartPositions, bracketSvg, hasLabel, renderBody, bondSplitPoints } from '../render/render';
 import { arrowControls, arrowExtent, bendHandle, arrowShapeSvg } from '../render/arrows';
 import { radiusHandle, shapeSvg } from '../render/shapes';
 import { selectGroup, type SelectionSets } from './groups';
@@ -8,6 +8,26 @@ import { selectionBox } from './align';
 import { bezierAt, curveGeometry, curveSvg } from '../render/curves';
 import { ROTATE_SNAP_PX, ROTATE_OUTER_PX, ROTATE_STEP } from './editor-shared';
 import type { Editor } from './editor';
+
+/** Colour-change points of the marked bonds, worked out again only when they can have moved. */
+const splitCache = new WeakMap<Editor, { key: string; splits: Map<number, { x: number; y: number }> }>();
+function cutSplits(ed: Editor): Map<number, { x: number; y: number }> {
+  const o = ed.renderOptions();
+  const parts: string[] = [JSON.stringify([o.style, o.colors, o.bondGradient, o.endGradient, o.bondColoring, o.dativeArrows])];
+  for (const id of ed.cutMarks) {
+    const b = ed.mol.bonds.get(id);
+    if (!b) continue;
+    parts.push(JSON.stringify(b));
+    for (const a of [ed.mol.atoms.get(b.a), ed.mol.atoms.get(b.b)]) parts.push(JSON.stringify(a));
+  }
+  parts.push(String(ed.mol.bonds.size));
+  const key = parts.join('|');
+  const hit = splitCache.get(ed);
+  if (hit && hit.key === key) return hit.splits;
+  const splits = bondSplitPoints(ed.mol, o, ed.cutMarks);
+  splitCache.set(ed, { key, splits });
+  return splits;
+}
 
 export function renderOverlay(this: Editor): void {
   const bl = this.style.bondLength;
@@ -237,7 +257,9 @@ export function renderOverlay(this: Editor): void {
       over += `<line x1="${p.x * bl}" y1="${p.y * bl}" x2="${q.x * bl}" y2="${q.y * bl}" stroke="#1d4ed8" stroke-opacity="0.9" stroke-width="${lw * 1.5}" stroke-linecap="round"/>`;
     }
   }
-  // Cleavage sites for HRMS fragments: a red cut across the middle of the bond.
+  // Cleavage sites for HRMS fragments: a red cut across the middle of the bond, or across the
+  // middle of its colour change on a half-coloured bond (Leon 2026-12-18).
+  const splits = this.cutMarks.size ? cutSplits(this) : null;
   for (const id of this.cutMarks) {
     const b = this.mol.bonds.get(id);
     if (!b) continue;
@@ -246,8 +268,12 @@ export function renderOverlay(this: Editor): void {
     const len = Math.hypot(q.x - p.x, q.y - p.y) || 1;
     const nx = -(q.y - p.y) / len;
     const ny = (q.x - p.x) / len;
-    const mx = (p.x + q.x) / 2;
-    const my = (p.y + q.y) / 2;
+    let t = 0.5;
+    const sp = splits?.get(id);
+    // The colour change projected on the bond axis (the second line of a double bond lies beside it).
+    if (sp) t = Math.min(0.9, Math.max(0.1, ((sp.x - p.x) * (q.x - p.x) + (sp.y - p.y) * (q.y - p.y)) / (len * len)));
+    const mx = p.x + t * (q.x - p.x);
+    const my = p.y + t * (q.y - p.y);
     const h = 0.28;
     over += `<line x1="${(mx - nx * h) * bl}" y1="${(my - ny * h) * bl}" x2="${(mx + nx * h) * bl}" y2="${(my + ny * h) * bl}" stroke="#dc2626" stroke-width="${lw * 1.6}" stroke-dasharray="${lw * 2.5} ${lw * 1.5}" stroke-linecap="round" pointer-events="none"/>`;
   }

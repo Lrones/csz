@@ -281,13 +281,20 @@ export function initQcPanel(
     savePrefs(prefs);
   }
 
-  /** The structure the window works on, or a message why there is none. */
+  /**
+   * The structure the window works on, or a message why there is none. Only the selection is
+   * computed; without one, only a drawing that holds a single structure (building 3D for several
+   * molecules takes seconds). Ion pairs and the like: select all their pieces.
+   */
   function target(): { mol: Molecule; scope: string } | string {
     const t = editor.massSpectrumTarget();
     if (!t) return 'Draw or select a structure.';
     if (t.scope === 'fragment') return 'The selection cuts bonds: select whole structures.';
-    if (t.structures > 1 && editor.mol.arrows.size && t.scope === 'drawing') return 'The drawing is a scheme: select the structure to compute.';
-    return { mol: t.mol, scope: { selection: 'selection', drawing: 'whole drawing', fragment: '' }[t.scope] };
+    // Everything selected counts as a selection (the editor reports it as the whole drawing).
+    const allSelected = t.scope === 'drawing' && [...editor.mol.atoms.keys()].every((id) => editor.selection.has(id));
+    if (t.structures > 1 && t.scope === 'drawing' && !allSelected)
+      return `${t.structures} structures are drawn: select the one to compute (for an ion pair or a complex with its counter-ion, select all its parts).`;
+    return { mol: t.mol, scope: allSelected ? 'selection' : { selection: 'selection', drawing: 'whole drawing', fragment: '' }[t.scope] };
   }
 
   const keyOf = (m: Molecule) => toMolfileV3000(m) + `|${conf.value}|${seed}`;

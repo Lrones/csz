@@ -1,9 +1,10 @@
 # 3D coordinates and input for Gaussian and ORCA (milestone M5)
 
 File → Export → **3D, Gaussian, ORCA…** (or **3D / QC** in Properties) opens a window that works on
-the selection, or on the whole drawing when nothing is selected. A selection that cuts bonds is
-refused (the cut atoms would become radicals), and so is a whole scheme with arrows (select one
-structure).
+the selection. Without a selection it takes the drawing only if that holds a single structure;
+with several it asks to select one (building 3D for several molecules takes seconds; for an ion
+pair or a complex with its counter-ion select all parts). A selection that cuts bonds is refused
+(the cut atoms would become radicals).
 
 ## How the 3D structure is made (`src/chem/geometry3d.ts`)
 

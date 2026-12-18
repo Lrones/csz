@@ -970,6 +970,9 @@ export class Editor {
         [...this.mol.bonds.values()].some((b) => keep.has(b.a) !== keep.has(b.b)) ||
         [...this.mol.haptics.values()].some((h) => [h.metal, ...h.atoms].some((x) => keep.has(x) !== keep.has(h.metal)));
       scope = cut ? 'fragment' : 'selection';
+    } else if ([...this.mol.atoms.keys()].every((id) => this.selection.has(id))) {
+      // Everything selected (selectedPart() treats that as no selection): still the selection.
+      scope = 'selection';
     }
     // Separate pieces within the simulated species.
     const seen = new Set<number>();

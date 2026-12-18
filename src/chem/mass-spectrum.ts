@@ -99,6 +99,28 @@ export function adductsFor(charge: number, fragment = false): Adduct[] {
   });
 }
 
+/** Ion types that carry one charge and can be taken n times for an n-fold charged ion ([M+H]+ → [M+2H]2+). */
+const SCALABLE = new Set(['F+', 'F-', 'M+H', 'M+Na', 'M+K', 'M+NH4', 'M+Li', 'M+Ag', 'M.+', 'M-H', 'M+Cl', 'M+HCOO', 'M+CH3COO', 'M.-']);
+
+/** Whether the charge number of an ion type can be chosen (see withCharge). */
+export const chargeScalable = (a: Adduct): boolean => SCALABLE.has(a.id);
+
+/** Multiply charged ion types the charge field replaces ([M+2H]2+ = [M+H]+ taken twice). */
+export const REPLACED_BY_CHARGE = new Set(['M+2H', 'M-2H']);
+
+/**
+ * The n-fold version of a singly charged ion type: [M+H]+ → [M+2H]2+, [M−H]− → [M−2H]2−,
+ * [M]+ → [M]2+ (n electrons removed; a multiply charged ion is not written as a radical).
+ * Other ion types and n = 1 are returned unchanged.
+ */
+export function withCharge(a: Adduct, n: number): Adduct {
+  n = Math.round(n);
+  if (n <= 1 || !chargeScalable(a)) return a;
+  const times = (list: [string, number][]) => list.map(([el, k]) => [el, k * n] as [string, number]);
+  const label = a.label.replace(/•$/, '').replace(/([+−])([^\]]+)\]$/, `$1${n}$2]`);
+  return { ...a, id: `${a.id}*${n}`, label, add: times(a.add), remove: times(a.remove), dz: a.dz * n };
+}
+
 export interface Ion {
   composition: Composition;
   /** Signed charge number of the ion. */

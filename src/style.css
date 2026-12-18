@@ -2487,6 +2487,30 @@ details.menu .menu-form .search-hits button {
   font-size: 11px;
   max-width: 120px;
 }
+.ms-z {
+  width: 44px;
+}
+.ms-table input.ms-frag-pct {
+  width: 58px;
+  font-size: 11px;
+}
+.ms-table input.ms-frag-z {
+  width: 38px;
+  font-size: 11px;
+}
+.ms-table tr.in-spectrum td:first-child {
+  color: #b45309;
+  font-weight: 600;
+  cursor: zoom-in;
+}
+.ms-plot .hover-mark {
+  fill: #d97706;
+}
+.ms-plot .hover-line {
+  stroke: #d97706;
+  stroke-width: 1;
+  stroke-dasharray: 3 2;
+}
 .ms-plot .stick.frag {
   stroke: #d97706;
 }

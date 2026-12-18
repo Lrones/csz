@@ -135,6 +135,29 @@ export function renderOverlay(this: Editor): void {
     }
     under = sel + under;
   }
+  // Atoms and bonds a panel row points at (analysis, fragments, NMR signals): a background like
+  // the selection's, in the amber of panel marks (Leon 2026-12-18).
+  const pm = this.panelMarks;
+  if (pm) {
+    const MARK = '#fcd34d';
+    const atoms = new Set(pm.atoms.filter((id) => this.mol.atoms.has(id)));
+    const bonds = new Set(pm.bonds);
+    for (const b of this.mol.bonds.values()) if (atoms.has(b.a) && atoms.has(b.b)) bonds.add(b.id);
+    let mark = '';
+    for (const id of bonds) {
+      const b = this.mol.bonds.get(id);
+      if (!b) continue;
+      const p = this.mol.atom(b.a);
+      const q = this.mol.atom(b.b);
+      mark += `<line x1="${p.x * bl}" y1="${p.y * bl}" x2="${q.x * bl}" y2="${q.y * bl}" stroke="${MARK}" stroke-width="${0.26 * bl}" stroke-linecap="round" pointer-events="none"/>`;
+    }
+    for (const id of atoms) {
+      const a = this.mol.atom(id);
+      if (a.highlight) marksOver += `<circle cx="${a.x * bl}" cy="${a.y * bl}" r="${0.2 * bl}" fill="${MARK}" fill-opacity="0.45" pointer-events="none"/>`;
+      else mark += `<circle cx="${a.x * bl}" cy="${a.y * bl}" r="${0.2 * bl}" fill="${MARK}" pointer-events="none"/>`;
+    }
+    under += mark;
+  }
   this.underLayer.innerHTML = under;
   let over = marksOver;
   // The group under the pointer in the Arrange window: a light box round each of its objects.
@@ -227,21 +250,6 @@ export function renderOverlay(this: Editor): void {
     const my = (p.y + q.y) / 2;
     const h = 0.28;
     over += `<line x1="${(mx - nx * h) * bl}" y1="${(my - ny * h) * bl}" x2="${(mx + nx * h) * bl}" y2="${(my + ny * h) * bl}" stroke="#dc2626" stroke-width="${lw * 1.6}" stroke-dasharray="${lw * 2.5} ${lw * 1.5}" stroke-linecap="round" pointer-events="none"/>`;
-  }
-  // Atoms and bonds a panel row points at (analysis, fragments, NMR signals).
-  const pm = this.panelMarks;
-  if (pm) {
-    for (const id of pm.bonds) {
-      const b = this.mol.bonds.get(id);
-      if (!b) continue;
-      const p = this.mol.atom(b.a);
-      const q = this.mol.atom(b.b);
-      over += `<line x1="${p.x * bl}" y1="${p.y * bl}" x2="${q.x * bl}" y2="${q.y * bl}" stroke="#f59e0b" stroke-opacity="0.45" stroke-width="${0.26 * bl}" stroke-linecap="round" pointer-events="none"/>`;
-    }
-    for (const id of pm.atoms) {
-      const a = this.mol.atoms.get(id);
-      if (a) over += `<circle cx="${a.x * bl}" cy="${a.y * bl}" r="${0.24 * bl}" fill="#f59e0b" fill-opacity="0.4" pointer-events="none"/>`;
-    }
   }
   over += this.ghostSvg();
   this.overlayLayer.innerHTML = over;

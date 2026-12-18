@@ -12,7 +12,10 @@ import {
   makeIon,
   monoisotopicMz,
   prettyIsotopeLabel,
+  chargeScalable,
+  REPLACED_BY_CHARGE,
   simulate,
+  withCharge,
   type Adduct,
   type Ion,
   type Peak,
@@ -54,12 +57,14 @@ interface Prefs {
   fragIon: Record<Mode, string>;
   hShift: boolean;
   resolution: number;
+  /** Charge number of the parent ion for ion types that can carry several charges. */
+  z: number;
 }
 
 const DEFAULT_ION: Record<string, string> = { 'n+': 'M+H', 'n-': 'M-H', 'c+': 'M', 'c-': 'M', 'f+': 'F+', 'f-': 'F-' };
 
 function loadPrefs(): Prefs {
-  const def: Prefs = { mode: '+', ion: { ...DEFAULT_ION }, fragIon: { '+': 'F+', '-': 'F-' }, hShift: false, resolution: 60000 };
+  const def: Prefs = { mode: '+', ion: { ...DEFAULT_ION }, fragIon: { '+': 'F+', '-': 'F-' }, hShift: false, resolution: 60000, z: 1 };
   try {
     const p = JSON.parse(localStorage.getItem(PREF_KEY) ?? '{}');
     return {
@@ -67,6 +72,7 @@ function loadPrefs(): Prefs {
       ion: { ...def.ion, ...(p.ion && typeof p.ion === 'object' ? p.ion : {}) },
       fragIon: { ...def.fragIon, ...(p.fragIon && typeof p.fragIon === 'object' ? p.fragIon : {}) },
       hShift: p.hShift === true,
+      z: clampZ(p.z),
       resolution: p.resolution === null ? Infinity : typeof p.resolution === 'number' ? p.resolution : def.resolution,
     };
   } catch {
@@ -82,8 +88,11 @@ function savePrefs(p: Prefs): void {
   }
 }
 
-/** Height of a simulated fragment's most abundant isotopologue, relative to the parent ion's. */
-const FRAGMENT_HEIGHT = 0.5;
+const MAX_Z = 10;
+const clampZ = (v: unknown) => Math.min(MAX_Z, Math.max(1, Math.round(Number(v)) || 1));
+const clampPct = (v: unknown) => Math.min(1000, Math.max(0, Number(v) || 0));
+/** Time each place of a fragment is shown while its row is hovered. */
+const PLACE_MS = 1200;
 
 const zOf = (a: Adduct, charge: number) => a.k * charge + a.dz;
 
@@ -91,15 +100,18 @@ const zOf = (a: Adduct, charge: number) => a.k * charge + a.dz;
 function adductsInMode(charge: number, fragment: boolean, mode: Mode): Adduct[] {
   const all = adductsFor(charge, fragment);
   const s = mode === '+' ? 1 : -1;
-  const fit = all.filter((a) => Math.sign(zOf(a, charge)) === s);
+  const fit = all.filter((a) => Math.sign(zOf(a, charge)) === s && !REPLACED_BY_CHARGE.has(a.id));
   return fit.length ? fit : all;
 }
 
-/** Ion types for a fragment row: one molecule, singly charged, the fragment ion itself first. */
+/** Ion types for a fragment row: one molecule, the fragment ion itself first (the charge number comes from the z field). */
 function fragmentAdducts(charge: number, mode: Mode): Adduct[] {
   const s = mode === '+' ? 1 : -1;
-  return adductsFor(charge, true).filter((a) => a.k === 1 && a.id !== 'M.+' && a.id !== 'M.-' && zOf(a, charge) === s);
+  return adductsFor(charge, true).filter((a) => a.k === 1 && a.id !== 'M.+' && a.id !== 'M.-' && !REPLACED_BY_CHARGE.has(a.id) && Math.sign(zOf(a, charge)) === s);
 }
+
+/** The ion type taken z times where that is possible (a species without drawn charge). */
+const charged = (a: Adduct, charge: number, z: number) => (charge === 0 && chargeScalable(a) ? withCharge(a, z) : a);
 
 /** "[M+H]+" → "[F+H]+" for fragment rows. */
 const fragmentLabel = (a: Adduct, charge: number) => adductLabel(a, charge).replace(/^\[M/, '[F');
@@ -108,10 +120,18 @@ interface FragmentRow {
   key: string;
   fragment: Fragment;
   options: Adduct[];
+  /** Chosen ion type, before the charge number is applied. */
   adduct: Adduct | null;
+  /** Charge number asked for (used where the ion type allows it). */
+  z: number;
+  /** Whether the z field applies to this row's ion type. */
+  zFree: boolean;
+  /** The charge number entered for the row (shown in the ion list). */
+  zAsked: number;
   ion: Ion | null;
   mz: number;
-  on: boolean;
+  /** Height in the spectrum in % of the parent ion; 0 = not shown. */
+  pct: number;
   error?: string;
 }
 
@@ -159,6 +179,7 @@ export function initMassSpectrumPanel(editor: Editor, host: HTMLElement): MassSp
     <div class="ms-controls">
       <label title="Polarity: positive or negative ions, for the structure and its fragments">Mode <select class="ms-mode"><option value="+">+ (positive)</option><option value="-">− (negative)</option></select></label>
       <label>Ion <select class="ms-adduct" title="Ion type: adduct or the drawn ion"></select></label>
+      <label title="Charge number z: the ion type is taken z times ([M+2H]2+, [M−2H]2−, [M]2+)">z <input type="number" class="ms-z" min="1" max="${MAX_Z}" step="1" /></label>
       <label title="Resolving power R = m/Δm (FWHM), taken as constant across the pattern">R <select class="ms-res">${RESOLUTIONS.map(
         ([r, t]) => `<option value="${Number.isFinite(r) ? r : 'inf'}">${t}</option>`,
       ).join('')}</select></label>
@@ -210,12 +231,16 @@ export function initMassSpectrumPanel(editor: Editor, host: HTMLElement): MassSp
   let lastCharge = 0;
   let kind: Kind = 'n';
   let view: [number, number] | null = null; // zoomed m/z range, null = whole spectrum
+  /** m/z of the hovered fragment, marked in the plot. */
+  let hoverMz: number | null = null;
   let lastKey = '';
   /** Fragment rows of the marked bonds; `species` k ≥ 1 of the spectrum = rows[k − 1] shown. */
   let fragRows: FragmentRow[] = [];
   let shown: FragmentRow[] = [];
   /** Choices per fragment row (in spectrum, ion type), kept while marks change. */
-  const fragState = new Map<string, { on: boolean; adduct?: string }>();
+  const fragState = new Map<string, { pct: number; adduct?: string; z?: number }>();
+  const zInput = q<HTMLInputElement>('.ms-z');
+  zInput.value = String(prefs.z);
   const fragPatterns = new Map<string, Stick[]>();
 
   const mode = (): Mode => (modeSel.value === '-' ? '-' : '+');
@@ -260,22 +285,25 @@ export function initMassSpectrumPanel(editor: Editor, host: HTMLElement): MassSp
       .filter((f) => !(f.intact && !f.hShift))
       .map((f) => {
         const key = `${f.formula}|${f.hShift}`;
-        const st = fragState.get(key) ?? { on: false };
+        const st = fragState.get(key) ?? { pct: 0 };
         const options = fragmentAdducts(f.charge, m);
         const want = st.adduct ?? (f.charge ? 'M' : prefs.fragIon[m]);
         const adduct = options.find((a) => a.id === want) ?? options[0] ?? null;
-        const row: FragmentRow = { key, fragment: f, options, adduct, ion: null, mz: 0, on: st.on && !!adduct };
+        const zFree = !!adduct && f.charge === 0 && chargeScalable(adduct);
+        const z = zFree ? clampZ(st.z) : adduct ? Math.abs(zOf(adduct, f.charge)) : 1;
+        const row: FragmentRow = { key, fragment: f, options, adduct, z, zFree, zAsked: clampZ(st.z), ion: null, mz: 0, pct: adduct ? clampPct(st.pct) : 0 };
         if (!adduct) {
           row.error = `no ${m === '+' ? 'positive' : 'negative'} ion`;
           return row;
         }
-        const made = makeIon(f.composition, f.charge, adduct);
+        const made = makeIon(f.composition, f.charge, charged(adduct, f.charge, z));
         if (typeof made === 'string') row.error = made;
         else (row.ion = made), (row.mz = monoisotopicMz(made));
-        if (!row.ion) row.on = false;
+        if (!row.ion) row.pct = 0;
         return row;
       });
-    fragRows.sort((a, b) => b.mz - a.mz);
+    // By fragment mass, so a row keeps its place when its charge changes.
+    fragRows.sort((a, b) => b.mz * (b.ion ? Math.abs(b.ion.z) : 1) - a.mz * (a.ion ? Math.abs(a.ion.z) : 1));
     if (!res.cuts.length) {
       fragSummary.textContent = editor.mol.bonds.size ? 'Fragments: mark the bonds that may break.' : '';
     } else {
@@ -336,15 +364,22 @@ export function initMassSpectrumPanel(editor: Editor, host: HTMLElement): MassSp
     const m = mode();
     const options = adductsInMode(charge, fragmentScope, m);
     const want = prefs.ion[kind + m] ?? DEFAULT_ION[kind + m];
-    const optKey = options.map((a) => a.id).join() + charge;
+    const zWant = clampZ(prefs.z);
+    const optKey = options.map((a) => a.id).join() + charge + '|' + zWant;
     if (adductSel.dataset.key !== optKey) {
       adductSel.innerHTML = options
-        .map((a) => `<option value="${a.id}">${esc(adductLabel(a, charge))}${a.id === 'M' ? ' (as drawn)' : a.fragmentOnly ? ' (fragment ion)' : ''}</option>`)
+        .map((a) => `<option value="${a.id}">${esc(adductLabel(charged(a, charge, zWant), charge))}${a.id === 'M' ? ' (as drawn)' : a.fragmentOnly ? ' (fragment ion)' : ''}</option>`)
         .join('');
       adductSel.dataset.key = optKey;
     }
     adductSel.value = options.some((a) => a.id === want) ? want : options[0].id;
-    const adduct = options.find((a) => a.id === adductSel.value)!;
+    const baseAdduct = options.find((a) => a.id === adductSel.value)!;
+    // The z field applies to ion types that can carry several charges, on a species without drawn charge.
+    const zFree = charge === 0 && chargeScalable(baseAdduct);
+    const adduct = charged(baseAdduct, charge, zWant);
+    zInput.disabled = !zFree;
+    zInput.value = String(zFree ? zWant : Math.abs(zOf(baseAdduct, charge)) || 1);
+    zInput.title = zFree ? 'Charge number z: the ion type is taken z times ([M+2H]2+, [M−2H]2−, [M]2+)' : 'Fixed by the ion type or the drawn charge';
     const made = makeIon(compositionOf(f.parts), charge, adduct);
     const scopeText = { fragment: 'selected fragment', selection: 'selection', drawing: 'whole drawing' }[target.scope];
     q<HTMLSpanElement>('.ms-scope').textContent = `· ${scopeText}`;
@@ -357,7 +392,7 @@ export function initMassSpectrumPanel(editor: Editor, host: HTMLElement): MassSp
     if (pseudo.length) notes.push(`Labels without a mass are ignored: ${[...new Set(pseudo.map((a) => a.el))].join(', ')}.`);
     if (fragRows.length)
       notes.push(
-        `Fragments: monoisotopic m/z, electron mass included; they keep the hydrogens their atoms have in the structure. In the spectrum each fragment is drawn at ${Math.round(FRAGMENT_HEIGHT * 100)} % of the parent ion: the height is arbitrary, there are no intensities. The marks are not saved with the drawing.`,
+        `Fragments: monoisotopic m/z, electron mass included; they keep the hydrogens their atoms have in the structure. In the spectrum a fragment is drawn at the intensity you enter, in % of the parent ion's most abundant peak (0 = not shown); there are no predicted intensities. The marks are not saved with the drawing.`,
       );
     notes.push('Computed locally from natural isotope abundances (NIST); nothing leaves this device.');
     note.textContent = notes.join(' ');
@@ -367,14 +402,17 @@ export function initMassSpectrumPanel(editor: Editor, host: HTMLElement): MassSp
       fillFragments();
       return;
     }
-    shown = fragRows.filter((r) => r.on && r.ion);
+    shown = fragRows.filter((r) => r.pct > 0 && r.ion);
     const pKey = `${ionFormula(made.composition, made.z)}|${adduct.id}`;
-    const key = `${pKey}|${resSel.value}|${shown.map((r) => `${r.key}:${r.adduct?.id}`).join(';')}`;
+    const fKey = shown.map((r) => `${r.key}:${ionFormula(r.ion!.composition, r.ion!.z)}`).join(';');
+    const hKey = shown.map((r) => r.pct).join();
+    const key = `${pKey}#${fKey}#${resSel.value}#${hKey}`;
     if (key === lastKey) {
       fillFragments();
       return;
     }
-    const sameSpecies = lastKey.split('|').slice(0, 2).join('|') === pKey && lastKey.split('|').slice(3).join('|') === key.split('|').slice(3).join('|');
+    // The zoom stays while only the resolution or the heights change.
+    const sameSpecies = lastKey.split('#').slice(0, 2).join('#') === `${pKey}#${fKey}`;
     lastKey = key;
     ion = made;
     if (pKey !== parentKey) {
@@ -382,13 +420,13 @@ export function initMassSpectrumPanel(editor: Editor, host: HTMLElement): MassSp
       parentKey = pKey;
     }
     if (!sameSpecies) view = null;
-    // Each species scaled to its own most abundant isotopologue; fragments at a fixed fraction.
+    // Each species scaled to its own most abundant isotopologue; fragments at the entered height.
     const scaled = (list: Stick[], height: number, species: number) => {
       const top = list.reduce((a, s) => Math.max(a, s.p), 0) || 1;
       return list.map((s) => ({ ...s, p: (s.p / top) * height, species }));
     };
     const sticks = scaled(parentSticks, 1, 0);
-    shown.forEach((r, i) => sticks.push(...scaled(fragmentSticks(r), FRAGMENT_HEIGHT, i + 1)));
+    shown.forEach((r, i) => sticks.push(...scaled(fragmentSticks(r), r.pct / 100, i + 1)));
     sticks.sort((a, b) => a.mz - b.mz);
     spec = simulate(sticks, resolution());
     const mono = monoisotopicMz(ion);
@@ -480,6 +518,19 @@ export function initMassSpectrumPanel(editor: Editor, host: HTMLElement): MassSp
       taken.push([x - w / 2, x + w / 2]);
       parts.push(`<text class="peak-label${p.species ? ' frag' : ''}" x="${x}" y="${Math.max(10, Y(p.rel) - 3)}" text-anchor="middle">${text}</text>`);
     }
+    // The hovered fragment: a small triangle over its place, or an arrow at the edge when it lies outside the zoom.
+    if (hoverMz !== null) {
+      const t = PAD.t - 2;
+      if (hoverMz < x0 || hoverMz > x1) {
+        const left = hoverMz < x0;
+        const x = left ? PAD.l + 2 : PAD.l + pw - 2;
+        const d = left ? 7 : -7;
+        parts.push(`<path class="hover-mark" d="M${x},${t + 6} l${d},-5 v10 z"/>`);
+      } else {
+        const x = X(hoverMz);
+        parts.push(`<line class="hover-line" x1="${x}" x2="${x}" y1="${t + 1}" y2="${Y(0)}"/><path class="hover-mark" d="M${x},${t + 1} l-5,-8 h10 z"/>`);
+      }
+    }
     svg.innerHTML = parts.join('');
   }
 
@@ -510,16 +561,16 @@ export function initMassSpectrumPanel(editor: Editor, host: HTMLElement): MassSp
   }
 
   function fillFragments(): void {
+    stopCycle();
     if (!fragRows.length) {
       fragBody.innerHTML = '';
       return;
     }
     const m = mode();
-    const allOn = fragRows.every((r) => r.on || !r.ion);
     const defaults = fragmentAdducts(0, m);
-    const head = `<tr class="ms-subhead"><th>Fragment m/z</th><th title="Simulate in the spectrum (arbitrary, uniform height)"><label><input type="checkbox" class="ms-frag-all"${allOn ? ' checked' : ''}/> In spectrum</label></th><th><select class="ms-frag-ion-all" title="Ion type of all neutral fragments">${defaults
+    const head = `<tr class="ms-subhead"><th>Fragment m/z</th><th title="Height in the spectrum in % of the parent ion's most abundant peak; 0 = not shown. The field in this row sets all fragments."><input type="number" class="ms-frag-pct ms-frag-pct-all" min="0" max="1000" step="5" placeholder="Int. %" aria-label="Intensity of all fragments in %"/></th><th><select class="ms-frag-ion-all" title="Ion type of all neutral fragments">${defaults
       .map((a) => `<option value="${a.id}"${a.id === prefs.fragIon[m] ? ' selected' : ''}>${esc(fragmentLabel(a, 0))}</option>`)
-      .join('')}</select></th><th title="Places in the structure that give this formula">Fragment (sites)</th></tr>`;
+      .join('')}</select></th><th title="Fragments of the same composition from different places in the structure: their number, shown one after the other while you hover the row">Fragment (sites)</th></tr>`;
     fragBody.innerHTML =
       head +
       fragRows
@@ -528,18 +579,61 @@ export function initMassSpectrumPanel(editor: Editor, host: HTMLElement): MassSp
           const shift = f.hShift ? ` <span class="note">(${f.hShift > 0 ? '+H' : '−H'})</span>` : '';
           const sel = r.options.length
             ? `<select class="ms-frag-ion" title="Ion type of this fragment">${r.options
-                .map((a) => `<option value="${a.id}"${a.id === r.adduct?.id ? ' selected' : ''}>${esc(fragmentLabel(a, f.charge))}</option>`)
+                .map((a) => `<option value="${a.id}"${a.id === r.adduct?.id ? ' selected' : ''}>${esc(fragmentLabel(charged(a, f.charge, r.zAsked), f.charge))}</option>`)
                 .join('')}</select>`
             : '';
-          return `<tr data-f="${i}" class="frag-row"><td class="mono">${r.ion ? r.mz.toFixed(4) : '–'}</td><td><input type="checkbox" class="ms-frag-on"${r.on ? ' checked' : ''}${r.ion ? '' : ' disabled'} aria-label="Show in spectrum"/></td><td>${sel}${
-            r.error ? ` <span class="note">${esc(r.error)}</span>` : ''
-          }</td><td>${formulaHtml(f.formula)}${shift} <span class="note">(${f.places.length})</span></td></tr>`;
+          const zField = r.options.length
+            ? ` <input type="number" class="ms-frag-z" min="1" max="${MAX_Z}" step="1" value="${r.z}"${r.zFree ? '' : ' disabled'} title="${r.zFree ? 'Charge number z' : 'Fixed by the ion type or the drawn charge'}" aria-label="Charge number"/>`
+            : '';
+          const n = f.places.length;
+          return `<tr data-f="${i}" class="frag-row${r.pct > 0 ? ' in-spectrum' : ''}"><td class="mono">${r.ion ? r.mz.toFixed(4) : '–'}</td><td><input type="number" class="ms-frag-pct" min="0" max="1000" step="5" value="${r.pct}"${
+            r.ion ? '' : ' disabled'
+          } aria-label="Intensity in % of the parent ion"/></td><td>${sel}${zField}${r.error ? ` <span class="note">${esc(r.error)}</span>` : ''}</td><td>${formulaHtml(f.formula)}${shift} <span class="note ms-sites" title="${n} place${n === 1 ? '' : 's'} in the structure with this composition">${n > 1 ? `×${n}` : ''}</span></td></tr>`;
         })
         .join('');
   }
 
+  // Hovering a fragment: its places one after the other (Leon 2026-12-18), and a marker in the plot.
+  let cycle: { row: FragmentRow; i: number; timer: number } | null = null;
+
+  function showPlace(): void {
+    if (!cycle) return;
+    const { row, i } = cycle;
+    const places = row.fragment.places;
+    editor.setPanelMarks({ atoms: places[i % places.length].atoms });
+    const k = fragRows.indexOf(row);
+    const span = fragBody.querySelector<HTMLSpanElement>(`tr[data-f="${k}"] .ms-sites`);
+    if (span && places.length > 1) span.textContent = `${(i % places.length) + 1}/${places.length}`;
+  }
+
+  function stopCycle(): void {
+    if (!cycle) return;
+    window.clearInterval(cycle.timer);
+    const k = fragRows.indexOf(cycle.row);
+    const span = fragBody.querySelector<HTMLSpanElement>(`tr[data-f="${k}"] .ms-sites`);
+    const n = cycle.row.fragment.places.length;
+    if (span) span.textContent = n > 1 ? `×${n}` : '';
+    cycle = null;
+    hoverMz = null;
+  }
+
   function markFragment(r: FragmentRow | undefined): void {
-    editor.setPanelMarks(r ? { atoms: r.fragment.places.flatMap((p) => p.atoms) } : null);
+    if (cycle?.row === r) return;
+    stopCycle();
+    hoverMz = r?.ion && r.pct > 0 ? r.mz : null;
+    drawPlot();
+    if (!r) {
+      editor.setPanelMarks(null);
+      return;
+    }
+    cycle = { row: r, i: 0, timer: 0 };
+    if (r.fragment.places.length > 1)
+      cycle.timer = window.setInterval(() => {
+        if (!cycle) return;
+        cycle.i++;
+        showPlace();
+      }, PLACE_MS);
+    showPlace();
   }
 
   function zoomTo(mz: number): void {
@@ -573,23 +667,41 @@ export function initMassSpectrumPanel(editor: Editor, host: HTMLElement): MassSp
     const td = (e.target as HTMLElement).closest('td');
     const tr = td?.closest('tr');
     const r = tr?.dataset.f !== undefined ? fragRows[Number(tr!.dataset.f)] : undefined;
-    if (r?.on && r.ion && td === tr!.firstElementChild) zoomTo(r.mz);
+    if (r && r.pct > 0 && r.ion && td === tr!.firstElementChild) zoomTo(r.mz);
   });
+  // The wheel over a fragment with several places steps through them.
+  fragBody.addEventListener(
+    'wheel',
+    (e) => {
+      if (!cycle || cycle.row.fragment.places.length < 2) return;
+      const tr = (e.target as HTMLElement).closest('tr');
+      if (tr?.dataset.f === undefined || fragRows[Number(tr.dataset.f)] !== cycle.row) return;
+      if ((e.target as HTMLElement).closest('input, select')) return;
+      e.preventDefault();
+      const n = cycle.row.fragment.places.length;
+      cycle.i = (cycle.i + (e.deltaY > 0 ? 1 : n - 1)) % n;
+      window.clearInterval(cycle.timer); // stepping by hand stops the automatic change
+      showPlace();
+    },
+    { passive: false },
+  );
   fragBody.addEventListener('change', (e) => {
     const t = e.target as HTMLInputElement | HTMLSelectElement;
-    if (t.classList.contains('ms-frag-all')) {
-      const on = (t as HTMLInputElement).checked;
-      for (const r of fragRows) if (r.ion) fragState.set(r.key, { ...fragState.get(r.key), on });
+    const state = (r: FragmentRow) => ({ pct: 0, ...fragState.get(r.key) });
+    if (t.classList.contains('ms-frag-pct-all')) {
+      const pct = clampPct(t.value);
+      for (const r of fragRows) if (r.ion) fragState.set(r.key, { ...state(r), pct });
     } else if (t.classList.contains('ms-frag-ion-all')) {
       prefs.fragIon[mode()] = t.value;
       savePrefs(prefs);
-      for (const r of fragRows) if (!r.fragment.charge) fragState.set(r.key, { on: fragState.get(r.key)?.on ?? false });
+      for (const r of fragRows) if (!r.fragment.charge) fragState.set(r.key, { ...state(r), adduct: undefined });
     } else {
       const tr = t.closest('tr');
       const r = tr?.dataset.f !== undefined ? fragRows[Number(tr.dataset.f)] : undefined;
       if (!r) return;
-      const st = { on: false, ...fragState.get(r.key) };
-      if (t.classList.contains('ms-frag-on')) st.on = (t as HTMLInputElement).checked;
+      const st = state(r);
+      if (t.classList.contains('ms-frag-pct')) st.pct = clampPct(t.value);
+      else if (t.classList.contains('ms-frag-z')) st.z = clampZ(t.value);
       else if (t.classList.contains('ms-frag-ion')) st.adduct = t.value;
       fragState.set(r.key, st);
     }
@@ -610,6 +722,11 @@ export function initMassSpectrumPanel(editor: Editor, host: HTMLElement): MassSp
   });
   resSel.addEventListener('change', () => {
     prefs.resolution = resolution();
+    savePrefs(prefs);
+    refresh();
+  });
+  zInput.addEventListener('change', () => {
+    prefs.z = clampZ(zInput.value);
     savePrefs(prefs);
     refresh();
   });
@@ -639,11 +756,11 @@ export function initMassSpectrumPanel(editor: Editor, host: HTMLElement): MassSp
       lines.push(`${p.mz.toFixed(dg)}\t${p.rel.toFixed(2)}\t${prettyIsotopeLabel(p.label) || 'monoisotopic'}${sp}`);
     }
     if (fragRows.length) {
-      lines.push('', `# Fragments (${mode() === '+' ? 'positive' : 'negative'} mode, monoisotopic)`, 'm/z\tIon\tFragment\tSites\tIn spectrum');
+      lines.push('', `# Fragments (${mode() === '+' ? 'positive' : 'negative'} mode, monoisotopic)`, 'm/z\tIon\tFragment\tSites\tInt. %');
       for (const r of fragRows) {
         const f = r.fragment;
         lines.push(
-          `${r.ion ? r.mz.toFixed(4) : ''}\t${r.ion ? ionFormula(r.ion.composition, r.ion.z) : (r.error ?? '')}\t${f.formula}${f.hShift ? (f.hShift > 0 ? ' (+H)' : ' (−H)') : ''}\t${f.places.length}\t${r.on ? 'yes' : 'no'}`,
+          `${r.ion ? r.mz.toFixed(4) : ''}\t${r.ion ? ionFormula(r.ion.composition, r.ion.z) : (r.error ?? '')}\t${f.formula}${f.hShift ? (f.hShift > 0 ? ' (+H)' : ' (−H)') : ''}\t${f.places.length}\t${r.pct}`,
         );
       }
     }

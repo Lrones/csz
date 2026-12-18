@@ -392,7 +392,7 @@ export function initMassSpectrumPanel(editor: Editor, host: HTMLElement): MassSp
     if (pseudo.length) notes.push(`Labels without a mass are ignored: ${[...new Set(pseudo.map((a) => a.el))].join(', ')}.`);
     if (fragRows.length)
       notes.push(
-        `Fragments: monoisotopic m/z, electron mass included; they keep the hydrogens their atoms have in the structure. In the spectrum a fragment is drawn at the intensity you enter, in % of the parent ion's most abundant peak (0 = not shown); there are no predicted intensities. The marks are not saved with the drawing.`,
+        `Fragments: monoisotopic m/z, electron mass included; they keep the hydrogens their atoms have in the structure. In the spectrum a fragment is drawn at the intensity you enter, in % of the parent ion's most abundant peak (0 = not shown); there are no predicted intensities. The marks are not saved with the drawing; they come back when the window is opened again.`,
       );
     notes.push('Computed locally from natural isotope abundances (NIST); nothing leaves this device.');
     note.textContent = notes.join(' ');
@@ -651,12 +651,26 @@ export function initMassSpectrumPanel(editor: Editor, host: HTMLElement): MassSp
     const p = tr ? peakRows[Number(tr.dataset.i)] : undefined;
     if (p) zoomTo(p.mz);
   });
+  /** Marker in the plot at one m/z (a peak row, the parent ion), without a fragment. */
+  function markMz(mz: number | null): void {
+    if (hoverMz === mz) return;
+    hoverMz = mz;
+    drawPlot();
+  }
   peakBody.addEventListener('pointerover', (e) => {
     const tr = (e.target as HTMLElement).closest('tr');
     const p = tr ? peakRows[Number(tr.dataset.i)] : undefined;
     markFragment(p?.species ? shown[p.species - 1] : undefined);
+    // The marker sits on the hovered peak, the parent ion's included.
+    markMz(p ? p.mz : null);
   });
-  peakBody.addEventListener('pointerleave', () => markFragment(undefined));
+  peakBody.addEventListener('pointerleave', () => {
+    markFragment(undefined);
+    markMz(null);
+  });
+  // The parent ion's line above the plot: marker at its monoisotopic m/z.
+  summary.addEventListener('pointerenter', () => markMz(ion ? monoisotopicMz(ion) : null));
+  summary.addEventListener('pointerleave', () => markMz(null));
   fragBody.addEventListener('pointerover', (e) => {
     const tr = (e.target as HTMLElement).closest('tr');
     markFragment(tr?.dataset.f !== undefined ? fragRows[Number(tr.dataset.f)] : undefined);
@@ -860,17 +874,31 @@ export function initMassSpectrumPanel(editor: Editor, host: HTMLElement): MassSp
     if (e.key === 'Escape' && editor.bondPicker && !el.hidden) setMarking(false);
   });
 
+  /** Cleavage marks while the window is closed, with the bond they belong to (atoms and elements). */
+  const savedMarks = new Map<number, string>();
+  function bondSignature(id: number): string {
+    const b = editor.mol.bonds.get(id);
+    const a = b && editor.mol.atoms.get(b.a);
+    const c = b && editor.mol.atoms.get(b.b);
+    return b && a && c ? `${b.a}:${a.el}-${b.b}:${c.el}` : '';
+  }
+
   function toggle(force?: boolean): void {
     const show = force ?? el.hidden === true;
     el.hidden = !show;
     document.querySelectorAll('[data-cmd="hrms"]').forEach((b) => b.classList.toggle('active', show));
     if (show) {
+      // Marks of the last session come back when their bonds are still the same (Leon 2026-12-18);
+      // the intensities and ion types per fragment are kept in fragState meanwhile.
+      for (const [id, sig] of savedMarks) if (bondSignature(id) === sig) editor.cutMarks.add(id);
+      savedMarks.clear();
+      if (editor.cutMarks.size) editor.renderView();
       lastKey = '';
       refresh();
     } else {
       setMarking(false);
+      for (const id of editor.cutMarks) savedMarks.set(id, bondSignature(id));
       editor.cutMarks.clear();
-      fragState.clear();
       editor.setPanelMarks(null);
       editor.renderView();
     }

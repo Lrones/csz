@@ -5,7 +5,7 @@
  "**1. Draw.** Drag from an empty spot to draw a bond or a chain, or sketch freehand: a zigzag becomes a chain, a closed shape a ring. Or paste a structure with [[Ctrl]]+[[V]] (SMILES, Molfile, ChemDraw CDXML) or type a SMILES under File → Insert SMILES.",
  "**2. Set elements.** Point at an atom and press its key: [[N]], [[O]], [[S]]…; two quick keys for two letters ([[C]] [[l]] = Cl). Right-click an atom for charge, isotope, radical, lone pairs, partial charge and H count.",
  "**3. Make it clean.** Clean (Actions) gives standard bond lengths and angles. Settings → Style sets the journal style (ACS 1996, Angewandte Chemie, Nature, RSC, Beilstein).",
- "**3D and quantum chemistry**: File → Export → 3D, Gaussian, ORCA… makes force-field pre-optimised 3D coordinates and input files (.gjf, .inp, XYZ), computed in the browser.",
+ "**3D and quantum chemistry**: File → Export → 3D, Gaussian, ORCA… makes force-field pre-optimised 3D coordinates and input files (.gjf, .inp, XYZ), computed in the browser. Move atoms lets you drag atoms in the 3D view (turn the view for depth), undo, and relax again with the moved atoms held.",
  "**4. Check it.** Atoms with a wrong valence get a red dashed circle. Properties shows formula, masses, SMILES and InChI; R/S and E/Z labels come from RDKit.",
  "**5. Save and export.** File → Save (.csz) keeps everything. Export writes SVG, PNG, PDF, EPS, CDXML, CDX, Molfile, SMILES and InChI; SVG and PNG from CSZ open again in CSZ for editing.",
  "**Arrange** (top bar): align, space, group ([[Ctrl]]+[[G]]), stack, scale and mirror. Frames, ellipses and lines are under Scheme.",

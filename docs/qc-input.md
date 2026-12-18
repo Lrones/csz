@@ -32,6 +32,25 @@ structure).
 The result is a starting geometry for a DFT optimisation, not a result of its own. Energies are
 force-field energies (kcal/mol) and only compare conformers of the same method.
 
+## Moving atoms by hand (`src/chem/viewer3d.ts`, `relaxGeometry` in `geometry3d.ts`)
+
+**Move atoms** in the window switches the view to editing: a drag that starts on an atom moves it
+in the screen plane, a drag elsewhere still turns the view. Depth is set by turning the view
+first (the atom always moves parallel to the screen). A picked atom brings its end atoms along
+(hydrogens, halogens, =O: neighbours with no other neighbour), unless it is an end atom itself.
+Mouse, pen and finger work alike; two fingers zoom.
+
+- Every moved atom is marked (orange ring) and counted as held. **Undo** / **Redo** (or Ctrl+Z /
+  Ctrl+Y while the window has focus) step through moves and relaxations; a new build (Update 3D,
+  New try, Tries) starts again without history.
+- **Relax** minimises again. With **Hold moved** (default) the held atoms keep their coordinates
+  exactly: UFF typed from the 3D structure itself, with the gradient of held atoms set to zero.
+  OpenChemLib's MMFF94s has no way to hold atoms in its JavaScript build, so a held relaxation
+  is always UFF. Without held atoms (or with Hold moved off) a MMFF94s structure is relaxed with
+  MMFF94s again, a UFF one with UFF.
+- The input files, XYZ and MOL 3D always use the geometry shown, moved or relaxed. Until it is
+  relaxed, the energy shown is that of the build.
+
 ## Charge and multiplicity
 
 Charge = sum of the atom charges; if they are all zero, the charge at a square bracket around

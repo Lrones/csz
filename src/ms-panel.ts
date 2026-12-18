@@ -568,7 +568,7 @@ export function initMassSpectrumPanel(editor: Editor, host: HTMLElement): MassSp
     }
     const m = mode();
     const defaults = fragmentAdducts(0, m);
-    const head = `<tr class="ms-subhead"><th>Fragment m/z</th><th title="Height in the spectrum in % of the parent ion's most abundant peak; 0 = not shown. The field in this row sets all fragments."><input type="number" class="ms-frag-pct ms-frag-pct-all" min="0" max="1000" step="5" placeholder="Int. %" aria-label="Intensity of all fragments in %"/></th><th><select class="ms-frag-ion-all" title="Ion type of all neutral fragments">${defaults
+    const head = `<tr class="ms-subhead"><th>Fragment m/z</th><th title="Height in the spectrum in % of the parent ion's most abundant peak; 0 = not shown">Int. %</th><th><select class="ms-frag-ion-all" title="Ion type of all neutral fragments">${defaults
       .map((a) => `<option value="${a.id}"${a.id === prefs.fragIon[m] ? ' selected' : ''}>${esc(fragmentLabel(a, 0))}</option>`)
       .join('')}</select></th><th title="Fragments of the same composition from different places in the structure: their number, shown one after the other while you hover the row">Fragment (sites)</th></tr>`;
     fragBody.innerHTML =
@@ -688,10 +688,7 @@ export function initMassSpectrumPanel(editor: Editor, host: HTMLElement): MassSp
   fragBody.addEventListener('change', (e) => {
     const t = e.target as HTMLInputElement | HTMLSelectElement;
     const state = (r: FragmentRow) => ({ pct: 0, ...fragState.get(r.key) });
-    if (t.classList.contains('ms-frag-pct-all')) {
-      const pct = clampPct(t.value);
-      for (const r of fragRows) if (r.ion) fragState.set(r.key, { ...state(r), pct });
-    } else if (t.classList.contains('ms-frag-ion-all')) {
+    if (t.classList.contains('ms-frag-ion-all')) {
       prefs.fragIon[mode()] = t.value;
       savePrefs(prefs);
       for (const r of fragRows) if (!r.fragment.charge) fragState.set(r.key, { ...state(r), adduct: undefined });
@@ -705,7 +702,19 @@ export function initMassSpectrumPanel(editor: Editor, host: HTMLElement): MassSp
       else if (t.classList.contains('ms-frag-ion')) st.adduct = t.value;
       fragState.set(r.key, st);
     }
+    // The fragment list stays where it is on screen while the peak list above grows or
+    // shrinks (Leon 2026-12-18), and the edited field keeps the focus.
+    const wrap = q<HTMLDivElement>('.ms-table-wrap');
+    const before = fragBody.getBoundingClientRect().top;
+    const tr = t.closest<HTMLTableRowElement>('tr.frag-row');
+    const key = tr ? fragRows[Number(tr.dataset.f)]?.key : undefined;
+    const cls = [...t.classList].find((c) => c.startsWith('ms-frag-'));
     refresh();
+    wrap.scrollTop += fragBody.getBoundingClientRect().top - before;
+    if (key && cls) {
+      const k = fragRows.findIndex((r) => r.key === key);
+      fragBody.querySelector<HTMLElement>(`tr[data-f="${k}"] .${cls}`)?.focus();
+    }
   });
 
   modeSel.addEventListener('change', () => {

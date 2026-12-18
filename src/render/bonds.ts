@@ -10,7 +10,13 @@ import { ringEllipse, ellipseSvg } from './rings';
  * A short colour blend from p (colour cp) to q (colour cq) around the middle, as a paint
  * reference. User-space coordinates, so it also works on perfectly horizontal lines.
  */
+/** Records where a half-coloured bond changes colour (see Ctx.split); not for end fades. */
+function noteSplit(ctx: Ctx, p: Point, q: Point): void {
+  if (ctx.split && !ctx.split.at && !ctx.fade) ctx.split.at = { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 };
+}
+
 export function gradientPaint(ctx: Ctx, p: Point, q: Point, cp: string, cq: string): string {
+  noteSplit(ctx, p, q);
   ctx.grad = (ctx.grad ?? 0) + 1;
   const id = `csz-g${ctx.grad}`;
   // A fade at the end of a fully coloured bond: the same blend length, at the far end.
@@ -66,6 +72,7 @@ export function line(ctx: Ctx, p: Point, q: Point, cp: string, cq: string, width
     ctx.out.push(`<line x1="${fmt(p.x)}" y1="${fmt(p.y)}" x2="${fmt(q.x)}" y2="${fmt(q.y)}" stroke="${paint}" ${attrs}/>`);
     return;
   }
+  noteSplit(ctx, p, q);
   const m = { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 };
   ctx.out.push(`<line x1="${fmt(p.x)}" y1="${fmt(p.y)}" x2="${fmt(m.x)}" y2="${fmt(m.y)}" stroke="${cp}" ${attrs}/>`);
   ctx.out.push(`<line x1="${fmt(m.x)}" y1="${fmt(m.y)}" x2="${fmt(q.x)}" y2="${fmt(q.y)}" stroke="${cq}" ${attrs}/>`);
@@ -438,6 +445,7 @@ export function drawBondLines(ctx: Ctx, bond: Bond, fade?: { atom: number; color
     else if (o.bondGradient) poly([a1, b1, ...extra(bm), b2, a2, ...extra(am)], gradientPaint(ctx, pa, pb, ca, cb));
     else {
       const mid = (p: Point, q: Point) => ({ x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 });
+      noteSplit(ctx, mid(a1, a2), mid(b1, b2));
       poly([a1, mid(a1, b1), mid(a2, b2), a2, ...extra(am)], ca);
       poly([mid(a1, b1), b1, ...extra(bm), b2, mid(a2, b2)], cb);
     }
@@ -580,6 +588,7 @@ export function drawBondLines(ctx: Ctx, bond: Bond, fade?: { atom: number; color
     else if (o.bondGradient) poly([a1, b1, ...extra(bm), b2, a2, ...extra(am)], gradientPaint(ctx, p, q, ca, cb));
     else {
       const mid = (u: Point, v: Point) => ({ x: (u.x + v.x) / 2, y: (u.y + v.y) / 2 });
+      noteSplit(ctx, mid(a1, a2), mid(b1, b2));
       poly([a1, mid(a1, b1), mid(a2, b2), a2, ...extra(am)], ca);
       poly([mid(a1, b1), b1, ...extra(bm), b2, mid(a2, b2)], cb);
     }

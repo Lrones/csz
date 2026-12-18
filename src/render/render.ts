@@ -330,6 +330,29 @@ function atomBox(mol: Molecule, k: number): { x0: number; y0: number; w: number;
 }
 
 /**
+ * Where each of the given bonds changes colour from one half to the other (the middle of its
+ * gradient), in model units; bonds drawn in one colour are left out. Used to put the HRMS
+ * cleavage mark on the colour change (Leon 2026-12-18).
+ */
+export function bondSplitPoints(mol: Molecule, o: RenderOptions, ids: Iterable<number>): Map<number, { x: number; y: number }> {
+  setCur(o.style);
+  const k = o.style.bondLength;
+  const out = new Map<number, { x: number; y: number }>();
+  const bonds = [...ids].map((id) => mol.bonds.get(id)).filter((b): b is Bond => !!b);
+  if (!bonds.length) return out;
+  const boxes = new Map<number, LabelBox | null>();
+  for (const a of mol.atoms.values()) boxes.set(a.id, labelBox(mol, a, o.style));
+  const ctx: Ctx = { mol, o, pos: (a) => ({ x: a.x * k, y: a.y * k }), boxes, out: [], rings: mol.rings(), aroBonds: new Set(), ext: new Map() };
+  for (const b of bonds) {
+    ctx.split = { at: null };
+    ctx.out = [];
+    drawBond(ctx, b);
+    if (ctx.split.at) out.set(b.id, { x: ctx.split.at.x / k, y: ctx.split.at.y / k });
+  }
+  return out;
+}
+
+/**
  * Extent of each atom's drawn label (symbol, H, counts) in model units, for fitting brackets
  * around labelled atoms. Atoms without a label are left out.
  */

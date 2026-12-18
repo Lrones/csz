@@ -5,7 +5,7 @@ import { parseCsz, serializeCsz } from '../io/csz';
 import { formula, formulaMarkup, implicitHydrogens, newAtomHCount, valenceMessage, valenceProblems } from '../model/chemistry';
 import { setCustomElementColors } from '../model/elements';
 import { Molecule, copyArrow, ringFillHandle, bracketDistance, dist, distToSegment, type ArrowKind, type CurvedArrow, type ShapeKind, type Atom, type BracketKind, type Point, type TextBox } from '../model/molecule';
-import { PART_ANGLE, labelPartPositions, type LabelPart, bounds, partialPosition, renderBodyParts, RenderCache, textBoxExtent } from '../render/render';
+import { PART_ANGLE, labelPartPositions, type LabelPart, bounds, partialPosition, renderBodyParts, RenderCache, textBoxExtent, type RenderOptions } from '../render/render';
 import { KeyedLayer } from './keyed-layer';
 import { normalizeStyle, styleById, type DrawingStyle } from '../render/style';
 import { arrowPartAt, arrowPointAt } from '../render/arrows';
@@ -646,26 +646,27 @@ export class Editor {
   render(): void {
     this.setView();
     this.body.update(
-      renderBodyParts(
-        this.mol,
-        {
-          style: this.style,
-          colors: this.settings.colors,
-          dativeArrows: this.settings.dativeArrows,
-          aromaticCircles: this.settings.aromaticCircles,
-          lonePairs: this.settings.lonePairs,
-          hapticStyle: this.settings.hapticStyle,
-          bondGradient: this.settings.bondGradient,
-          endGradient: this.settings.endGradient,
-          bondColoring: this.settings.bondColoring,
-          atomCip: this.settings.showCip ? this.atomCip : undefined,
-          bondCip: this.settings.showCip ? this.bondCip : undefined,
-          editor: true,
-        },
-        this.renderCache,
-      ),
+      renderBodyParts(this.mol, this.renderOptions(), this.renderCache),
     );
     this.renderOverlay();
+  }
+
+  /** Options the drawing is rendered with in the editor. */
+  renderOptions(): RenderOptions {
+    return {
+      style: this.style,
+      colors: this.settings.colors,
+      dativeArrows: this.settings.dativeArrows,
+      aromaticCircles: this.settings.aromaticCircles,
+      lonePairs: this.settings.lonePairs,
+      hapticStyle: this.settings.hapticStyle,
+      bondGradient: this.settings.bondGradient,
+      endGradient: this.settings.endGradient,
+      bondColoring: this.settings.bondColoring,
+      atomCip: this.settings.showCip ? this.atomCip : undefined,
+      bondCip: this.settings.showCip ? this.bondCip : undefined,
+      editor: true,
+    };
   }
 
   /**
@@ -704,6 +705,15 @@ export class Editor {
 
   /** Atoms and bonds a panel points at (an analysis row under the pointer); drawn over the drawing. */
   panelMarks: { atoms: number[]; bonds: number[] } | null = null;
+
+  /** Bonds marked as cleavage sites (HRMS fragments); drawn as a red cut across the bond. */
+  cutMarks = new Set<number>();
+
+  /**
+   * While set, a click on a bond calls it instead of drawing (the fragment window marks
+   * cleavage sites this way); other clicks do nothing.
+   */
+  bondPicker: ((bondId: number) => void) | null = null;
 
   /** Marks atoms and bonds for a panel (null clears); does not change the drawing or the selection. */
   setPanelMarks(marks: { atoms: Iterable<number>; bonds?: Iterable<number> } | null): void {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ADDUCTS, adductsFor, compositionOf, isotopePattern, makeIon, monoisotopicMz, simulate, type Ion } from '../src/chem/mass-spectrum';
+import { ADDUCTS, adductsFor, chargeScalable, compositionOf, isotopePattern, makeIon, monoisotopicMz, simulate, withCharge, type Ion } from '../src/chem/mass-spectrum';
 
 const adduct = (id: string) => ADDUCTS.find((a) => a.id === id)!;
 const ion = (parts: [string, number][], id: string, charge = 0) => makeIon(compositionOf(parts), charge, adduct(id)) as Ion;
@@ -91,5 +91,44 @@ describe('fragments', () => {
     const acylium = makeIon(compositionOf([['C', 1], ['O', 1], ['Cl', 1]]), 0, list[0]) as Ion;
     expect(acylium.label).toBe('[M]+');
     expect(monoisotopicMz(acylium)).toBeCloseTo(12 + 15.994915 + 34.968853 - 0.000549, 5);
+  });
+});
+
+describe('combined spectra (fragments)', () => {
+  it('keeps the species of each peak and counts merged isotopologues per species', () => {
+    const a = isotopePattern(makeIon(compositionOf([['C', 6], ['H', 6]]), 0, ADDUCTS.find((x) => x.id === 'M+H')!) as Ion).map((s) => ({ ...s, species: 0 }));
+    const b = isotopePattern(makeIon(compositionOf([['C', 3], ['H', 3]]), 0, ADDUCTS.find((x) => x.id === 'F+')!) as Ion).map((s) => ({ ...s, p: s.p * 0.5, species: 1 }));
+    const sticks = [...a, ...b].sort((x, y) => x.mz - y.mz);
+    for (const r of [60000, Infinity]) {
+      const spec = simulate(sticks, r);
+      const top = (k: number) => spec.peaks.filter((p) => p.species === k).sort((x, y) => y.rel - x.rel)[0];
+      expect(top(0).mz).toBeCloseTo(79.0542, 3);
+      expect(top(1).mz).toBeCloseTo(39.0229, 3);
+      expect(top(1).rel).toBeGreaterThan(30);
+    }
+  });
+});
+
+describe('charge number', () => {
+  it('takes a singly charged ion type z times', () => {
+    const two = withCharge(adduct('M+H'), 2);
+    const i = makeIon(compositionOf(aspirin), 0, two) as Ion;
+    expect(i.label).toBe('[M+2H]2+');
+    expect(i.z).toBe(2);
+    // Same ion as the fixed [M+2H]2+ entry.
+    expect(monoisotopicMz(i)).toBeCloseTo(monoisotopicMz(ion(aspirin, 'M+2H')), 9);
+    expect((makeIon(compositionOf(aspirin), 0, withCharge(adduct('M-H'), 3)) as Ion).label).toBe('[M−3H]3−');
+    expect((makeIon(compositionOf(aspirin), 0, withCharge(adduct('M+NH4'), 2)) as Ion).label).toBe('[M+2NH4]2+');
+    // A doubly charged fragment ion: two electrons removed, not written as a radical.
+    const f = makeIon(compositionOf(aspirin), 0, withCharge(adduct('F+'), 2)) as Ion;
+    expect(f.label).toBe('[M]2+');
+    expect(monoisotopicMz(f) * 2).toBeCloseTo(monoisotopicMz(ion(aspirin, 'F+')) - 0.000548579909, 6);
+    expect(withCharge(adduct('M.+'), 2).label).toBe('[M]');
+  });
+  it('leaves fixed ion types alone', () => {
+    for (const id of ['M+H+Na', '2M+H', 'M+H-H2O', 'M']) {
+      expect(chargeScalable(adduct(id))).toBe(false);
+      expect(withCharge(adduct(id), 3)).toBe(adduct(id));
+    }
   });
 });

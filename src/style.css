@@ -2215,6 +2215,17 @@ details.menu .menu-form .search-hits button {
   color: var(--muted);
   font-size: 12px;
 }
+.qc-edit {
+  margin-top: 4px;
+}
+.qc-edit label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.qc-edit-state {
+  color: #d9480f;
+}
 .qc-form {
   display: grid;
   grid-template-columns: 1fr 1fr;

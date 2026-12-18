@@ -1,6 +1,6 @@
 import { makeDraggable } from './editor/draggable';
 import type { Editor } from './editor/editor';
-import { chargeAndSpin, generate3D, type Geometry3D } from './chem/geometry3d';
+import { chargeAndSpin, generate3D, relaxGeometry, type Atom3D, type Geometry3D } from './chem/geometry3d';
 import { createViewer } from './chem/viewer3d';
 import { toMolfileV3000 } from './io/molfile';
 import type { Molecule } from './model/molecule';
@@ -22,6 +22,8 @@ import {
  * Floating window "3D and QC input": 3D coordinates of the selected structure (or the whole
  * drawing) with a force-field pre-optimisation, a turnable 3D view, and input files for
  * Gaussian and ORCA (method, basis set, job, solvent, charge, multiplicity, cores, memory).
+ * Atoms can be moved by hand in the view (with undo) and the structure relaxed again with the
+ * moved atoms held; the input files always use the geometry shown.
  * Everything is computed in the browser; files are only saved where the user saves them.
  */
 
@@ -79,7 +81,14 @@ export function initQcPanel(
         ['30', '30'],
       ])}</select></label>
       <button type="button" class="qc-again" title="Build again from other random starts">New try</button>
-      <span class="ms-hint">Drag turns · wheel zooms</span>
+      <span class="ms-hint qc-hint">Drag turns · wheel zooms</span>
+    </div>
+    <div class="qc-tools qc-edit">
+      <button type="button" class="qc-move" aria-pressed="false" title="Move atoms: drag an atom to move it in the screen plane (its hydrogens come along). Turn the view to move it in depth.">Move atoms</button>
+      <button type="button" class="qc-undo" title="Undo the last move or relaxation (Ctrl+Z)" disabled>Undo</button>
+      <button type="button" class="qc-redo" title="Redo (Ctrl+Y)" disabled>Redo</button>
+      <button type="button" class="qc-relax" title="Relax the structure with the force field; moved atoms stay where they are if 'Hold moved' is on" disabled>Relax</button>
+      <label title="Moved atoms keep their place when relaxing (relaxed with UFF, as MMFF94s here cannot hold atoms)"><input type="checkbox" class="qc-hold" checked /> Hold moved</label>
     </div>
     <div class="qc-form">
       <label>Program <select data-k="program">${opts([
@@ -124,7 +133,7 @@ export function initQcPanel(
   host.appendChild(el);
 
   const q = <T extends Element>(s: string) => el.querySelector(s) as T;
-  const viewer = createViewer(q<HTMLCanvasElement>('.qc-view'));
+  const viewer = createViewer(q<HTMLCanvasElement>('.qc-view'), { onMoved: (e) => moved(e.moved, e.before, e.atom) });
   const preview = q<HTMLTextAreaElement>('.qc-preview');
   const info = q<HTMLDivElement>('.qc-info');
   const warn = q<HTMLParagraphElement>('.qc-warn');
@@ -139,6 +148,104 @@ export function initQcPanel(
   let seed = 1;
   let settings: QcSettings = { ...DEFAULT_SETTINGS, ...prefs };
   let run = 0;
+  /** Lines about the build, shown above the editing state. */
+  let buildInfo = '';
+
+  // Editing by hand: atoms moved since the build (held when relaxing) and undo/redo snapshots.
+  interface Snapshot {
+    atoms: Atom3D[];
+    held: number[];
+    method: Geometry3D['method'];
+    energy: number;
+    centres: string[];
+    state: string;
+  }
+  let held = new Set<number>();
+  let editState = '';
+  let undoStack: Snapshot[] = [];
+  let redoStack: Snapshot[] = [];
+  const moveBtn = q<HTMLButtonElement>('.qc-move');
+  const undoBtn = q<HTMLButtonElement>('.qc-undo');
+  const redoBtn = q<HTMLButtonElement>('.qc-redo');
+  const relaxBtn = q<HTMLButtonElement>('.qc-relax');
+  const holdBox = q<HTMLInputElement>('.qc-hold');
+  const hint = q<HTMLSpanElement>('.qc-hint');
+
+  const snapshot = (): Snapshot => ({
+    atoms: geom!.atoms.map((a) => ({ ...a })),
+    held: [...held],
+    method: geom!.method,
+    energy: geom!.energy,
+    centres: [...geom!.centres],
+    state: editState,
+  });
+  function restore(s: Snapshot): void {
+    geom = { ...geom!, atoms: s.atoms.map((a) => ({ ...a })), method: s.method, energy: s.energy, centres: [...s.centres] };
+    held = new Set(s.held);
+    editState = s.state;
+    viewer.update(geom);
+    viewer.setHeld(held);
+    showInfo();
+    writeOut();
+  }
+  function markButtons(): void {
+    undoBtn.disabled = !undoStack.length;
+    redoBtn.disabled = !redoStack.length;
+    relaxBtn.disabled = !geom;
+    moveBtn.disabled = !geom;
+  }
+  function resetEditing(): void {
+    held = new Set();
+    editState = '';
+    undoStack = [];
+    redoStack = [];
+    viewer.setHeld(held);
+    markButtons();
+  }
+  function showInfo(): void {
+    info.innerHTML = buildInfo + (editState ? `<br><span class="qc-edit-state">${esc(editState)}</span>` : '');
+    markButtons();
+  }
+  const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
+
+  /** A drag has moved atoms: remember the state before it, hold the picked atom. */
+  function moved(atoms: number[], before: [number, number, number][], picked: number): void {
+    if (!geom) return;
+    const prev = snapshot();
+    atoms.forEach((i, k) => ([prev.atoms[i].x, prev.atoms[i].y, prev.atoms[i].z] = before[k]));
+    undoStack.push(prev);
+    redoStack = [];
+    held.add(picked);
+    viewer.setHeld(held);
+    editState = `${plural(held.size, 'atom')} moved by hand · not relaxed (energy not updated)`;
+    showInfo();
+    writeOut();
+  }
+
+  async function relax(): Promise<void> {
+    if (!geom) return;
+    const keep = holdBox.checked ? [...held] : [];
+    const before = snapshot();
+    relaxBtn.disabled = true;
+    busy.textContent = 'Relaxing…';
+    busy.hidden = false;
+    await new Promise((r) => setTimeout(r, 30));
+    const my = run;
+    const r = await relaxGeometry(geom, keep);
+    busy.hidden = true;
+    busy.textContent = 'Building 3D structure…';
+    // A new build started meanwhile: drop the result.
+    if (my !== run || !geom) return;
+    undoStack.push(before);
+    redoStack = [];
+    geom = r.geometry;
+    if (!keep.length) held = new Set();
+    editState = `Relaxed with ${r.method}${keep.length ? `, ${plural(keep.length, 'moved atom')} held` : ''} · E = ${geom.energy.toFixed(1)} kcal/mol`;
+    viewer.update(geom);
+    viewer.setHeld(held);
+    showInfo();
+    writeOut();
+  }
 
   const field = (k: keyof QcSettings) => q<HTMLInputElement | HTMLSelectElement>(`[data-k="${k}"]`);
   function fillForm(): void {
@@ -174,13 +281,20 @@ export function initQcPanel(
     savePrefs(prefs);
   }
 
-  /** The structure the window works on, or a message why there is none. */
+  /**
+   * The structure the window works on, or a message why there is none. Only the selection is
+   * computed; without one, only a drawing that holds a single structure (building 3D for several
+   * molecules takes seconds). Ion pairs and the like: select all their pieces.
+   */
   function target(): { mol: Molecule; scope: string } | string {
     const t = editor.massSpectrumTarget();
     if (!t) return 'Draw or select a structure.';
     if (t.scope === 'fragment') return 'The selection cuts bonds: select whole structures.';
-    if (t.structures > 1 && editor.mol.arrows.size && t.scope === 'drawing') return 'The drawing is a scheme: select the structure to compute.';
-    return { mol: t.mol, scope: { selection: 'selection', drawing: 'whole drawing', fragment: '' }[t.scope] };
+    // Everything selected counts as a selection (the editor reports it as the whole drawing).
+    const allSelected = t.scope === 'drawing' && [...editor.mol.atoms.keys()].every((id) => editor.selection.has(id));
+    if (t.structures > 1 && t.scope === 'drawing' && !allSelected)
+      return `${t.structures} structures are drawn: select the one to compute (for an ion pair or a complex with its counter-ion, select all its parts).`;
+    return { mol: t.mol, scope: allSelected ? 'selection' : { selection: 'selection', drawing: 'whole drawing', fragment: '' }[t.scope] };
   }
 
   const keyOf = (m: Molecule) => toMolfileV3000(m) + `|${conf.value}|${seed}`;
@@ -206,11 +320,13 @@ export function initQcPanel(
     const t = target();
     const my = ++run;
     stale.hidden = true;
+    resetEditing();
     if (typeof t === 'string') {
       geom = null;
       builtKey = '';
       q<HTMLSpanElement>('.ms-scope').textContent = '';
-      info.innerHTML = `<span class="note">${esc(t)}</span>`;
+      buildInfo = `<span class="note">${esc(t)}</span>`;
+      showInfo();
       viewer.show(null);
       writeOut();
       return;
@@ -226,7 +342,8 @@ export function initQcPanel(
     builtKey = key;
     if (typeof g === 'string') {
       geom = null;
-      info.innerHTML = `<span class="ms-error">${esc(g)}</span>`;
+      buildInfo = `<span class="ms-error">${esc(g)}</span>`;
+      showInfo();
       viewer.show(null);
       writeOut();
       return;
@@ -246,7 +363,8 @@ export function initQcPanel(
       ...(g.centres.length ? [`Metal geometry: ${esc(g.centres.join(', '))}`] : []),
       ...[...g.notes, ...cs.notes].map((n) => `<span class="note">${esc(n)}</span>`),
     ];
-    info.innerHTML = lines.join('<br>');
+    buildInfo = lines.join('<br>');
+    showInfo();
     viewer.show(g);
     writeOut();
   }
@@ -297,6 +415,41 @@ export function initQcPanel(
     if (geom) download(`${baseName(settings.title)}.mol`, toMolfile3D(geom, settings.title), 'chemical/x-mdl-molfile');
   });
   window.addEventListener('resize', () => !el.hidden && viewer.resize());
+
+  moveBtn.addEventListener('click', () => {
+    const on = moveBtn.getAttribute('aria-pressed') !== 'true';
+    moveBtn.setAttribute('aria-pressed', String(on));
+    moveBtn.classList.toggle('active', on);
+    viewer.setMoveMode(on);
+    hint.textContent = on ? 'Drag an atom to move it · turn the view for depth' : 'Drag turns · wheel zooms';
+  });
+  const undo = () => {
+    const s = undoStack.pop();
+    if (!s || !geom) return;
+    redoStack.push(snapshot());
+    restore(s);
+  };
+  const redo = () => {
+    const s = redoStack.pop();
+    if (!s || !geom) return;
+    undoStack.push(snapshot());
+    restore(s);
+  };
+  undoBtn.addEventListener('click', undo);
+  redoBtn.addEventListener('click', redo);
+  relaxBtn.addEventListener('click', () => void relax());
+  // Ctrl+Z / Ctrl+Y in the window undo the moves here, not the drawing (text fields keep theirs).
+  el.addEventListener('keydown', (e) => {
+    if (!(e.ctrlKey || e.metaKey) || (e.target as HTMLElement).closest('input, select, textarea')) return;
+    const k = e.key.toLowerCase();
+    const isUndo = k === 'z' && !e.shiftKey;
+    const isRedo = k === 'y' || (k === 'z' && e.shiftKey);
+    if (!isUndo && !isRedo) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (isUndo) undo();
+    else redo();
+  });
 
   return {
     toggle: () => (el.hidden ? open() : (el.hidden = true)),

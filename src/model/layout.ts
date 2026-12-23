@@ -287,22 +287,46 @@ export function resolveOverlaps(mol: Molecule, ids: Iterable<number>, pinned: Re
     const u = ((r.x - p.x) * (q.y - p.y) - (r.y - p.y) * (q.x - p.x)) / d;
     return t > 0.01 && t < 0.99 && u > 0.01 && u < 0.99;
   };
+  // Atoms are looked up once: the costs below are worked out thousands of times.
+  const atomPairs = pairs.map(([i, j]) => ({ a: mol.atom(i), b: mol.atom(j) }));
+  const lines = bonds.map((b) => ({ p: mol.atom(b.a), q: mol.atom(b.b) }));
+  type Line = (typeof lines)[number];
+  const joined = (l: Line, m: Line) => l.p === m.p || l.p === m.q || l.q === m.p || l.q === m.q;
+  const pairCost = (a: Point, b: Point) => {
+    const d = Math.hypot(a.x - b.x, a.y - b.y);
+    return d < MIN ? 10 * (MIN - d) ** 2 : 0;
+  };
+  /** Cost of the whole part: atoms too close and bonds that cross. */
   const cost = () => {
     let c = 0;
-    for (const [i, j] of pairs) {
-      const a = mol.atom(i);
-      const b = mol.atom(j);
-      const d = Math.hypot(a.x - b.x, a.y - b.y);
-      if (d < MIN) c += 10 * (MIN - d) ** 2;
-    }
-    for (let i = 0; i < bonds.length; i++) {
-      for (let j = i + 1; j < bonds.length; j++) {
-        const [b1, b2] = [bonds[i], bonds[j]];
-        if (b1.a === b2.a || b1.a === b2.b || b1.b === b2.a || b1.b === b2.b) continue;
-        if (cross(mol.atom(b1.a), mol.atom(b1.b), mol.atom(b2.a), mol.atom(b2.b))) c += 1;
+    for (const { a, b } of atomPairs) c += pairCost(a, b);
+    for (let i = 0; i < lines.length; i++) {
+      for (let j = i + 1; j < lines.length; j++) {
+        const [l, m] = [lines[i], lines[j]];
+        if (!joined(l, m) && cross(l.p, l.q, m.p, m.q)) c += 1;
       }
     }
     return c;
+  };
+  /**
+   * The share of the cost that changes when a branch moves as a rigid body: its atoms against
+   * the other atoms, and the bonds touching it against the bonds that do not lie inside it.
+   */
+  const branchCost = (atoms: readonly number[]): (() => number) => {
+    const inside = new Set(atoms.map((id) => mol.atom(id)));
+    const near = atomPairs.filter(({ a, b }) => inside.has(a) !== inside.has(b));
+    const rest = lines.filter((l) => !inside.has(l.p) || !inside.has(l.q));
+    const crossings: [Line, Line][] = [];
+    for (const l of lines) {
+      if (!inside.has(l.p) && !inside.has(l.q)) continue;
+      for (const m of rest) if (!joined(l, m)) crossings.push([l, m]);
+    }
+    return () => {
+      let c = 0;
+      for (const { a, b } of near) c += pairCost(a, b);
+      for (const [l, m] of crossings) if (cross(l.p, l.q, m.p, m.q)) c += 1;
+      return c;
+    };
   };
   const ringBonds = mol.cycleBondKeys();
   const side = (from: number, block: number) => {
@@ -319,7 +343,7 @@ export function resolveOverlaps(mol: Molecule, ids: Iterable<number>, pinned: Re
     return seen;
   };
   // Branches: the smaller side of every acyclic single bond, turned about the other atom.
-  const branches: { pivot: number; axis: number; atoms: number[] }[] = [];
+  const branches: { pivot: number; axis: number; atoms: number[]; cost?: () => number }[] = [];
   for (const b of bonds) {
     if (b.order !== 1 || ringBonds.has(key(b.a, b.b))) continue;
     const sb = side(b.b, b.a);
@@ -340,9 +364,11 @@ export function resolveOverlaps(mol: Molecule, ids: Iterable<number>, pinned: Re
       const p = mol.atom(br.pivot);
       const ax = mol.atom(br.axis);
       const old = new Map(br.atoms.map((id) => [id, { x: mol.atom(id).x, y: mol.atom(id).y }]));
+      const moving = (br.cost ??= branchCost(br.atoms));
+      const fixed = current - moving();
       const trial = (f: (q: { x: number; y: number }) => { x: number; y: number }, penalty: number) => {
         for (const id of br.atoms) Object.assign(mol.atom(id), f(old.get(id)!));
-        const c = cost() + penalty;
+        const c = fixed + moving() + penalty;
         if (c < current - 1e-6 && (!best || c < best.c)) best = { br, pos: new Map(br.atoms.map((id) => [id, { x: mol.atom(id).x, y: mol.atom(id).y }])), c };
         for (const id of br.atoms) Object.assign(mol.atom(id), old.get(id)!);
       };

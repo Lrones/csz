@@ -219,31 +219,36 @@ export async function smilesToMolecule(smiles: string): Promise<Molecule | null>
   try {
     const mol = freshLayout(rd);
     layoutCages(mol);
-    metallacyclopropanesToEta2(mol);
-    straightenCumulated(mol);
-    const laidOut = layoutCoordinationCentres(mol, undefined, false, centreStereo(mol, smiles));
-    clearMassNumbers(mol);
-    straightenCumulated(mol);
-    // Nearly vertical or horizontal bonds become exactly so (centres laid out on their template
-    // already are).
-    // Organic parts too (CoordGen sets fused rings such as caffeine's slightly askew).
-    for (const part of components(mol, mol.atoms.keys())) {
-      // Branches that run into each other (phenyls of neighbouring PPh3) are turned apart; the
-      // metals and their donor atoms keep the template geometry.
-      resolveOverlaps(mol, part, metalShell(mol, part));
-      relieveCrowding(mol, part, metalShell(mol, part), 30, true);
-      if (part.some((id) => laidOut.has(id))) continue;
-      rotateAtoms(mol, part, straightenAngle(mol, part));
-    }
-    // Salts and mixtures: CoordGen packs the parts tightly, so that ions touch; they are
-    // set side by side in the order written.
-    const parts = components(mol, mol.atoms.keys()).sort((a, b) => Math.min(...a) - Math.min(...b));
-    lineUpParts(mol, parts);
-    placeCounterions(mol, parts);
+    metallacyclopropanesToEta2(mol); // changes bonds: the index starts after it
+    mol.indexed(() => finishLayout(mol, smiles));
     return mol;
   } finally {
     rd.delete();
   }
+}
+
+/** Second half of the SMILES layout: metal centres, overlaps, straight bonds, salts side by side. */
+function finishLayout(mol: Molecule, smiles: string): void {
+  straightenCumulated(mol);
+  const laidOut = layoutCoordinationCentres(mol, undefined, false, centreStereo(mol, smiles));
+  clearMassNumbers(mol);
+  straightenCumulated(mol);
+  // Nearly vertical or horizontal bonds become exactly so (centres laid out on their template
+  // already are).
+  // Organic parts too (CoordGen sets fused rings such as caffeine's slightly askew).
+  for (const part of components(mol, mol.atoms.keys())) {
+    // Branches that run into each other (phenyls of neighbouring PPh3) are turned apart; the
+    // metals and their donor atoms keep the template geometry.
+    resolveOverlaps(mol, part, metalShell(mol, part));
+    relieveCrowding(mol, part, metalShell(mol, part), 30, true);
+    if (part.some((id) => laidOut.has(id))) continue;
+    rotateAtoms(mol, part, straightenAngle(mol, part));
+  }
+  // Salts and mixtures: CoordGen packs the parts tightly, so that ions touch; they are
+  // set side by side in the order written.
+  const parts = components(mol, mol.atoms.keys()).sort((a, b) => Math.min(...a) - Math.min(...b));
+  lineUpParts(mol, parts);
+  placeCounterions(mol, parts);
 }
 
 /** @SP / @OH stereo of the SMILES, by atom id (atoms come in SMILES order, ids in that order). */
@@ -276,6 +281,10 @@ function centreStereo(mol: Molecule, smiles: string): Map<number, CentreStereo> 
  */
 export async function cleanStructure(mol: Molecule, ids?: Iterable<number>): Promise<{ cleaned: number; skipped: number }> {
   const R = await loadRDKit();
+  return mol.indexed(() => cleanWith(R, mol, ids));
+}
+
+function cleanWith(R: RDKitModule, mol: Molecule, ids?: Iterable<number>): { cleaned: number; skipped: number } {
   const sel = new Set([...(ids ?? mol.atoms.keys())].filter((id) => mol.atoms.has(id)));
   // Each connected part touched by the selection is cleaned; with a partial selection RDKit lays
   // out only the selected atoms, and only the movable ones take the new positions.

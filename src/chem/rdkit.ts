@@ -244,9 +244,15 @@ export async function molblock3DToMolecule(molblock: string): Promise<Molecule |
 function layoutRd(rd: NonNullable<ReturnType<RDKitModule['get_mol']>>, smiles = ''): Molecule {
   const mol = freshLayout(rd);
   layoutCages(mol);
-  metallacyclopropanesToEta2(mol);
+  metallacyclopropanesToEta2(mol); // changes bonds: the index starts after it
+  mol.indexed(() => finishLayout(mol, smiles));
+  return mol;
+}
+
+/** Second half of the SMILES layout: metal centres, overlaps, straight bonds, salts side by side. */
+function finishLayout(mol: Molecule, smiles: string): void {
   straightenCumulated(mol);
-  const laidOut = layoutCoordinationCentres(mol, undefined, false, smiles ? centreStereo(mol, smiles) : undefined);
+  const laidOut = layoutCoordinationCentres(mol, undefined, false, centreStereo(mol, smiles));
   clearMassNumbers(mol);
   straightenCumulated(mol);
   // Nearly vertical or horizontal bonds become exactly so (centres laid out on their template
@@ -265,7 +271,6 @@ function layoutRd(rd: NonNullable<ReturnType<RDKitModule['get_mol']>>, smiles = 
   const parts = components(mol, mol.atoms.keys()).sort((a, b) => Math.min(...a) - Math.min(...b));
   lineUpParts(mol, parts);
   placeCounterions(mol, parts);
-  return mol;
 }
 
 /** @SP / @OH stereo of the SMILES, by atom id (atoms come in SMILES order, ids in that order). */
@@ -298,6 +303,10 @@ function centreStereo(mol: Molecule, smiles: string): Map<number, CentreStereo> 
  */
 export async function cleanStructure(mol: Molecule, ids?: Iterable<number>): Promise<{ cleaned: number; skipped: number }> {
   const R = await loadRDKit();
+  return mol.indexed(() => cleanWith(R, mol, ids));
+}
+
+function cleanWith(R: RDKitModule, mol: Molecule, ids?: Iterable<number>): { cleaned: number; skipped: number } {
   const sel = new Set([...(ids ?? mol.atoms.keys())].filter((id) => mol.atoms.has(id)));
   // Each connected part touched by the selection is cleaned; with a partial selection RDKit lays
   // out only the selected atoms, and only the movable ones take the new positions.

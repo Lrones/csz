@@ -256,34 +256,22 @@ export class Editor {
     if (fit) this.fit();
   }
 
-  /** Adds a molecule next to the current drawing. */
+  /**
+   * Adds a molecule (with all its properties) to the right of the current drawing, texts, arrows
+   * and shapes included; its top is level with the top of the drawn structures.
+   */
   insert(other: Molecule): void {
-    if (this.mol.atoms.size === 0) return this.setMolecule(other);
-    let maxX = -Infinity;
-    let minY = Infinity;
-    for (const a of this.mol.atoms.values()) {
-      maxX = Math.max(maxX, a.x);
-      minY = Math.min(minY, a.y);
-    }
-    let oMinX = Infinity;
-    let oMinY = Infinity;
-    for (const a of other.atoms.values()) {
-      oMinX = Math.min(oMinX, a.x);
-      oMinY = Math.min(oMinY, a.y);
-    }
-    const map = new Map<number, number>();
-    for (const a of other.atoms.values()) {
-      const n = this.mol.addAtom(a.el, a.x - oMinX + maxX + 2, a.y - oMinY + minY, {
-        charge: a.charge,
-        isotope: a.isotope,
-        partial: a.partial,
-        partialAngle: a.partialAngle,
-        hCount: a.hCount,
-      });
-      map.set(a.id, n.id);
-    }
-    for (const b of other.bonds.values()) this.mol.addBond(map.get(b.a)!, map.get(b.b)!, b.order, { kind: b.kind, stereo: b.stereo });
-    for (const h of other.haptics.values()) this.mol.addHaptic(map.get(h.metal)!, h.atoms.map((x) => map.get(x)!));
+    const { atoms, texts, arrows, shapes } = this.mol;
+    if (!atoms.size && !texts.size && !arrows.size && !shapes.size) return this.setMolecule(other);
+    const boxes = [
+      ...[...atoms.values()].map((a) => ({ x2: a.x, y1: a.y })),
+      ...[...texts.values()].map((t) => this.textExtent(t)),
+      ...[...arrows.values(), ...shapes.values()].map((o) => ({ x2: Math.max(o.x1, o.x2), y1: Math.min(o.y1, o.y2) })),
+    ];
+    const right = Math.max(...boxes.map((b) => b.x2));
+    const top = Math.min(...(atoms.size ? [...atoms.values()].map((a) => a.y) : boxes.map((b) => b.y1)));
+    const added = [...other.atoms.values()];
+    this.mol.merge(other, right + 2 - Math.min(...added.map((a) => a.x)), top - Math.min(...added.map((a) => a.y)));
     this.commit();
     this.fit();
   }
@@ -816,8 +804,12 @@ export class Editor {
   }
 
   private emitInfoOnly(): void {
+    this.mol.indexed(() => this.emitInfo());
+  }
+
+  private emitInfo(): void {
     const target = this.selectedPart()?.fragment ?? this.mol;
-    const f = formula(target);
+    const f = target.indexed(() => formula(target));
     const sub = (s: string) => s.replace(/\^(\d+)/g, '<sup>$1</sup>').replace(/([A-Za-z\]])(\d+)/g, '$1<sub>$2</sub>');
     this.cb.onChange?.({
       formula: target.atoms.size ? sub(f.formula.replace(/(\d*[+−])$/, '<sup>$1</sup>')) : '–',
@@ -856,7 +848,12 @@ export class Editor {
     return partialPosition(this.mol, a, this.style, !!(this.settings.showCip && this.atomCip?.get(a.id)));
   }
 
+  /** What lies under the pointer (runs on every move: with the bond index). */
   hitTest(p: Point): Hover {
+    return this.mol.indexed(() => this.findHit(p));
+  }
+
+  private findHit(p: Point): Hover {
     // Reach shrinks when zoomed in (about the same distance on the screen).
     const k = this.fine();
     const sh = this.scaleHandle();

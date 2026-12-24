@@ -217,14 +217,36 @@ export async function smilesToMolecule(smiles: string): Promise<Molecule | null>
   const rd = R.get_mol(smiles.trim());
   if (!rd) return null;
   try {
-    const mol = freshLayout(rd);
-    layoutCages(mol);
-    metallacyclopropanesToEta2(mol); // changes bonds: the index starts after it
-    mol.indexed(() => finishLayout(mol, smiles));
-    return mol;
+    return layoutRd(rd, smiles);
   } finally {
     rd.delete();
   }
+}
+
+/**
+ * A 3D structure (V3000 Molfile with all atoms, e.g. from perceive.ts) as a drawing: stereo
+ * taken from the 3D coordinates, hydrogens folded into their atoms, new 2D layout. Atom ids
+ * follow the order of the non-hydrogen atoms of the Molfile. Null when RDKit refuses it.
+ */
+export async function molblock3DToMolecule(molblock: string): Promise<Molecule | null> {
+  const R = await loadRDKit();
+  const rd = R.get_mol(molblock);
+  if (!rd) return null;
+  try {
+    rd.remove_hs_in_place();
+    return layoutRd(rd);
+  } finally {
+    rd.delete();
+  }
+}
+
+/** New 2D layout of an RDKit molecule with CSZ's rules (coordination centres, cages, salts). */
+function layoutRd(rd: NonNullable<ReturnType<RDKitModule['get_mol']>>, smiles = ''): Molecule {
+  const mol = freshLayout(rd);
+  layoutCages(mol);
+  metallacyclopropanesToEta2(mol); // changes bonds: the index starts after it
+  mol.indexed(() => finishLayout(mol, smiles));
+  return mol;
 }
 
 /** Second half of the SMILES layout: metal centres, overlaps, straight bonds, salts side by side. */
@@ -462,6 +484,36 @@ async function rdkitMol(mol: Molecule): Promise<{ R: RDKitModule; rd: NonNullabl
   for (const b of [...full.bonds.values()]) if (b.kind === 'dashed' || b.kind === 'dotted') full.removeBond(b.id);
   const rd = R.get_mol(toMolfileV3000(full));
   return rd ? { R, rd } : null;
+}
+
+/**
+ * Substructure matches of each SMARTS pattern, as atom ids of the drawing (atoms added by
+ * expanding group labels are left out); null where RDKit cannot take the structure.
+ */
+export async function substructureMatches(mol: Molecule, patterns: string[]): Promise<number[][][] | null> {
+  if (!mol.atoms.size || mol.haptics.size) return null;
+  if ([...mol.atoms.values()].some((a) => !a.abbr && isPlaceholder(a.el))) return null;
+  const R = await loadRDKit();
+  const full = (await expandAbbreviations(mol)).clone();
+  for (const b of [...full.bonds.values()]) if (b.kind === 'dashed' || b.kind === 'dotted') full.removeBond(b.id);
+  const rd = R.get_mol(toMolfileV3000(full));
+  if (!rd) return null;
+  const ids = [...full.atoms.keys()];
+  try {
+    return patterns.map((smarts) => {
+      const qm = R.get_qmol(smarts);
+      if (!qm) return [];
+      try {
+        const raw = JSON.parse(rd.get_substruct_matches(qm)) as { atoms: number[] }[] | Record<string, never>;
+        if (!Array.isArray(raw)) return [];
+        return raw.map((m) => m.atoms.map((i) => ids[i]).filter((id) => id !== undefined && mol.atoms.has(id))).filter((m) => m.length);
+      } finally {
+        qm.delete();
+      }
+    });
+  } finally {
+    rd.delete();
+  }
 }
 
 /** Molecular properties from RDKit (Crippen logP and MR, TPSA, H-bond donors and acceptors...). */

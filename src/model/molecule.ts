@@ -512,11 +512,11 @@ export class Molecule {
   shapes = new Map<number, Shape>();
   private nextId = 1;
   /**
-   * Adjacency (bonds of each atom, in the order of `bonds`) and rings, kept only while
+   * Adjacency (bonds of each atom, in the order of `bonds`), rings and ring bonds, kept only while
    * `indexed` runs: drawing asks for the bonds of an atom very often, and scanning all bonds each
    * time made large drawings slow. Any change of the bonds through this class drops it.
    */
-  private index: { bonds: Map<number, Bond[]>; rings?: number[][] } | null = null;
+  private index: { bonds: Map<number, Bond[]>; rings?: number[][]; cycleKeys?: ReadonlySet<string> } | null = null;
 
   /**
    * Runs `f` with an adjacency index. The bonds must not change while `f` runs (other than
@@ -855,8 +855,7 @@ export class Molecule {
 
   /** Smallest set of smallest rings (simple approach: shortest cycle through each bond). */
   rings(): number[][] {
-    if (this.index) return (this.index.rings ??= this.findRings()).map((r) => [...r]);
-    return this.findRings();
+    return this.indexed(() => (this.index!.rings ??= this.findRings()).map((r) => [...r]));
   }
 
   private findRings(): number[][] {
@@ -877,7 +876,11 @@ export class Molecule {
    * Bonds that lie on a cycle of any size (keys "lowId-highId"), macrocycles included: such a
    * bond cannot be turned about without tearing the ring. rings() only lists rings up to 12 atoms.
    */
-  cycleBondKeys(): Set<string> {
+  cycleBondKeys(): ReadonlySet<string> {
+    return this.indexed(() => (this.index!.cycleKeys ??= this.findCycleBondKeys()));
+  }
+
+  private findCycleBondKeys(): Set<string> {
     const out = new Set<string>();
     for (const bond of this.bonds.values()) {
       if (this.shortestPath(bond.b, bond.a, bond.id)) out.add(bond.a < bond.b ? `${bond.a}-${bond.b}` : `${bond.b}-${bond.a}`);

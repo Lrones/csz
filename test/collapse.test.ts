@@ -245,4 +245,31 @@ describe('collapse a group drawn with its hydrogens as atoms', () => {
     m.addBond(o, h.id, 1);
     expect(await planCollapse(m, [...[...m.atoms.keys()].slice(0, 3), h.id])).toMatchObject({ label: 'CH2CH2OH' });
   });
+
+  it('collapses a drawn methyl group on a tertiary amine, one after the other (Leon 2026-12-25)', async () => {
+    for (const methylFirst of [true, false]) {
+      const m = new Molecule();
+      const n = methylFirst ? null : m.addAtom('N', 0, 0);
+      const methyls: number[][] = [];
+      const angles = [90, 210, 330].map((d) => (d * Math.PI) / 180);
+      const methyl = (t: number) => {
+        const c = m.addAtom('C', Math.cos(t), Math.sin(t));
+        const hs = [-1, 0, 1].map((k) => m.addAtom('H', c.x + Math.cos(t + k * 1.3), c.y + Math.sin(t + k * 1.3)));
+        for (const h of hs) m.addBond(c.id, h.id, 1);
+        methyls.push([c.id, ...hs.map((h) => h.id)]);
+      };
+      angles.forEach(methyl);
+      const N = n ?? m.addAtom('N', 0, 0);
+      for (const g of methyls) m.addBond(N.id, g[0], 1);
+      expect(formula(m).formula).toBe('C3H9N');
+      for (const g of methyls) {
+        const plan = await planCollapse(m, g);
+        expect(plan).toMatchObject({ label: 'Me', head: g[0] });
+        if ('error' in plan) return;
+        applyCollapse(m, plan);
+        expect(formula(m).formula).toBe('C3H9N');
+      }
+      expect(m.atoms.size).toBe(4);
+    }
+  });
 });

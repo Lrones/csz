@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { applyCollapse, compressRepeats, expandLabel, planCollapse } from '../src/chem/collapse';
 import { smilesToMolecule } from '../src/chem/rdkit';
 import { formula } from '../src/model/chemistry';
-import type { Molecule } from '../src/model/molecule';
+import { Molecule } from '../src/model/molecule';
 import { parseCsz, serializeCsz } from '../src/io/csz';
 
 /** The atoms of a molecule from SMILES that are not in the first `keep` atoms (SMILES order). */
@@ -162,5 +162,87 @@ describe('ligands on dative bonds', () => {
     expect(formula(m).formula).toContain('Rh');
     expect(m.bonds.size).toBeGreaterThan(0);
     expect([...m.bonds.values()].some((b) => b.kind === 'dative' && b.a === p.id)).toBe(true);
+  });
+});
+
+describe('collapse a group drawn with its hydrogens as atoms', () => {
+  /** An atom with `n` drawn H atoms on an ethyl group; the group comes first or last in the drawing. */
+  function drawnGroup(el: string, n: number, first: boolean): { m: Molecule; ids: number[] } {
+    const m = new Molecule();
+    const ids: number[] = [];
+    const rest = () => {
+      const a = m.addAtom('C', -1, 0);
+      const b = m.addAtom('C', -1.5, 0.87);
+      m.addBond(a.id, b.id, 1);
+      return a.id;
+    };
+    const group = () => {
+      const c = m.addAtom(el, 0, 0);
+      ids.push(c.id);
+      for (let i = 0; i < n; i++) {
+        const h = m.addAtom('H', Math.cos(i - 1), Math.sin(i - 1));
+        m.addBond(c.id, h.id, 1);
+        ids.push(h.id);
+      }
+      return c.id;
+    };
+    if (first) {
+      const g = group();
+      m.addBond(g, rest(), 1);
+    } else {
+      const r = rest();
+      m.addBond(r, group(), 1);
+    }
+    return { m, ids };
+  }
+
+  for (const first of [true, false]) {
+    it(`finds CH3, NH2, OH and SiH3 (group drawn ${first ? 'first' : 'last'})`, async () => {
+      for (const [el, n, label] of [['C', 3, 'Me'], ['N', 2, 'NH2'], ['O', 1, 'OH'], ['Si', 3, 'SiH3'], ['C', 2, 'Me']] as const) {
+        const { m, ids } = drawnGroup(el, n, first);
+        const plan = await planCollapse(m, ids);
+        expect(plan).toMatchObject({ label, head: ids[0], remove: ids.slice(1) });
+      }
+    });
+  }
+
+  it('keeps the formula and expands back to the drawn hydrogens', async () => {
+    const { m, ids } = drawnGroup('C', 3, true);
+    const before = formula(m).formula;
+    const size = m.atoms.size;
+    const plan = await planCollapse(m, ids);
+    if ('error' in plan) throw new Error(plan.error);
+    expect(m.atoms.size).toBe(size); // planning leaves the drawing alone
+    applyCollapse(m, plan);
+    expect(m.atoms.size).toBe(3);
+    expect(formula(m).formula).toBe(before);
+    const back = parseCsz(serializeCsz(m)).molecule;
+    await expandLabel(back, plan.head);
+    expect([...back.atoms.values()].filter((a) => a.el === 'H')).toHaveLength(3);
+    expect(formula(back).formula).toBe(before);
+  });
+
+  it('accepts a methyl group with wedged hydrogens, but not a single wedged H', async () => {
+    const wedge = (m: Molecule, h: number) => (m.bondsOf(h)[0].stereo = 'wedge');
+    const me = drawnGroup('C', 3, true);
+    wedge(me.m, me.ids[1]);
+    expect(await planCollapse(me.m, me.ids)).toMatchObject({ label: 'Me' });
+    const ch = drawnGroup('C', 1, true);
+    for (const el of ['F', 'Cl']) {
+      const x = ch.m.addAtom(el, 0, el === 'F' ? 1 : -1);
+      ch.m.addBond(ch.ids[0], x.id, 1);
+      ch.ids.push(x.id);
+    }
+    wedge(ch.m, ch.ids[1]);
+    expect(await planCollapse(ch.m, ch.ids)).toHaveProperty('error');
+  });
+
+  it('collapses a longer chain drawn first, with and without drawn hydrogens', async () => {
+    const m = await load('OCCc1ccccc1');
+    expect(await planCollapse(m, [...m.atoms.keys()].slice(0, 3))).toMatchObject({ label: 'CH2CH2OH' });
+    const o = [...m.atoms.keys()][0];
+    const h = m.addAtom('H', m.atom(o).x - 1, m.atom(o).y);
+    m.addBond(o, h.id, 1);
+    expect(await planCollapse(m, [...[...m.atoms.keys()].slice(0, 3), h.id])).toMatchObject({ label: 'CH2CH2OH' });
   });
 });

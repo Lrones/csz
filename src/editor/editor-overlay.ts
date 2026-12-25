@@ -262,9 +262,11 @@ export function renderOverlay(this: Editor): void {
   const splits = this.cutMarks.size ? cutSplits(this) : null;
   for (const id of this.cutMarks) {
     const b = this.mol.bonds.get(id);
-    if (!b) continue;
-    const p = this.mol.atom(b.a);
-    const q = this.mol.atom(b.b);
+    const hp = b ? undefined : this.mol.haptics.get(id);
+    if (!b && !hp) continue;
+    // An η bond is drawn from the metal to the centre of the bound atoms.
+    const p = b ? this.mol.atom(b.a) : this.mol.atom(hp!.metal);
+    const q = b ? this.mol.atom(b.b) : this.mol.centroid(hp!.atoms);
     const len = Math.hypot(q.x - p.x, q.y - p.y) || 1;
     const nx = -(q.y - p.y) / len;
     const ny = (q.x - p.x) / len;

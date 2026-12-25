@@ -160,9 +160,9 @@ export function onPointerDown(this: Editor, e: PointerEvent): void {
   }
   const p = this.toModel(e);
   if (this.bondPicker) {
-    // Marking cleavage sites: a bond toggles, anything else is ignored (nothing is drawn).
+    // Marking cleavage sites: a bond or an η bond toggles, anything else is ignored (nothing is drawn).
     const hit = this.hitTest(p);
-    if (hit?.type === 'bond') this.bondPicker(hit.id);
+    if (hit?.type === 'bond' || hit?.type === 'haptic') this.bondPicker(hit.id);
     return;
   }
   if (e.pointerType !== 'mouse') {

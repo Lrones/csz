@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { fragmentsOf } from '../src/chem/fragments';
 import { smilesToMolecule } from '../src/chem/rdkit';
 import { adductsFor, makeIon, monoisotopicMz, type Ion } from '../src/chem/mass-spectrum';
-import type { Molecule } from '../src/model/molecule';
+import { Molecule } from '../src/model/molecule';
 
 /** Bond between the first atom of element `a` matching `fa` and a neighbour of element `b`. */
 function bondWhere(m: Molecule, test: (x: number, y: number) => boolean): number {
@@ -57,5 +57,28 @@ describe('HRMS fragments', () => {
     const res = fragmentsOf(m, [cut]);
     const charges = res.fragments.filter((f) => !f.intact).map((f) => f.charge).sort();
     expect(charges).toEqual([-1, 1]);
+  });
+
+  it('cuts an η bond: the whole ligand comes off (ferrocene → Cp + CpFe)', () => {
+    const m = new Molecule();
+    const fe = m.addAtom('Fe', 0, 0);
+    const ring = (dy: number) => {
+      const ids = [0, 1, 2, 3, 4].map((i) => m.addAtom('C', Math.cos((i * 2 * Math.PI) / 5), dy + 0.3 * Math.sin((i * 2 * Math.PI) / 5), { hCount: 1 }).id);
+      ids.forEach((id, i) => m.addBond(id, ids[(i + 1) % 5], i % 2 === 0 && i < 4 ? 2 : 1));
+      return m.addHaptic(fe.id, ids).id;
+    };
+    const top = ring(-1.5);
+    const bottom = ring(1.5);
+    const res = fragmentsOf(m, [top, bottom]);
+    expect(res.cuts).toEqual([top, bottom]);
+    expect(res.combinations).toBe(4);
+    const byFormula = new Map(res.fragments.map((f) => [f.formula, f]));
+    expect([...byFormula.keys()].sort()).toEqual(['C10H10Fe', 'C5H5', 'C5H5Fe', 'Fe'].sort());
+    expect(byFormula.get('C5H5')!.places).toHaveLength(2); // both rings
+    expect(byFormula.get('C10H10Fe')!.intact).toBe(true);
+    // The places of a ligand are its five ring atoms; the cut η bond is at its edge.
+    const cp = byFormula.get('C5H5')!.places[0];
+    expect(cp.atoms).toHaveLength(5);
+    expect(cp.cuts).toHaveLength(1);
   });
 });

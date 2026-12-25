@@ -1,6 +1,6 @@
 import { makeDraggable } from './editor/draggable';
 import type { Editor } from './editor/editor';
-import { fragmentsOf, MAX_CUTS, type Fragment } from './chem/fragments';
+import { cutSides, fragmentsOf, isCutSite, MAX_CUTS, type Fragment } from './chem/fragments';
 import { formula } from './model/chemistry';
 import { element } from './model/elements';
 import {
@@ -206,7 +206,7 @@ export function initMassSpectrumPanel(editor: Editor, host: HTMLElement): MassSp
       <button type="button" class="ms-copy" title="Copy the peak and fragment lists as a table (tab separated)">Copy list</button>
     </div>
     <div class="ms-tools ms-frag-tools">
-      <button type="button" class="ms-mark" aria-pressed="false" title="Fragments: click bonds in the drawing to mark or unmark them as possible cleavage sites; click this button again (or Esc) to finish">Mark bonds</button>
+      <button type="button" class="ms-mark" aria-pressed="false" title="Fragments: click bonds (also η bonds) in the drawing to mark or unmark them as possible cleavage sites; click this button again (or Esc) to finish">Mark bonds</button>
       <button type="button" class="ms-clear" title="Remove the cleavage marks in the selection, or all of them when nothing is selected">Clear</button>
       <label title="Also list each fragment with one hydrogen more and one less at a cleavage site (H transfer, e.g. McLafferty rearrangement)"><input type="checkbox" class="ms-hshift" /> ±H</label>
       <span class="ms-frag-summary ms-hint"></span>
@@ -291,7 +291,7 @@ export function initMassSpectrumPanel(editor: Editor, host: HTMLElement): MassSp
   }
 
   function computeFragments(): void {
-    for (const id of [...editor.cutMarks]) if (!editor.mol.bonds.has(id)) editor.cutMarks.delete(id);
+    for (const id of [...editor.cutMarks]) if (!isCutSite(editor.mol, id)) editor.cutMarks.delete(id);
     const res = fragmentsOf(editor.mol, editor.cutMarks, { hShift: hShiftBox.checked });
     const m = mode();
     fragRows = res.fragments
@@ -777,8 +777,9 @@ export function initMassSpectrumPanel(editor: Editor, host: HTMLElement): MassSp
     const sel = editor.selection;
     if (sel.size) {
       for (const id of [...editor.cutMarks]) {
-        const b = editor.mol.bonds.get(id);
-        if (!b || sel.has(b.a) || sel.has(b.b)) editor.cutMarks.delete(id);
+        const ends = cutSides(editor.mol, id);
+        const hp = editor.mol.haptics.get(id);
+        if (!ends || sel.has(ends[0]) || sel.has(ends[1]) || hp?.atoms.some((a) => sel.has(a))) editor.cutMarks.delete(id);
       }
     } else {
       editor.cutMarks.clear();
@@ -899,6 +900,8 @@ export function initMassSpectrumPanel(editor: Editor, host: HTMLElement): MassSp
   /** Cleavage marks while the window is closed, with the bond they belong to (atoms and elements). */
   const savedMarks = new Map<number, string>();
   function bondSignature(id: number): string {
+    const hp = editor.mol.haptics.get(id);
+    if (hp) return `${hp.metal}:η${hp.atoms.join(',')}`;
     const b = editor.mol.bonds.get(id);
     const a = b && editor.mol.atoms.get(b.a);
     const c = b && editor.mol.atoms.get(b.b);

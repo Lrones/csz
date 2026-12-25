@@ -43,14 +43,30 @@ export interface FragmentResult {
   cuts: number[];
 }
 
+/**
+ * The two sides of a cleavage site: a bond (its two atoms) or an η bond (the metal, and the
+ * bound π system as a whole: cutting it takes off the whole ligand, e.g. Cp from ferrocene).
+ */
+export function cutSides(mol: Molecule, id: number): [number, number] | null {
+  const b = mol.bonds.get(id);
+  if (b) return [b.a, b.b];
+  const h = mol.haptics.get(id);
+  return h && h.atoms.length ? [h.metal, h.atoms[0]] : null;
+}
+
+/** True for an id that can be marked as a cleavage site (a bond or an η bond of the drawing). */
+export function isCutSite(mol: Molecule, id: number): boolean {
+  return mol.bonds.has(id) || mol.haptics.has(id);
+}
+
 export function fragmentsOf(mol: Molecule, marked: Iterable<number>, opts: { hShift?: boolean } = {}): FragmentResult {
-  const cuts = [...new Set(marked)].filter((id) => mol.bonds.has(id)).slice(0, MAX_CUTS);
+  const cuts = [...new Set(marked)].filter((id) => isCutSite(mol, id)).slice(0, MAX_CUTS);
   if (!cuts.length) return { fragments: [], combinations: 0, cuts };
   // Only the structures that hold a marked bond.
   const pieces = components(mol, mol.atoms.keys());
   const pieceOf = new Map<number, number>();
   pieces.forEach((ids, i) => ids.forEach((id) => pieceOf.set(id, i)));
-  const used = new Set(cuts.map((id) => pieceOf.get(mol.bonds.get(id)!.a)!));
+  const used = new Set(cuts.map((id) => pieceOf.get(cutSides(mol, id)![0])!));
   const keep = pieces.filter((_, i) => used.has(i)).flat();
   // Hydrogens fixed as in the whole structure, so a cut adds none.
   const base = mol.subset(keep);
@@ -61,15 +77,18 @@ export function fragmentsOf(mol: Molecule, marked: Iterable<number>, opts: { hSh
   for (let mask = 0; mask < 1 << n; mask++) {
     const removed = cuts.filter((_, i) => mask & (1 << i));
     const cutMol = base.clone();
-    for (const id of removed) cutMol.removeBond(id);
+    for (const id of removed) {
+      if (cutMol.bonds.has(id)) cutMol.removeBond(id);
+      else cutMol.haptics.delete(id);
+    }
     for (const ids of components(cutMol, cutMol.atoms.keys())) {
       const key = [...ids].sort((x, y) => x - y).join(',');
       if (seen.has(key)) continue;
       const inside = new Set(ids);
       // Marked bonds at the edge of this piece (one end inside), cut or not in this combination.
       const edge = cuts.filter((id) => {
-        const b = mol.bonds.get(id)!;
-        return inside.has(b.a) !== inside.has(b.b);
+        const [a, b] = cutSides(mol, id)!;
+        return inside.has(a) !== inside.has(b);
       });
       seen.set(key, { atoms: [...ids].sort((x, y) => x - y), cuts: edge });
     }

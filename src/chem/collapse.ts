@@ -66,6 +66,8 @@ function fragment(mol: Molecule, ids: Set<number>, head: number, outside: number
     f.atoms.set(id, { ...a, hCount: a.abbr ? undefined : implicitHydrogens(mol, a), highlight: undefined });
   }
   for (const b of mol.bonds.values()) if (ids.has(b.a) && ids.has(b.b)) f.bonds.set(b.id, { ...b, altForm: undefined });
+  // The ids are taken over from the drawing: new atoms must not get one of them.
+  f.syncNextId();
   if (outside !== null) {
     const o = mol.atom(outside);
     const star = f.addAtom('*', o.x, o.y);
@@ -74,10 +76,44 @@ function fragment(mol: Molecule, ids: Set<number>, head: number, outside: number
   return f;
 }
 
+/**
+ * Copy of the drawing with the drawn hydrogens of the group counted on their atoms (C with three
+ * H atoms → CH3), as a label states them, and the ids of the group without them. Isotopes, charged
+ * and otherwise special H atoms stay atoms.
+ */
+function foldHydrogens(mol: Molecule, ids: Set<number>): { mol: Molecule; ids: Set<number> } {
+  const drawnH = new Map<number, number[]>();
+  for (const id of ids) {
+    const h = mol.atom(id);
+    if (h.el !== 'H' || h.abbr || h.isotope || h.charge || h.partial || h.radical || h.hCount) continue;
+    const bonds = mol.bondsOf(id);
+    if (bonds.length !== 1 || bonds[0].kind !== 'covalent' || bonds[0].order !== 1) continue;
+    const parent = mol.atom(bonds[0].a === id ? bonds[0].b : bonds[0].a);
+    if (!ids.has(parent.id) || parent.el === 'H' || parent.abbr) continue;
+    drawnH.set(parent.id, [...(drawnH.get(parent.id) ?? []), id]);
+  }
+  if (!drawnH.size) return { mol, ids };
+  const out = mol.clone();
+  const kept = new Set(ids);
+  for (const [parent, hs] of drawnH) {
+    const total = implicitHydrogens(mol, mol.atom(parent)) + hs.length;
+    // One wedged H can define a stereocentre; with two or more H it is only perspective.
+    if (total === 1 && mol.bondsOf(hs[0])[0].stereo !== 'none') continue;
+    for (const h of hs) {
+      out.removeAtom(h);
+      kept.delete(h);
+    }
+    out.atom(parent).hCount = total;
+  }
+  return { mol: out, ids: kept };
+}
+
 /** Works out whether (and as what) the selected atoms can be collapsed into a label. */
-export async function planCollapse(mol: Molecule, selected: Iterable<number>): Promise<CollapsePlan | { error: string }> {
-  const ids = new Set([...selected].filter((id) => mol.atoms.has(id)));
-  if (ids.size < 2) return { error: 'Select the atoms of a substituent (at least two) to turn them into a label.' };
+export async function planCollapse(drawing: Molecule, selected: Iterable<number>): Promise<CollapsePlan | { error: string }> {
+  const drawn = new Set([...selected].filter((id) => drawing.atoms.has(id)));
+  // Hydrogens drawn as atoms mean the same as counted ones: CH3 with three H atoms is Me.
+  const { mol, ids } = foldHydrogens(drawing, drawn);
+  if (drawn.size < 2) return { error: 'Select the atoms of a substituent (at least two) to turn them into a label.' };
   const crossing = [...mol.bonds.values()].filter((b) => ids.has(b.a) !== ids.has(b.b));
   if (crossing.length !== 1) {
     return { error: crossing.length ? 'The selection must be joined to the rest by exactly one bond.' : 'Select a substituent of a larger structure, not a whole molecule.' };
@@ -108,7 +144,7 @@ export async function planCollapse(mol: Molecule, selected: Iterable<number>): P
   const target = await fromMolfile(toMolfileV3000(frag));
   if (!target) return { error: 'RDKit could not read the selected group.' };
   const star = (smiles: string) => (ligand ? smiles : `*${smiles}`);
-  const remove = [...ids].filter((id) => id !== head);
+  const remove = [...drawn].filter((id) => id !== head);
   for (const a of ABBREVIATIONS) if ((await groupCanon(a.label, a.smiles, fromSmiles, ligand)) === target) return { head, label: a.label, remove };
   // The label the group was expanded from, when it still says what is drawn.
   const before = mol.atom(head).expandedFrom;
